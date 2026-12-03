@@ -1,5 +1,10 @@
 # hermes-dashboard
 
+[![Hermes Agent: Dashboard](https://img.shields.io/badge/Hermes%20Agent-Dashboard-purple)](https://github.com/NousResearch/hermes-agent)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![Tests](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-dashboard)](https://github.com/itpartypattaya/hermes-dashboard/releases/latest)
+
 A **static system dashboard** for a [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 installation: live host status, security watchdogs, model routing, API usage with
 **honest cost**, memory health, cron economics and a capability map — rendered as
