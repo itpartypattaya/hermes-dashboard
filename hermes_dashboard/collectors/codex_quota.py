@@ -12,8 +12,14 @@ Pulls a live snapshot of the account limits through the Hermes core
       Which window is guarded — see pick_guard_window: never look for 'weekly'
       strictly, upstream does not always return it.
 
-Run with the Hermes venv python (needs httpx + hermes-agent on sys.path):
-  <venv>/bin/python -m hermes_dashboard.collectors.codex_quota --write-cache
+Run it by file path, with any Python of the Hermes install:
+  <python> <engine>/hermes_dashboard/collectors/codex_quota.py --write-cache
+From Hermes 1.0 the core's dependencies (httpx) load only through its
+hermes_bootstrap, which re-runs a process that is not on the core's own
+interpreter under that interpreter with -I (hermes_cli.venv_sync.relaunch_command):
+PYTHONPATH is ignored there and a `-m` command is re-entered by module name, so
+`-m hermes_dashboard.collectors.codex_quota` fails with ModuleNotFoundError after
+the re-run. A file path survives it; this file imports nothing from the engine.
 Env: HERMES_HOME, HERMES_DASHBOARD_PROVIDER (default openai-codex),
 HERMES_DASHBOARD_TZ_OFFSET_H (default 0) for the human reset label.
 """
@@ -62,6 +68,16 @@ def _fetch_snapshot():
     """Live snapshot of Codex limits, or None (fail-open)."""
     sys.path.insert(0, str(HOME / "hermes-agent"))
     try:
+        # First, as in the core's own entry points: from Hermes 1.0 the core's
+        # dependencies (httpx) are importable only once hermes_bootstrap has selected
+        # its environment, and from any other interpreter this import re-runs the
+        # process under the core's own (see the module docstring). Older cores have
+        # no hermes_bootstrap and need none.
+        try:
+            import hermes_bootstrap  # noqa: F401
+        except ModuleNotFoundError as exc:
+            if exc.name != "hermes_bootstrap":
+                raise
         from agent.account_usage import fetch_account_usage
     except Exception:
         return None

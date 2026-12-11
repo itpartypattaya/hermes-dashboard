@@ -1028,6 +1028,78 @@ class BuildTests(unittest.TestCase):
         self.assertIn("index.html", pages)
         self.assertIn("7.0M", pages["index.html"])   # weekly bar scaled from budgets.env
 
+    @staticmethod
+    def _managed_core(home: Path) -> None:
+        """A Hermes checkout that behaves like a 1.0 managed install, in miniature.
+
+        Two things a real 1.0 core does, both of which killed the quota collector
+        on a live install (the cache stopped refreshing and the quota alert went silent):
+          - importing the core's ``hermes_bootstrap`` from an interpreter that is not
+            the core's own re-runs the process under that interpreter with ``-I``
+            (``hermes_cli.venv_sync.relaunch_command``) — PYTHONPATH is ignored there,
+            and a ``-m`` command is re-entered by module name;
+          - the core's dependencies (httpx) become importable only once
+            ``hermes_bootstrap`` has selected the environment; the core's own entry
+            points import it first for that reason.
+        """
+        core = home / "hermes-agent"
+        (core / "agent").mkdir(parents=True)
+        (core / "deps").mkdir()
+        (core / "deps" / "corehttp.py").write_text("OK = True\n", encoding="utf-8")
+        (core / "hermes_bootstrap.py").write_text(
+            "import os, subprocess, sys\n"
+            "HERE = os.path.dirname(os.path.abspath(__file__))\n"
+            "if not getattr(sys, '_hermes_relaunched', False):\n"
+            "    spec = getattr(sys.modules.get('__main__'), '__spec__', None)\n"
+            "    module = getattr(spec, 'name', None)\n"
+            "    prefix = ('import sys, runpy; sys.path.insert(0, %r); sys.argv = %r; '\n"
+            "              'sys._hermes_relaunched = True; ' % (HERE, sys.argv))\n"
+            "    if module and module != '__main__':\n"
+            "        body = 'runpy.run_module(%r, run_name=\"__main__\", alter_sys=True)' % module\n"
+            "    else:\n"
+            "        body = 'runpy.run_path(%r, run_name=\"__main__\")' % os.path.abspath(sys.argv[0])\n"
+            "    raise SystemExit(subprocess.call([sys.executable, '-I', '-c', prefix + body]))\n"
+            "if os.name == 'nt':\n"
+            "    sys.stdout.reconfigure(encoding='utf-8')  # as the core's apply_windows_utf8_bootstrap\n"
+            "sys.path.insert(0, os.path.join(HERE, 'deps'))\n", encoding="utf-8")
+        (core / "agent" / "__init__.py").write_text("", encoding="utf-8")
+        # Same order as the real agent/account_usage.py: the dependency first, the
+        # core's own modules (which pull hermes_bootstrap in) after it.
+        (core / "agent" / "account_usage.py").write_text(
+            "import corehttp\n"
+            "import hermes_bootstrap\n"
+            "from datetime import datetime, timedelta, timezone\n"
+            "from types import SimpleNamespace as NS\n"
+            "def fetch_account_usage(provider):\n"
+            "    reset = datetime.now(timezone.utc) + timedelta(days=3)\n"
+            "    return NS(plan='Plus', windows=[NS(label='Session', used_percent=40.0, reset_at=reset)])\n",
+            encoding="utf-8")
+
+    def test_quota_collector_survives_the_core_relaunch(self):
+        home = make_home()
+        self._managed_core(home)
+        self._build(home, {"paths": {"venv_python": sys.executable},
+                           "providers": {"primary": {"id": "openai-codex", "label": "Codex",
+                                                     "billing": "subscription",
+                                                     "quota_cache": "cache/codex_quota.json"}}})
+        cache = home / "cache" / "codex_quota.json"
+        self.assertTrue(cache.is_file(), "the build left no quota cache")
+        data = json.loads(cache.read_text(encoding="utf-8"))
+        self.assertEqual(data["plan"], "Plus")
+        self.assertEqual([(w["key"], w["remaining_percent"]) for w in data["windows"]], [("session", 60.0)])
+
+    def test_quota_alert_survives_the_core_relaunch(self):
+        # The cron alert runs the collector the same way; silence here is a missed warning.
+        home = make_home()
+        self._managed_core(home)
+        env = dict(os.environ, HERMES_HOME=str(home), PYTHONPATH=str(ROOT),
+                   HERMES_DASHBOARD_QUOTA_ALERT_PCT="101")
+        script = ROOT / "hermes_dashboard" / "collectors" / "codex_quota.py"
+        r = subprocess.run([sys.executable, str(script), "--alert"], env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("60% left", r.stdout)
+
     def test_favicon_is_inlined_and_optional(self):
         home = make_home()
         pages = self._build(home)

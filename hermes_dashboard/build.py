@@ -68,7 +68,10 @@ def run_collectors(cfg: Config) -> None:
         "PYTHONPATH": str(Path(__file__).parent.parent)})
     jobs = []
     if cfg.get("providers.primary.quota_cache"):
-        jobs.append([py, "-m", "hermes_dashboard.collectors.codex_quota", "--write-cache"])
+        # By file path, not -m: the core re-runs this process under its own
+        # interpreter with -I, which ignores PYTHONPATH, so a module name stops
+        # resolving there (see codex_quota's docstring).
+        jobs.append([py, str(Path(__file__).parent / "collectors" / "codex_quota.py"), "--write-cache"])
     if any(p.get("cost_cache") for p in cfg.get("providers.paid", [])):
         jobs.append([sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"])
     for cmd in jobs:
