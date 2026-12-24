@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**The memory map is made to be read.** The tab opened with counters and names; to read what the agent remembers
+one had to open cards one by one, facts without a name were at the very end, and nothing said when memory last
+changed, so a fresh page looked abandoned. Now:
+
+- the first page is the memory itself, fact by fact in plain sentences by month, with the names, who said it and how
+  often it came up; a bar per month; the last new fact's date beside the time the page was built; the facts search no
+  longer finds (`low_trust`) apart, under words that say so;
+- a new page, **Connections**: a graph of names and facts with the texts in a list beside it (`assets/memory-map.js`);
+- every question quotes both sides and gives the words to answer with; two records of one thing are called that, not a
+  contradiction, and a pair the nightly review proposes to merge is one question instead of two;
+- «without a name» opens the list of those facts;
+- over the export's size limit the title counts what is on the map instead of claiming it is all the agent remembers;
+- a name's card is its facts as tiles; names the export could not type are no longer filed under «not determined»;
+- five pages instead of eight. Old addresses lead on: `#mmap/ents` to the memory, `#mmap/conflicts` and `#mmap/weak` to
+  «Needed from you», `#mmap/removed` to «What changed»;
+- the tab says it is one memory store, not everything the agent knows;
+- text is 14 px or larger (small state marks 13 px) with a contrast of at least 4.5:1 in both themes.
+
+The export, its privacy rules and the settings are the same. With `views.memory_map` off nothing changes.
+
 ## v0.8.2 — 2026-11-03
 
 **Per-job telemetry works again on Hermes 0.22.1+.** Since 0.22.1 Hermes runs an LLM cron job in a session

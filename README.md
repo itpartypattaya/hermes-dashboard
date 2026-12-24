@@ -38,7 +38,7 @@ exactly the same code as production. Nothing in it is real.
 | **Overview** | gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
 | **Cost** | primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota, one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers — then analytics: economics, routing health, tokens by day (stacked), activity, top tools, requests by chat |
 | **Memory** | durable facts and their growth, bounded files against their limits, memory-tool calls, transcript count, the memory pipeline diagram |
-| **Memory map** *(experimental)* | *off by default* (`views.memory_map`); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — overview with what waits for your decision, people and topics, a card per name and per fact (source, trust in words, versions), contradictions, weak basis, the week, removed and closed (a forgotten fact is only its number and date), about the snapshot |
+| **Memory map** *(experimental)* | *off by default* (`views.memory_map`); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
 | **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry |
 | **Config** | live config map: engine defaults ↔ effective `config.yaml` ↔ a git truth ref, with a **drift** column and hand-written descriptions |
 | **Capability map** | separate page: MCP connectors, channels, plugins, model chain, web access, custom skills, bundled packs — read from the real config |
@@ -260,6 +260,21 @@ The **Memory map** tab is new and experimental: what it shows, its wording and t
 export format behind it may change between releases. It is off unless
 `views.memory_map` is `true`. Read the risks below first.
 
+### What it shows
+
+* **Memory** — every fact the agent can still find, as a sentence, newest month first: which names it is about, who
+  said it, how often it came up. A bar per month of the last year, the date of the last new fact next to the time the
+  page was built (a quiet memory is not a stale page), and apart from the rest the facts below the search floor:
+  still stored, but the agent will not recall them by itself.
+* **Connections** — names as circles, facts as dots tied to the names they are about; an amber line joins two facts
+  that disagree or repeat each other. Press a name or a dot and the list beside the picture shows the texts. It is
+  drawn in the browser by `assets/memory-map.js`, no library and no request; without scripts the list remains. At most
+  52 names, 8 groups of facts without a name and 400 facts are drawn, and the page says when it is a part.
+* **Needed from you** — contradictions, duplicates and the nightly review's questions with the texts of both sides
+  and what to write in the chat; below, not urgent, the records the agent is less sure of.
+* **What changed** — the last 7 days, then what was forgotten, closed, merged or hidden.
+* **About the map** — what is inside, its boundaries.
+
 ### Turning it on
 
 1. Install the holographic memory plugin 0.24.0 or later (it has `memory_map.py`) in the agent:
@@ -321,9 +336,9 @@ To try the tab without an agent, `python tools/make_demo.py /tmp/demo` builds th
   privacy rule itself (a forgotten fact is its number and date, a corrected version
   and what the safety screen hides carry no text); the tab only draws what it gets.
   The nightly review's files are read only about that store. Records of those files in
-  a shape the exporter does not know are left out and counted on "About the snapshot".
+  a shape the exporter does not know are left out and counted on "About the map".
 * **Its readings are narrow.** "Person" or "topic" comes from a short closed list of
-  words beside a name (most names stay "not determined"); "which fact the agent leans
+  words beside a name (most names get neither, and their card says nothing about it); "which fact the agent leans
   on" holds only for a question that fits both facts equally and says nothing with the
   reranker on; contradictions are the plugin's heuristic. There is no usage journal yet.
   The plugin's `docs/memory-map.md` lists all of its limits.

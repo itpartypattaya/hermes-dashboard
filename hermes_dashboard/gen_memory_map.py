@@ -15,12 +15,16 @@ reason the tab says so instead of showing numbers, and the build log gets a
 
 Every string that comes from the snapshot is memory content written from chat
 messages, so it is escaped like any other untrusted text.
+
+The tab is made to be read: the first page is the memory itself, fact by fact in
+plain sentences by month; numbers and record ids stay on a fact's own page. The
+connections page is a list of facts in the HTML; its picture is drawn from that
+list by assets/memory-map.js, so without a script the list is still there.
 """
 from __future__ import annotations
 
 import builtins
 import json
-import math
 import os
 import re
 import signal
@@ -39,7 +43,11 @@ SUPPORTED_SCHEMAS = (1,)
 # is not a smaller map, it is a different program's output.
 REQUIRED = {"SNAP": dict, "ENT": list, "FACTS": list, "CONFLICTS": list, "PENDING": list,
             "TOMBS": list, "MERGES": list, "HIDDEN": list, "FEED": list}
-TASKS_ON_OVERVIEW = 4
+ASKED_ON_OVERVIEW = 4   # questions quoted on the first page
+NAMES_ON_OVERVIEW = 24  # names before «all names»
+OPEN_FACTS = 80         # facts of the timeline before the older months fold
+FRESH_DAYS = 30         # a fact first heard within so many days of the snapshot is new
+GRAPH_NAMES, GRAPH_GROUPS, GRAPH_FACTS = 52, 8, 400   # more dots than this are a smudge, not a picture
 
 
 class MapUnavailable(Exception):
@@ -197,6 +205,10 @@ def _day(v) -> date | None:
         return None
 
 
+def pair(x: dict) -> frozenset:
+    return frozenset((x.get("a"), x.get("b")))
+
+
 class _Ctx:
     """The snapshot with its lookups, built once per language pass."""
 
@@ -214,34 +226,74 @@ class _Ctx:
         self.conflicts = [c for c in data["CONFLICTS"] if isinstance(c, dict)]
         self.pending = [p for p in data["PENDING"] if isinstance(p, dict)]
         self.feed = [x for x in data["FEED"] if isinstance(x, dict)]
-        self.new_week = {x.get("f") for x in self.feed if x.get("k") == "new"}
+        # what waits for the person: every contradiction once (PENDING repeats them by number), then the night's.
+        # A pair the night proposes to merge is one question, the merge: it takes the contradiction's answers in.
+        self.merging = {frozenset((p.get("keep"), p.get("copy"))) for p in self.pending if p.get("kind") == "merge"}
+        self.questions = [dict(x, kind="conflict") for x in self.conflicts if pair(x) not in self.merging] + [
+            p for p in self.pending if p.get("kind") != "conflict"]
+        self.current = [f for f in self.facts.values() if f.get("status") == "current"]
+        # the export's word for «below the trust floor»: the agent's search does not return it any more
+        self.dim = [f for f in self.current if "low_trust" in (f.get("weak") or [])]
+        self.dim_ids = {f["id"] for f in self.dim}
+        self.live = [f for f in self.current if f["id"] not in self.dim_ids]
+        self.repeats = {frozenset((f["id"], f["dup_of"])) for f in self.current
+                        if _int(f.get("dup_of")) is not None and f["dup_of"] != f["id"]}
+        self.repeats |= {frozenset((p.get("keep"), p.get("copy"))) for p in self.pending if p.get("kind") == "merge"
+                         and _int(p.get("keep")) is not None and _int(p.get("copy")) is not None}
+        self.repeated = {i for pair in self.repeats for i in pair}
+        self.disputed = {i for x in self.conflicts for i in (x.get("a"), x.get("b"))}
+        ranking = self.snap.get("ranking") if isinstance(self.snap.get("ranking"), dict) else {}
+        self.floor = ranking.get("min_trust")   # below it search does not find a fact; None: not known
+        self.hubs, self.dots = graph(self)
+        self.drawn = {h for h, _kind, _text in self.hubs} | {f"f{f['id']}" for f, *_ties in self.dots}
 
-    # dates: day.month, with the year only when it is not the snapshot's
     def d(self, v) -> str:
+        """«13 December», with the year only when it is not the snapshot's."""
         day = _day(v)
         if day is None:
             return "—"
-        return day.strftime("%d.%m") if day.year == self.year else day.strftime("%d.%m.%Y")
+        name = _("{d} January|{d} February|{d} March|{d} April|{d} May|{d} June|{d} July|{d} August|{d} September|"
+                 "{d} October|{d} November|{d} December").split("|")[day.month - 1].format(d=day.day)
+        return name if day.year == self.year else f"{name} {day.year}"
 
-    def in_conflict(self, fid) -> list[dict]:
-        return [c for c in self.conflicts if fid in (c.get("a"), c.get("b"))]
+    def built(self) -> str:
+        made = str(self.snap.get("made") or "")
+        return _("{d} at {t}").format(d=self.d(made), t=esc(made[11:16])) if self.made else "—"
 
-    def merges_of(self, fid) -> list[dict]:
-        return [p for p in self.pending if p.get("kind") == "merge" and fid in (p.get("keep"), p.get("copy"))]
+    def age(self, v) -> int | None:
+        """Days from a date to the snapshot."""
+        day = _day(v)
+        return (self.made.date() - day).days if day and self.made else None
 
-    def needs_attention(self, f) -> bool:
-        return f.get("status") == "current" and bool(
-            f.get("weak") or self.in_conflict(f["id"]) or self.merges_of(f["id"]))
+    def names(self, f) -> list:
+        return [e for e in f.get("ents") or [] if e in self.ents]
 
 
 # ── labels (English keys; the locale has the rest) ────────────────────
 
-def origin_label(o) -> tuple[str, str]:
-    return {
-        "said": ("o-said", _("said by a person")),
-        "confirmed": ("o-conf", _("inference, confirmed")),
-        "inferred": ("o-inf", _("inference, not confirmed")),
-    }.get(o, ("o-unk", _("origin unknown")))
+def origin_label(o) -> str:
+    return {"said": _("said by a person"), "confirmed": _("the agent’s guess, a person confirmed it"),
+            "inferred": _("the agent’s guess")}.get(o, _("who said it is not recorded"))
+
+
+def who(f) -> str:
+    """Whose words a fact is, in a few words (HTML)."""
+    if f.get("origin") in ("inferred", "confirmed"):
+        return esc(origin_label(f["origin"]))
+    return esc(f["by"]) if f.get("by") else esc(origin_label(f.get("origin")))
+
+
+def used(f) -> str:
+    n = _int(f.get("recalls"))
+    if n is None:
+        return ""
+    return pl(n, _("came up {n} time|came up {n} times")) if n else _("never came up")
+
+
+def category_label(cat) -> str:
+    """The plugin's own four categories in words; any other is the agent's and is shown as it is."""
+    return {"user_pref": _("Preferences"), "project": _("Projects and plans"), "tool": _("How to do things"),
+            "general": _("Everything else")}.get(cat, str(cat or _("Everything else")))
 
 
 def trust_label(level) -> str:
@@ -261,23 +313,25 @@ def chat_label(c) -> str:
             "supergroup": _("group chat"), "channel": _("channel"), "thread": _("thread")}.get(c, esc(c))
 
 
-def weak_label(code, f) -> str:
+def weak_label(c: _Ctx, code, f) -> str:
     if code == "near_duplicate" and _int(f.get("dup_of")) is not None:
-        return _("almost repeats fact №{n}").format(n=f["dup_of"])
-    return {"low_trust": _("low trust: below 0.3, search no longer finds it"),
-            "never_recalled": _("never came up in 60+ days"),
-            "unconfirmed_inference": _("an inference nobody confirmed in 60+ days"),
-            "near_duplicate": _("almost repeats another fact"),
-            "no_source": _("source not recorded")}.get(code, esc(code))
+        return _("Almost repeats fact {n}").format(n=fref(f["dup_of"]))
+    known = isinstance(c.floor, (int, float))
+    return {"low_trust": _("Gone quiet: trust is below {f}, search no longer finds it").format(f=f"{c.floor:g}") if known
+            else _("Gone quiet: trust is too low, search no longer finds it"),
+            "never_recalled": _("It never came up in 60+ days"),
+            "unconfirmed_inference": _("The agent’s guess, nobody confirmed it in 60+ days"),
+            "near_duplicate": _("Almost repeats another fact"),
+            "no_source": _("Who said it is not recorded")}.get(code, esc(code))
 
 
 def version_status(s) -> str:
     return {"current": _("in force"), "changed": _("changed"), "ended": _("closed"),
-            "corrected": _("a mistake, corrected"), "merged": _("merged")}.get(s, esc(s))
+            "corrected": _("a mistake, corrected"), "merged": _("merged")}.get(s, str(s))
 
 
 def type_label(c, e) -> str:
-    """Why a name is listed as a person or a topic, or that nothing says which (HTML)."""
+    """Why a name is taken for a person or a topic (HTML), "" when the export does not say."""
     t, by = e.get("type"), e.get("type_by")
     if t == "person":
         if by == "speaker":
@@ -291,7 +345,7 @@ def type_label(c, e) -> str:
                     "identifier": _("topic: the name is written like an identifier"),
                     "mixed_case": _("topic: the name is written like a brand"),
                     "acronym": _("topic: the name is an abbreviation")}.get(by, _("topic")))
-    return esc(_("not determined: nothing in memory says whether this is a person"))
+    return ""   # untyped, as most names are: the card says nothing rather than «not determined»
 
 
 def screen_label(why) -> str:
@@ -315,247 +369,192 @@ def fref(fid) -> str:
     return f'<a class="mm-fid" href="#mmap/f{n}">№{n}</a>' if n is not None else "№?"
 
 
-def origin_chip(o) -> str:
-    cls, label = origin_label(o)
-    return f'<span class="mm-chip {cls}">{esc(label)}</span>'
+def ent_link(c: _Ctx, eid) -> str:
+    return f'<a href="#mmap/e{int(eid)}">{esc(c.ents[eid].get("name"))}</a>'
 
 
-def trust_chip(f, with_number: bool = False) -> str:
-    level = f.get("trust_level")
-    n = {"weak": 1, "normal": 2, "strong": 3}.get(level, 0)
-    num = f.get("trust")
-    title = _("trust {t} of 1").format(t=f"{num:.2f}") if isinstance(num, (int, float)) else ""
-    extra = f' <span class="mm-num">({num:.2f})</span>' if with_number and isinstance(num, (int, float)) else ""
-    return (f'<span class="mm-trust t{n}" title="{esc(title)}"><i></i><i></i><i></i>'
-            f'{esc(trust_label(level))}{extra}</span>')
+def dot(*bits) -> str:
+    return " · ".join(b for b in bits if b)
 
 
-def ent_chip(c: _Ctx, eid) -> str:
-    e = c.ents.get(eid)
-    if not e:
-        return ""
-    return f'<a class="mm-chip mm-ent" href="#mmap/e{int(eid)}">{esc(e.get("name"))}</a>'
+def is_new(c: _Ctx, f) -> bool:
+    age = c.age(f.get("first") or f.get("rec"))
+    return age is not None and age <= FRESH_DAYS
 
 
-def fact_flags(c: _Ctx, f: dict) -> str:
-    """The state lines under a fact: closed, contradicted, weak, proposed for a merge."""
-    fid = f["id"]
-    weak = f.get("weak") or []
-    conflicts = c.in_conflict(fid)
-    merges = c.merges_of(fid)
-    flags = []
-    if f.get("status") == "ended":
-        flags.append(f'<div class="mm-flag">{_("No longer in force")}'
-                     + (f' · {_("until {d}").format(d=c.d(f.get("to")))}' if f.get("to") else "") + '</div>')
-    if conflicts:
-        others = ", ".join(fref(x.get("b") if x.get("a") == fid else x.get("a")) for x in conflicts)
-        flags.append(f'<div class="mm-flag bad">{_("Disagrees with")} {others} — '
-                     f'<a href="#mmap/conflicts">{_("see the conflict")}</a></div>')
-    if weak:
-        flags.append(f'<div class="mm-flag">{_("On a weak basis")}: '
-                     + " · ".join(weak_label(w, f) for w in weak) + '</div>')
-    if merges:
-        flags.append(f'<div class="mm-flag">{_("Proposed to merge")} ('
-                     + ", ".join(esc(m.get("id")) for m in merges)
-                     + f') — <a href="#mmap/pending">{_("waits for a decision")}</a></div>')
-    return "".join(flags)
+def states(c: _Ctx, f) -> list[str]:
+    """What sets a fact apart, as the graph and the marks name it."""
+    age = c.age(f.get("rec"))
+    out = ["new"] if is_new(c, f) else ["chg"] if age is not None and age <= FRESH_DAYS and len(f.get("versions") or []) > 1 else []
+    if f["id"] in c.disputed:
+        out.append("dis")
+    if f["id"] in c.repeated or "near_duplicate" in (f.get("weak") or []):
+        out.append("rep")
+    if f["id"] in c.dim_ids:
+        out.append("dim")
+    return out
 
 
-def fact_card(c: _Ctx, f: dict, hide_ent=None) -> str:
-    fid = f["id"]
-    cls = "mm-fact" + (" weak" if f.get("weak") else "") + (" ended" if f.get("status") == "ended" else "")
-    meta = [origin_chip(f.get("origin")), trust_chip(f),
-            f'<span class="mm-m">{_("recorded {d}").format(d=c.d(f.get("rec")))}'
-            + (f' · {_("from the words of {who}").format(who=esc(f.get("by")))}' if f.get("by") else "") + '</span>']
-    conf = [x for x in f.get("conf") or [] if isinstance(x, dict)]
-    if conf:
-        meta.append(f'<span class="mm-m">{pl(len(conf), _("confirmed {n} time|confirmed {n} times"))}</span>')
-    nver = len(f.get("versions") or [])
-    if nver > 1:
-        meta.append(f'<span class="mm-m">{pl(nver, _("{n} version|{n} versions"))}</span>')
-    if f.get("cat"):
-        meta.append(f'<span class="mm-chip">{esc(f.get("cat"))}</span>')
-    meta += [ent_chip(c, e) for e in f.get("ents") or [] if e != hide_ent]
-    return (f'<article class="card {cls}"><p class="mm-text">{fref(fid)} '
-            f'<a href="#mmap/f{int(fid)}">{esc(f.get("text"))}</a></p>'
-            f'<div class="mm-meta">{"".join(meta)}</div>{fact_flags(c, f)}</article>')
+def marks(c: _Ctx, f) -> str:
+    words = {"new": _("new"), "chg": _("changed"), "dis": _("disputed"), "rep": _("a repeat")}
+    return "".join(f' <span class="mm-mk {k}">{esc(words[k])}</span>' for k in states(c, f) if k in words)
 
 
-def sec(title: str, note: str = "", body: str = "") -> str:
-    n = f'<span class="note">{note}</span>' if note else ""
-    return (f'<div class="sec"><div class="sec-h"><h2>{title}</h2><span class="ln"></span>{n}</div>'
-            f'{body}</div>')
+def kind_of(c: _Ctx, f, hide=None) -> str:
+    """The names a fact is about, as links; the kind of a fact that has none."""
+    names = [ent_link(c, e) for e in c.names(f) if e != hide]
+    return ", ".join(names) if names else "" if c.names(f) else f'<b>{esc(category_label(f.get("cat")))}</b>'
+
+
+def fact_item(c: _Ctx, f, hide=None, kind: bool = True) -> str:
+    st = states(c, f)
+    return (f'<li class="{" ".join(st)}" data-f="{int(f["id"])}"><p class="mm-t"><a href="#mmap/f{int(f["id"])}">{esc(f.get("text"))}</a>'
+            f'{marks(c, f)}</p><p class="mm-m">{dot(kind_of(c, f, hide) if kind else "", c.d(f.get("rec")) if f.get("rec") else "", who(f), used(f))}</p></li>')
+
+
+def title(text: str, note: str = "") -> str:
+    return f'<div class="mm-top"><h2 class="mm-h1">{text}</h2>' + (f'<p class="mm-lead">{note}</p>' if note else "") + '</div>'
+
+
+def part(head: str, note: str, body: str, cls: str = "", ident: str = "") -> str:
+    """A block with its heading on the left (above, on a phone)."""
+    ident_attr = f' id="{ident}"' if ident else ""
+    return (f'<section class="mm-mo{" " + cls if cls else ""}"{ident_attr}><h3>{head}'
+            f'{f"<small>{note}</small>" if note else ""}</h3>'
+            f'<div>{body}</div></section>')
 
 
 def hint(html: str) -> str:
-    return f'<div class="mm-hint">{html}</div>'
+    return f'<p class="mm-hint">{html}</p>'
 
 
-# ── pending ("waits for your decision") ───────────────────────────────
-
-def kind_tag(p) -> str:
-    k = p.get("kind")
-    cls, label = {"conflict": ("p-no", _("contradiction")), "merge": ("p-part", _("duplicate")),
-                  "memory_conflict": ("p-no", _("fact vs long-term memory")),
-                  "relevant": ("p-avail", _("still relevant?")),
-                  "queue": ("p-avail", _("waiting for approval"))}.get(k, ("tg id", str(k or "?")))
-    # D-NN is what the person answers («yes D-12»); the export's own counters (C1, M-1, R-7) no command takes
-    pid = p.get("id") if k == "merge" else None
-    return f'<span class="pill {cls}">{esc(label)}{" " + esc(pid) if pid else ""}</span>'
+def says(answers: list[str]) -> str:
+    return (f'<div class="mm-say"><span>{_("Write in the chat:")}</span>' + "".join(f"<code>{a}</code>" for a in answers)
+            + '</div>') if answers else ""
 
 
-def task_title(c: _Ctx, p) -> str:
-    k = p.get("kind")
-    if k == "conflict":
-        return _("Facts №{a} and №{b} say different things — which is right?").format(a=esc(p.get("a")), b=esc(p.get("b")))
-    if k == "merge":
-        return _("Facts №{a} and №{b} say the same — merge them?").format(a=esc(p.get("keep")), b=esc(p.get("copy")))
-    if k == "memory_conflict":
-        return _("Fact №{n} disagrees with an entry of long-term memory").format(n=esc(p.get("fact")))
-    if k == "relevant":
-        return _("Is this long-term memory entry still relevant?")
-    if k == "queue":
-        return pl(_int(p.get("writes")) or 0, _("{n} write to long-term memory waits for approval|"
-                                                "{n} writes to long-term memory wait for approval"))
-    return esc(k)
+# ── questions ("what is needed from you") ─────────────────────────────
 
-
-def task_when(c: _Ctx, p) -> str:
-    bits = []
-    if p.get("created"):
-        bits.append(_("created {d}").format(d=c.d(p["created"])))
-    if p.get("kind") == "queue" and p.get("oldest"):
-        bits.append(_("oldest from {d}").format(d=c.d(p["oldest"])))
-    if p.get("kind") == "conflict" and not p.get("asked"):
-        # found by the contradiction check at export time, not a question the agent asked
-        bits.append(_("found when the snapshot was made"))
-    else:
-        bits.append(_("asked {d}").format(d=c.d(p["asked"])) if p.get("asked") else _("not asked yet"))
-    return " · ".join(bits)
-
-
-def task_row(c: _Ctx, p) -> str:
-    return (f'<a class="mm-task" href="#mmap/pending"><span>{kind_tag(p)}</span>'
-            f'<span class="mm-task-w">{task_title(c, p)}</span>'
-            f'<span class="mm-m">{task_when(c, p)}</span></a>')
-
-
-def side(c: _Ctx, fid, label: str) -> str:
+def _side(c: _Ctx, fid, label: str) -> tuple[str, str, str]:
     f = c.facts.get(fid)
-    if not f:
-        return f'<div class="mm-side"><div class="mm-lbl">{label}</div><p>№{esc(fid)}</p></div>'
-    conf = len(f.get("conf") or [])
-    return (f'<div class="mm-side"><div class="mm-lbl">{label}</div>'
-            f'<p>{fref(fid)} {esc(f.get("text"))}</p><div class="mm-meta">{origin_chip(f.get("origin"))}'
-            f'{trust_chip(f)}<span class="mm-m">{_("recorded {d}").format(d=c.d(f.get("rec")))}</span>'
-            + (f'<span class="mm-m">{pl(conf, _("confirmed {n} time|confirmed {n} times"))}</span>' if conf else "")
-            + '</div></div>')
+    if not f:   # the export's size limit left it out
+        return label, "№" + esc(fid if _int(fid) is not None else "?"), ""
+    return label, f'<a href="#mmap/f{int(fid)}">{esc(f.get("text"))}</a>', dot(
+        fref(fid), c.d(f.get("rec")) if f.get("rec") else "", who(f), used(f))
 
 
-def pending_card(c: _Ctx, p) -> str:
+def _conflict(c: _Ctx, x: dict) -> dict:
+    a, b = c.facts.get(x.get("a")), c.facts.get(x.get("b"))
+    d = x.get("differ") if isinstance(x.get("differ"), dict) else None
+    same = frozenset((x.get("a"), x.get("b"))) in c.repeats or bool(
+        d is not None and not d.get("a") and not d.get("b") and d.get("negation") is False)
+    q = {"kind": _("Almost the same") if same else _("Two facts disagree"), "title": _("Which of these is right?"),
+         "why": _("Until you answer, the agent may say either."), "tech": "",
+         "when": _("both stand since {d}").format(d=c.d(x["since"])) if x.get("since") else ""}
+    if not a or not b:
+        q.update(sides=[_side(c, x.get("a"), _("One side")), _side(c, x.get("b"), _("The other side"))],
+                 why=esc(_("A side that is not on the map: the store is over the map’s size limit.")), answers=[])
+        return q
+    rel = x.get("relies") if isinstance(x.get("relies"), dict) else {}
+    on = rel.get("on")
+    if on in (a["id"], b["id"]):
+        first, second = (a, b) if on == a["id"] else (b, a)
+        q["sides"] = [_side(c, first["id"], _("Leans on now")), _side(c, second["id"], _("Disagrees"))]
+        q["why"] = _("Both stay until you answer; for now the agent leans on the first.")
+        why = _leans_why(c, rel, first["id"], second["id"])
+        outdated, mistake = second["id"], first["id"]  # the side search does not lean on is the one to question
+    else:
+        first, second = (a, b) if str(a.get("rec") or "") <= str(b.get("rec") or "") else (b, a)
+        q["sides"] = [_side(c, first["id"], _("Recorded earlier")), _side(c, second["id"], _("Recorded later"))]
+        outdated, mistake = first["id"], second["id"]
+        why = {"tie": _("Search weighs both the same: which comes first depends on the question."),
+               "neither_found": _("Both are below the trust floor: search finds neither."),
+               "rerank": _("The reranker orders them by the question’s text: which comes first depends on the question."),
+               "settings_unknown": _("The memory settings could not be read, so the order is not known.")}.get(
+            rel.get("why"), "")
+    tech = (f"<p>{esc(why)}</p>" if why else "") + _differ(x, a["id"], b["id"])
+    q["tech"] = f'<details class="mm-tech"><summary>{_("How the agent chooses now")}</summary>{tech}</details>' if tech else ""
+    q["answers"] = [_("fact №{n} is outdated: …").format(n=int(outdated)), _("№{n} is a mistake").format(n=int(mistake)),
+                    _("№{a} and №{b} are both right").format(a=int(a["id"]), b=int(b["id"]))]
+    return q
+
+
+def question(c: _Ctx, p: dict) -> dict:
+    """One question in words: kind, title, why, sides [(label, text, meta)], answers — all HTML."""
     k = p.get("kind")
-    body, change, answer = "", "", ""
     if k == "conflict":
-        a, b = p.get("a"), p.get("b")
-        body = (f'<p class="mm-small">{fref(a)} ↔ {fref(b)} — '
-                f'<a href="#mmap/conflicts">{_("both sides side by side")}</a></p>')
-        change = _("After your answer one of the two changes; its old text stays in its history.")
-    elif k == "merge":
-        body = (f'<div class="mm-pair">{side(c, p.get("keep"), _("Stays"))}'
-                f'{side(c, p.get("copy"), _("Goes into its history"))}</div>')
-        if p.get("covered"):
-            body += f'<p class="mm-small">{_("Every meaningful word of the copy is already in the fact that stays.")}</p>'
-        elif p.get("extra"):
-            body += (f'<p class="mm-small">{_("Only in the copy")}: '
-                     + ", ".join(esc(w) for w in p["extra"] if isinstance(w, str)) + '</p>')
+        q = _conflict(c, p)
+        q["why"] = dot(q["why"].rstrip("."), q["when"]) if q["when"] else q["why"]
+        return q
+    q = {"kind": esc(k), "title": esc(k), "why": "", "sides": [], "answers": [], "tech": ""}
+    when = _("asked {d}").format(d=c.d(p["asked"])) if p.get("asked") else ""
+    if k == "merge":
+        q.update(kind=_("Recorded twice"), title=_("Keep one record?"),
+                 sides=[_side(c, p.get("keep"), _("Stays")), _side(c, p.get("copy"), _("Goes into its history"))],
+                 why=_("Nothing is lost: the copy’s text and source stay in the history of the one that stays."),
+                 answers=[_("yes {id}").format(id=esc(p.get("id"))), _("{id}: these are different").format(id=esc(p.get("id")))])
         if p.get("current") is False:
-            body += f'<div class="mm-flag">{_("One of the two changed since the question was made: it will be asked again.")}</div>'
-        change = _("The copy stops showing on its own; its text and source stay in the history of the fact that stays.")
-        answer = _("Answer in the chat: «yes {id}» — merge · «{id}: these are different» — not asked again.").format(
-            id=esc(p.get("id")))
+            q["why"] = _("One of the two changed since the question was made: it will be asked again.")
+        else:
+            q["why"] += " " + _("If you say they are different, it will not be asked again.")
+            if p.get("covered"):
+                q["tech"] = f'<p class="mm-m">{_("The copy has nothing of its own: every word that matters is in the record that stays.")}</p>'
+            elif p.get("extra"):
+                q["tech"] = (f'<p class="mm-m">{_("Only in the copy")}: '
+                             + ", ".join(esc(w) for w in p["extra"] if isinstance(w, str)) + '</p>')
+        if not when:
+            when = dot(_("created {d}").format(d=c.d(p["created"])) if p.get("created") else "", _("not asked yet"))
+        for x in c.conflicts:
+            if pair(x) == frozenset((p.get("keep"), p.get("copy"))):
+                other = _conflict(c, x)
+                q["answers"] += other["answers"][:1]
+                q["tech"] += other["tech"]
     elif k == "memory_conflict":
-        body = (f'<div class="mm-pair">{side(c, p.get("fact"), _("Fact"))}'
-                f'<div class="mm-side"><div class="mm-lbl">{_("Long-term memory")}</div>'
-                f'<p>{esc(p.get("entry"))}</p></div></div>')
+        q.update(kind=_("A fact against long-term memory"), title=_("Which of these is right?"),
+                 sides=[_side(c, p.get("fact"), _("Fact")), (_("Long-term memory"), esc(p.get("entry")), "")],
+                 why=_("After your answer either the fact or the memory entry is corrected."))
+        if _int(p.get("fact")) is not None:
+            q["answers"] = [_("fact №{n} is outdated: …").format(n=p["fact"]),
+                            _("fact №{n} is right, correct long-term memory").format(n=p["fact"])]
         nums = [(_("numbers in the fact"), p.get("fact_numbers")), (_("numbers in memory"), p.get("memory_numbers")),
                 (_("negations in the fact"), p.get("fact_negations")),
                 (_("negations in memory"), p.get("memory_negations"))]
         shown = [f'{lbl}: {", ".join(esc(x) for x in v)}' for lbl, v in nums if isinstance(v, list) and v]
         if shown:
-            body += f'<p class="mm-small">{" · ".join(shown)}</p>'
-        change = _("After your answer either the fact or the memory entry is corrected.")
+            q["tech"] = f'<p class="mm-m">{" · ".join(shown)}</p>'
     elif k == "relevant":
         days = p.get("last_mention_days")
-        body = f'<p class="mm-quote">{esc(p.get("text"))}</p>'
-        if isinstance(days, (int, float)):
-            body += f'<p class="mm-small">{pl(int(days), _("not mentioned for {n} day|not mentioned for {n} days"))}</p>'
-        change = _("«Yes» — the entry rests for 90 days. «No» — it is removed from long-term memory; facts are not touched.")
+        words = str(p.get("text") or "").split()
+        entry = " ".join(words[:7]) + (" …" if len(words) > 7 else "")   # enough to know the entry by
+        q.update(kind=_("Not mentioned for a long time"), title=_("Is this still needed?"),
+                 sides=[(_("Long-term memory"), esc(p.get("text")),
+                         pl(int(days), _("not mentioned for {n} day|not mentioned for {n} days"))
+                         if isinstance(days, (int, float)) else "")],
+                 why=_("Needed: it will not be asked about for 90 days. Not needed: it is removed from long-term memory; facts are not touched."),
+                 answers=[_("«{entry}» is still needed").format(entry=esc(entry)), _("«{entry}» is not needed any more").format(entry=esc(entry))])
     elif k == "queue":
+        q.update(kind=_("Waiting for approval"),
+                 title=pl(_int(p.get("writes")) or 0, _("{n} write to long-term memory waits for approval|"
+                                                        "{n} writes to long-term memory wait for approval")),
+                 why=_("Until you approve them the agent does not remember them. Their text is not shown here: it is not memory yet."),
+                 answers=["/memory pending"])
+        when = _("oldest from {d}").format(d=c.d(p["oldest"])) if p.get("oldest") else ""
         if _int(p.get("unreadable")):
-            body = f'<p class="mm-small">{pl(p["unreadable"], _("{n} record could not be read|{n} records could not be read"))}</p>'
-        change = _("Until you approve them the agent does not remember them. Their text is not shown here: it is not memory yet.")
-        answer = _("In the chat: /memory pending — review and approve.")
-    return (f'<div class="card mm-pend"><div class="mm-row">{kind_tag(p)}<span class="mm-m">{task_when(c, p)}</span></div>'
-            f'<div class="mm-h">{task_title(c, p)}</div>{body}'
-            + (f'<p class="mm-small"><b>{_("What changes")}:</b> {change}</p>' if change else "")
-            + (hint(answer) if answer else "") + '</div>')
+            q["tech"] = f'<p class="mm-m">{pl(p["unreadable"], _("{n} record could not be read|{n} records could not be read"))}</p>'
+    if when:
+        q["why"] = dot(q["why"].rstrip("."), when) if q["why"] else when
+    return q
+
+
+def question_block(q: dict) -> str:
+    sides = "".join(f'<li><small>{label}</small><p class="mm-t">{text}</p>' + (f'<p class="mm-m">{meta}</p>' if meta else "") + '</li>'
+                    for label, text, meta in q["sides"])
+    return (f'<section class="mm-fk"><div><p class="mm-k">{q["kind"]}</p><h3>{q["title"]}</h3>'
+            + (f'<p class="mm-m">{q["why"]}</p>' if q["why"] else "") + '</div><div>'
+            + (f'<ol>{sides}</ol>' if sides else "") + says(q["answers"]) + q["tech"] + '</div></section>')
 
 
 # ── panels ────────────────────────────────────────────────────────────
-
-def ent_stats(c: _Ctx, eid) -> dict:
-    fs = [f for f in c.facts.values() if eid in (f.get("ents") or [])]
-    cur = [f for f in fs if f.get("status") == "current"]
-    conf = [x.get("d") for f in fs for x in f.get("conf") or [] if isinstance(x, dict) and x.get("d")]
-    return {"fs": fs, "cur": cur, "att": [f for f in cur if c.needs_attention(f)],
-            "fresh": [f for f in cur if f["id"] in c.new_week],
-            "last_rec": max((f.get("rec") or "" for f in fs), default=""), "last_conf": max(conf, default="")}
-
-
-def ent_card(c: _Ctx, e) -> str:
-    s = ent_stats(c, e["id"])
-    bits = [f'<span>{pl(len(s["cur"]), _("{n} fact|{n} facts"))}</span>']
-    if s["fresh"]:
-        bits.append(f'<span>{_("+{n} this week").format(n=len(s["fresh"]))}</span>')
-    if s["att"]:
-        bits.append(f'<span class="att">{pl(len(s["att"]), _("{n} needs attention|{n} need attention"))}</span>')
-    prov = (f' <span class="mm-chip o-unk" title="{esc(_("Guessed from the text of one fact; nobody confirmed it"))}">'
-            f'{_("name not confirmed")}</span>' if e.get("standing") == "provisional" else "")
-    aliases = [a for a in (e.get("aliases") or []) if isinstance(a, str)]
-    sub = f'<div class="mm-sub">{_("also")}: {esc(", ".join(aliases))}</div>' if aliases else ""
-    return (f'<a class="card mm-ec" href="#mmap/e{int(e["id"])}"><div class="mm-name">{esc(e.get("name"))}{prov}</div>'
-            f'{sub}<div class="mm-cnt">{"".join(bits)}</div></a>')
-
-
-def _people_topics(c: _Ctx) -> tuple[list, list, list]:
-    """(people, topics, not determined), as the export typed them; a name it could not type is not a person."""
-    order = sorted(c.ents.values(), key=lambda e: (-(_int(e.get("facts")) or 0), str(e.get("name"))))
-    people = [e for e in order if e.get("type") == "person"]
-    topics = [e for e in order if e.get("type") == "topic"]
-    return people, topics, [e for e in order if e.get("type") not in ("person", "topic")]
-
-
-def _ent_grids(c: _Ctx) -> str:
-    people, topics, untyped = _people_topics(c)
-    grid = lambda es: '<div class="mm-grid">' + "".join(ent_card(c, e) for e in es) + '</div>'  # noqa: E731
-    out = ""
-    if people:
-        out += sec(_("People"), pl(len(people), _("{n} name|{n} names")), grid(people))
-    if topics:
-        out += sec(_("Topics and projects"), pl(len(topics), _("{n} name|{n} names")), grid(topics))
-    if untyped:
-        out += sec(_("Not determined"), _("memory does not say whether these are people"), grid(untyped))
-    return out
-
-
-def _counts(c: _Ctx) -> dict:
-    """What each overview tile counts. The tab a tile leads to shows the same number on its button: names in
-    question are not facts, so they are said apart, never added to the weak facts."""
-    weak = [f for f in c.facts.values() if f.get("weak") and f.get("status") == "current"]
-    return {"pending": len(c.pending), "conflicts": len(c.conflicts), "weak": len(weak),
-            "new": len(c.new_week), "forgotten": len(c.data["TOMBS"]),
-            "provisional": sum(1 for e in c.ents.values() if e.get("standing") == "provisional")}
-
 
 def limit_note(c: _Ctx) -> str:
     """What the export's size limit left out (plugin 0.25.0+, SNAP.limits), or "" when nothing was cut."""
@@ -573,130 +572,189 @@ def limit_note(c: _Ctx) -> str:
              "then the newest.").format(what=", ".join(parts))
 
 
-def panel_home(c: _Ctx, n: dict) -> str:
-    cur = sum(1 for f in c.facts.values() if f.get("status") == "current")
-    tiles = [("pending", n["pending"], pl(n["pending"], _("waits for your decision|wait for your decision")), "warn" if n["pending"] else "ok"),
-             ("conflicts", n["conflicts"], pl(n["conflicts"], _("contradiction|contradictions")), "no" if n["conflicts"] else "ok"),
-             ("weak", n["weak"], pl(n["weak"], _("fact on a weak basis|facts on a weak basis")), ""),
-             ("week", n["new"], pl(n["new"], _("new fact in 7 days|new facts in 7 days")), "info"),
-             ("removed", n["forgotten"], pl(n["forgotten"], _("forgotten on request|forgotten on request")), "")]
-    extra = {"weak": pl(n["provisional"], _("and {n} name in question|and {n} names in question"))
-             if n["provisional"] else ""}
-    kpis = "".join(f'<a class="kpi mm-kpi {cls}" href="#mmap/{key}"><div class="v">{num}</div>'
-                   f'<div class="x">{esc(words)}</div>'
-                   + (f'<div class="x mm-kpi-also">{esc(extra[key])}</div>' if extra.get(key) else "")
-                   + '</a>' for key, num, words, cls in tiles)
-    lead = (pl(cur, _("{n} current fact|{n} current facts")) + " · "
-            + pl(len(c.ents), _("{n} name or topic|{n} names and topics")))
-    tasks = c.pending[:TASKS_ON_OVERVIEW]
-    task_html = ('<div class="card mm-tasks">' + "".join(task_row(c, p) for p in tasks)
-                 + (f'<a class="mm-more" href="#mmap/pending">{_("All {n} →").format(n=len(c.pending))}</a>'
-                    if len(c.pending) > TASKS_ON_OVERVIEW else "") + '</div>') if tasks else \
-        f'<div class="card mm-small">{_("Nothing waits for a decision.")}</div>'
-    note = limit_note(c)
-    return (f'<p class="mm-lead">{lead}</p>' + (f'<p class="mm-small mm-limit">{esc(note)}</p>' if note else "")
-            + f'<div class="kpis mm-kpis">{kpis}</div>'
-            + sec(_("Waits for your decision"), "", task_html) + _ent_grids(c)
-            + f'<p class="mm-foot">{_("Read-only. The map is rebuilt together with the dashboard; something forgotten disappears from it on the next rebuild.")} '
-              f'<a href="#mmap/about">{_("About the snapshot")}</a></p>')
+def _months(c: _Ctx) -> str:
+    """How many of the facts in force were recorded in each of the last twelve months."""
+    if not c.made:
+        return ""
+    end = c.made.year * 12 + c.made.month - 1
+    count: dict[int, list[int]] = {end - i: [0, 0] for i in range(12)}
+    older = 0
+    for f in c.current:
+        day = _day(f.get("rec"))
+        if day is None:
+            continue
+        key = day.year * 12 + day.month - 1
+        if key in count:
+            count[key][f["id"] in c.dim_ids] += 1
+        elif key < end:
+            older += 1
+    top = max(a + b for a, b in count.values()) or 1
+    short = _("Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec").split("|")
+    cols = ""
+    for key in sorted(count):
+        live, dim = count[key]
+        px = lambda n: round(96 * n / top)  # noqa: E731
+        cols += (f'<div class="mm-br{" now" if key == end else ""}" data-m="{key // 12}-{key % 12 + 1:02d}" data-n="{live + dim}">'
+                 f'<b>{live + dim or ""}</b>' + (f'<i class="d" style="height:{px(dim)}px"></i>' if dim else "")
+                 + (f'<i style="height:{px(live)}px"></i>' if live else "") + f'<span>{esc(short[key % 12])}</span></div>')
+    has_dim = any(b for _a, b in count.values())
+    key_line = [f'<span><i></i>{_("the agent remembers")}</span>', f'<span><i class="d"></i>{_("gone quiet")}</span>' if has_dim else "",
+                f'<span>{pl(older, _("{n} more is older|{n} more are older"))}</span>' if older else ""]
+    return (f'<div class="mm-chart"><div class="mm-bars" role="group" aria-label="{esc(_("Facts recorded by month"))}">{cols}</div>'
+            f'<p class="mm-bk">{"".join(key_line)}</p></div>')
 
 
-def panel_ents(c: _Ctx) -> str:
-    loose = [f for f in c.facts.values() if not f.get("ents") and f.get("status") == "current"]
-    out = _ent_grids(c)
+def _freshness(c: _Ctx) -> str:
+    """When memory last learned something and last changed: next to the build time, so a quiet memory is not taken
+    for a page that stopped being built."""
+    facts = c.facts.values()
+    born = max((str(f.get("first") or f.get("rec")) for f in facts if _day(f.get("first") or f.get("rec"))), default="")
+    touched = max((str(f["rec"]) for f in facts if _day(f.get("rec"))), default="")
+    if not born:
+        return ""
+    age = c.age(born)
+    out = _("The last new fact came on {d}").format(d=f"<b>{c.d(born)}</b>")
+    if age is not None and age > 0:
+        out += ", " + pl(age, _("{n} day before this page was built|{n} days before this page was built"))
+    out += "."
+    if touched[:10] > born[:10]:
+        out += " " + _("The last change on {d}.").format(d=f"<b>{c.d(touched)}</b>")
+    fresh = sum(1 for f in c.current if is_new(c, f))
+    return out + " " + (pl(fresh, _("{n} new fact in 30 days.|{n} new facts in 30 days.")) if fresh
+                        else _("Nothing new in 30 days."))
+
+
+def _names(c: _Ctx) -> str:
+    count = {eid: 0 for eid in c.ents}
+    for f in c.live:
+        for e in c.names(f):
+            count[e] += 1
+    order = sorted(c.ents.values(), key=lambda e: (-count[e["id"]], str(e.get("name"))))
+    chips = [f'<a class="mm-nm" href="#mmap/e{int(e["id"])}"><span>{esc(e.get("name"))}</span> <b>{count[e["id"]]}</b></a>' for e in order]
+    loose = sum(1 for f in c.live if not c.names(f))
     if loose:
-        out += sec(_("Not linked to any name"), pl(len(loose), _("{n} fact|{n} facts")), _by_category(c, loose))
-    return out or f'<div class="card mm-small">{_("No names in this store yet.")}</div>'
+        chips.insert(NAMES_ON_OVERVIEW if len(chips) > NAMES_ON_OVERVIEW else len(chips),
+                     f'<a class="mm-nm none" href="#mmap/loose"><span>{_("without a name")}</span> <b>{loose}</b></a>')
+    if not chips:
+        return ""
+    head, rest = chips[:NAMES_ON_OVERVIEW + 1], chips[NAMES_ON_OVERVIEW + 1:]
+    return (f'<nav class="mm-names" aria-label="{esc(_("Who and what the memory is about"))}">{"".join(head)}'
+            + (f'<details><summary>{pl(len(rest), _("{n} more name|{n} more names"))}</summary>{"".join(rest)}</details>' if rest else "")
+            + '</nav>')
 
 
-def _by_category(c: _Ctx, facts: list, hide_ent=None) -> str:
+def panel_loose(c: _Ctx) -> str:
+    """The facts with no name, by the kind of fact: where the «without a name» button of the first page leads."""
     groups: dict[str, list] = {}
-    for f in facts:
-        groups.setdefault(str(f.get("cat") or _("no category")), []).append(f)
-    return "".join(f'<h3 class="mm-cat">{esc(cat)}</h3>' + "".join(fact_card(c, f, hide_ent) for f in fs)
-                   for cat, fs in sorted(groups.items()))
+    for f in c.live:
+        if not c.names(f):
+            groups.setdefault(category_label(f.get("cat")), []).append(f)
+    return (f'<a class="mm-back" href="#mmap">← {_("All memory")}</a>'
+            + title(_("Facts without a name"), _("The agent did not tie them to a person or a thing: they are found by their words."))
+            + "".join(part(esc(name), pl(len(fs), _("{n} fact|{n} facts")), "<ul>" + "".join(fact_item(c, f, kind=False) for f in fs) + "</ul>")
+                      for name, fs in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0]))))
+
+
+def _by_month(c: _Ctx, facts: list) -> str:
+    """The facts by the month they were recorded in, newest first; after OPEN_FACTS the older months are folded."""
+    full = _("January|February|March|April|May|June|July|August|September|October|November|December").split("|")
+    groups: dict[str, list] = {}
+    for f in sorted(facts, key=lambda f: (str(f.get("rec") or ""), f["id"]), reverse=True):
+        day = _day(f.get("rec"))
+        groups.setdefault(day.strftime("%Y-%m") if day else "", []).append(f)
+    shown, out, old, old_n = 0, "", "", 0
+    for key, fs in groups.items():
+        name = full[int(key[5:]) - 1] + ("" if int(key[:4]) == c.year else " " + key[:4]) if key else _("No date")
+        html = part(esc(name), pl(len(fs), _("{n} fact|{n} facts")), "<ul>" + "".join(fact_item(c, f) for f in fs) + "</ul>")
+        if shown >= OPEN_FACTS:
+            old, old_n = old + html, old_n + len(fs)
+        else:
+            out += html
+        shown += len(fs)
+    if old:
+        out += f'<details class="mm-old"><summary>{pl(old_n, _("{n} older fact|{n} older facts"))}</summary>{old}</details>'
+    return out
+
+
+def _count_questions(n: int) -> str:
+    return pl(n, _("{n} question for you|{n} questions for you"))
+
+
+def panel_home(c: _Ctx) -> str:
+    n = len(c.questions)
+    if not c.current:
+        return title(_("No facts in this store yet.")) + _scope(c)
+    asked = ""
+    if n:
+        rows = ""
+        for p in c.questions[:ASKED_ON_OVERVIEW]:
+            q = question(c, p)
+            quote = " ↔ ".join(re.sub(r"</?a\b[^>]*>", "", text) for _label, text, _meta in q["sides"]) or q["title"]
+            rows += f'<a href="#mmap/pending"><b>{q["kind"]}</b>{quote}</a>'
+        if n > ASKED_ON_OVERVIEW:
+            rows += f'<a class="mm-more" href="#mmap/pending">{_("All questions")} →</a>'
+        asked = part(_("Now"), _("needed from you"), f'<div class="mm-ask"><p>{_count_questions(n)}</p>{rows}</div>')
+    else:
+        asked = part(_("Now"), "", f'<p class="mm-m">{_("Nothing is needed from you.")}</p>')
+    gone = ""
+    if c.dim:
+        gone = part(_("Gone quiet"), pl(len(c.dim), _("{n} record|{n} records")),
+                    f'<p class="mm-m">{_("They are still in memory, but search no longer finds them: the agent will not recall them by itself. If one is still needed, tell the agent again in the chat.")}</p><ul>'
+                    + "".join(f'<li data-f="{int(f["id"])}"><p class="mm-t"><a href="#mmap/f{int(f["id"])}">{esc(f.get("text"))}</a></p></li>' for f in c.dim)
+                    + '</ul>', "dim", "mm-dim")
+    note = limit_note(c)
+    # over the export's size limit the page has a part of the store: it counts what is here, not what is remembered
+    head = _("{n} fact on the map|{n} facts on the map") if note else _("The agent remembers {n} fact|The agent remembers {n} facts")
+    return (f'<div class="mm-hero"><div><h2 class="mm-h1">{pl(len(c.live), head)}</h2>'
+            f'<p class="mm-lead">{_freshness(c)}</p></div>{_months(c)}</div>'
+            + (f'<p class="mm-m mm-limit">{esc(note)}</p>' if note else "") + _names(c)
+            + f'<div class="mm-tm">{asked}{_by_month(c, c.live)}{gone}</div>' + _scope(c))
+
+
+def _scope(c: _Ctx) -> str:
+    return (f'<p class="mm-foot">{_("This is one memory store, not everything the agent knows: note files (MEMORY.md, USER.md) and the stores of other chats and devices are separate.")} '
+            f'{_("Read-only: changes go through the chat.")} <a href="#mmap/about">{_("About the map")}</a></p>')
+
+
+def fact_tile(c: _Ctx, f, hide, big: bool) -> str:
+    st = states(c, f)
+    others = [ent_link(c, e) for e in c.names(f) if e != hide]
+    return (f'<article class="mm-tile {"big " if big else ""}{" ".join(st)}"><p class="mm-t"><a href="#mmap/f{int(f["id"])}">{esc(f.get("text"))}</a>'
+            f'{marks(c, f)}</p><p class="mm-m">{used(f)}<br>{dot(who(f), c.d(f.get("rec")) if f.get("rec") else "")}'
+            + (f'<br>{_("also about")}: {", ".join(others)}' if others else "") + '</p></article>')
 
 
 def panel_entity(c: _Ctx, e) -> str:
     eid = e["id"]
-    s = ent_stats(c, eid)
-    calm = [f for f in s["cur"] if f not in s["att"]]
-    past = [f for f in s["fs"] if f.get("status") != "current"]
-    rel: dict[int, int] = {}
-    for f in s["cur"]:
-        for o in f.get("ents") or []:
-            if o != eid and o in c.ents:
-                rel[o] = rel.get(o, 0) + 1
+    mine = lambda fs: [f for f in fs if eid in (f.get("ents") or [])]  # noqa: E731
+    live = sorted(mine(c.live), key=lambda f: (-(_int(f.get("recalls")) or 0), -f["id"]))
+    dim, past = mine(c.dim), [f for f in mine(c.facts.values()) if f.get("status") != "current"]
     aliases = [a for a in (e.get("aliases") or []) + (e.get("text_aliases") or []) if isinstance(a, str)]
-    standing = (_("name guessed from one fact on {d}, nobody confirmed it").format(d=c.d(e.get("since")))
-                if e.get("standing") == "provisional" else _("name confirmed"))
-    kv = (f'<dl class="mm-kv"><dt>{_("Last record")}</dt><dd>{c.d(s["last_rec"]) if s["last_rec"] else "—"}</dd>'
-          f'<dt>{_("Last confirmation by a person")}</dt><dd>{c.d(s["last_conf"]) if s["last_conf"] else _("none")}</dd>'
-          f'<dt>{_("Needs attention")}</dt><dd>{pl(len(s["att"]), _("{n} fact|{n} facts")) if s["att"] else _("nothing")}</dd></dl>')
-    out = (f'<a class="mm-back" href="#mmap/ents">← {_("People and topics")}</a>'
-           f'<h2 class="mm-title">{esc(e.get("name"))}</h2>'
-           f'<p class="mm-small mm-type">{type_label(c, e)}</p>'
-           f'<div class="mm-meta"><span class="mm-chip {"o-unk" if e.get("standing") == "provisional" else ""}">{esc(standing)}</span>'
-           + (f'<span class="mm-m">{_("also")}: {esc(", ".join(aliases))}</span>' if aliases else "")
-           + f'<span class="mm-m">{pl(len(s["cur"]), _("{n} fact|{n} facts"))}</span></div>' + kv)
-    if s["att"]:
-        out += sec(_("Needs attention"), "", "".join(fact_card(c, f, eid) for f in s["att"]))
-    out += sec(_("What the agent knows"), "", _by_category(c, calm, eid) if calm
-               else f'<p class="mm-small">{_("Nothing else — everything is above.")}</p>')
-    if rel:
-        rows = "".join(f'<div class="mm-rel">{ent_chip(c, o)}<span class="mm-m">'
-                       f'{pl(k, _("{n} shared fact|{n} shared facts"))}</span></div>'
-                       for o, k in sorted(rel.items(), key=lambda x: (-x[1], x[0])))
-        out += sec(_("Connections"), _("a connection is a shared fact, not a relationship"),
-                   f'<div class="card mm-eg">{ego_svg(c, e, rel)}<div class="mm-eg-list">{rows}</div></div>')
-    if past:
-        out += sec(_("Before"), "", "".join(fact_card(c, f, eid) for f in past))
-    if c.data["TOMBS"]:
-        out += (f'<p class="mm-foot">{_("Forgotten facts are not shown under anyone’s name: after «forget» their text is gone everywhere, here too.")} '
-                f'<a href="#mmap/removed">{_("Removed and closed")}</a></p>')
+    last = max((str(f["rec"]) for f in live if _day(f.get("rec"))), default="")
+    about = [type_label(c, e), f'{_("also")}: {esc(", ".join(aliases))}' if aliases else ""]
+    out = (f'<a class="mm-back" href="#mmap">← {_("All memory")}</a><div class="mm-top"><h2 class="mm-h1">{esc(e.get("name"))}</h2>'
+           f'<p class="mm-lead"><b>{pl(len(live), _("{n} fact|{n} facts"))}</b>'
+           + (f' · {_("last recorded {d}").format(d=c.d(last))}' if last else "") + '</p></div>'
+           + (f'<p class="mm-m mm-who">{dot(*about)}</p>' if any(about) else ""))
+    if e.get("standing") == "provisional":
+        out += hint(_("The agent took this name from one fact, nobody confirmed it.") + " "
+                    + _("Confirm: «{name} is a name» · remove: «{name} is not a name» — the facts stay.").format(name=esc(e.get("name"))))
+    rel: dict[int, int] = {}
+    for f in live + dim:
+        for o in c.names(f):
+            if o != eid:
+                rel[o] = rel.get(o, 0) + 1
+    near = ""
+    if f"e{eid}" in c.drawn:
+        links = ", ".join(ent_link(c, o) for o, _k in sorted(rel.items(), key=lambda x: (-x[1], x[0]))[:12])
+        near = (f'<article class="mm-tile near"><p class="mm-t">{_("Next to it in memory")}</p><p class="mm-m">'
+                + (links or _("no other names in these facts"))
+                + f'</p><a class="mm-btn" href="#mmap/graph/e{int(eid)}">{_("Show the connections")}</a></article>')
+    big = 2 if len(live) >= 4 and _int(live[1].get("recalls")) else 0
+    out += (f'<div class="mm-wall">{"".join(fact_tile(c, f, eid, i < big) for i, f in enumerate(live))}{near}</div>')
+    lists = [(_("Gone quiet"), _("search no longer finds them"), dim, "dim"), (_("Before"), _("no longer in force"), past, "past")]
+    out += "".join(part(h, note, "<ul>" + "".join(fact_item(c, f, eid) for f in fs) + "</ul>", cls) for h, note, fs, cls in lists if fs)
     return out
-
-
-EGO_MAX = 8
-
-
-def _short(name: str, n: int = 14) -> str:
-    return name if len(name) <= n else name[:n - 1].rstrip() + "…"
-
-
-def ego_svg(c: _Ctx, e, rel: dict) -> str:
-    """This name in the middle, the names it shares facts with around it: the line is as thick as the number of
-    shared facts, which is written on the node. The EGO_MAX with most shared facts; the list beside has them all."""
-    top = sorted(rel.items(), key=lambda x: (-x[1], x[0]))[:EGO_MAX]
-    if not top:
-        return ""
-    w, h, cx, cy, r = 320, 250, 160, 122, 88
-    most = max(k for _o, k in top)
-    lines, nodes = [], []
-    # an even count starts half a step off the top, so no node sits right below the centre, on its label
-    start = -math.pi / 2 + (math.pi / len(top) if len(top) % 2 == 0 else 0.0)
-    for i, (o, k) in enumerate(top):
-        a = start + 2 * math.pi * i / len(top)
-        x, y = cx + r * math.cos(a), cy + r * math.sin(a)
-        name = str(c.ents[o].get("name") or "")
-        kind = {"person": "p", "topic": "t"}.get(c.ents[o].get("type"), "u")
-        width = 1 + 4 * k / most
-        lines.append(f'<line class="mm-eg-edge" x1="{cx}" y1="{cy}" x2="{x:.1f}" y2="{y:.1f}" stroke-width="{width:.1f}"/>')
-        ty = y + (-17 if y < cy - 1 else 25)
-        nodes.append(f'<a href="#mmap/e{int(o)}" class="mm-eg-node {kind}"><title>{esc(name)} · '
-                     f'{esc(pl(k, _("{n} shared fact|{n} shared facts")))}</title>'
-                     f'<circle cx="{x:.1f}" cy="{y:.1f}" r="12"/>'
-                     f'<text class="mm-eg-k" x="{x:.1f}" y="{y + 4:.1f}">{k}</text>'
-                     f'<text x="{x:.1f}" y="{ty:.1f}">{esc(_short(name))}</text></a>')
-    me = str(e.get("name") or "")
-    center = (f'<g class="mm-eg-me"><circle cx="{cx}" cy="{cy}" r="17"/>'
-              f'<text x="{cx}" y="{cy + 35}">{esc(_short(me, 18))}</text></g>')
-    more = len(rel) - len(top)
-    label = _("Connections of {name}").format(name=me)
-    return (f'<div class="mm-eg-fig"><svg viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">'
-            + "".join(lines) + center + "".join(nodes) + '</svg>'
-            + (f'<p class="mm-small">{_("+{n} more — all in the list").format(n=more)}</p>' if more > 0 else "")
-            + '</div>')
 
 
 def timeline(c: _Ctx, f: dict, versions: list) -> str:
@@ -749,32 +807,40 @@ def timeline(c: _Ctx, f: dict, versions: list) -> str:
 
 def panel_fact(c: _Ctx, f) -> str:
     fid = f["id"]
-    ents = [e for e in f.get("ents") or [] if e in c.ents]
+    ents = c.names(f)
     back = (f'<a class="mm-back" href="#mmap/e{int(ents[0])}">← {esc(c.ents[ents[0]].get("name"))}</a>' if ents
-            else f'<a class="mm-back" href="#mmap/ents">← {_("People and topics")}</a>')
-    flags = fact_flags(c, f)
+            else f'<a class="mm-back" href="#mmap">← {_("All memory")}</a>')
+    notes = []
+    if f.get("status") == "ended":
+        notes.append(_("No longer in force") + (f' · {_("until {d}").format(d=c.d(f.get("to")))}' if f.get("to") else ""))
+    others = [x.get("b") if x.get("a") == fid else x.get("a") for x in c.conflicts
+              if fid in (x.get("a"), x.get("b")) and pair(x) not in c.merging]
+    if others:
+        notes.append(f'{_("Disagrees with")} {", ".join(fref(o) for o in others)} — <a href="#mmap/pending">{_("see the question")}</a>')
+    if any(p.get("kind") == "merge" and fid in (p.get("keep"), p.get("copy")) for p in c.pending):
+        notes.append(f'{_("Recorded twice")} — <a href="#mmap/pending">{_("see the question")}</a>')
+    notes += [weak_label(c, w, f) for w in f.get("weak") or []] if f.get("status") == "current" else []
     conf = [x for x in f.get("conf") or [] if isinstance(x, dict)]
-    origin = origin_label(f.get("origin"))[1]
     rec = [c.d(f.get("rec")), via_label(f.get("via")), chat_label(f.get("chat"))]
     rec.append(_("from the words of {who}").format(who=esc(f.get("by"))) if f.get("by") else _("author of the message not recorded"))
     since = c.d(f.get("from")) if f.get("from") else _("{d} (no start date was named — counted from the record)").format(d=c.d(f.get("rec")))
     until = _("until {d}").format(d=c.d(f.get("to"))) if f.get("to") else _("to this day")
-    recalls = _int(f.get("recalls"))
-    used = (pl(recalls, _("came up {n} time|came up {n} times")) if recalls else _("never")) if recalls is not None else "—"
+    usage = used(f) or "—"
     helpful = _int(f.get("helpful"))
     if helpful:
-        used += " · " + pl(helpful, _("marked useful {n} time|marked useful {n} times"))
+        usage += " · " + pl(helpful, _("marked useful {n} time|marked useful {n} times"))
     num = f.get("trust")
     trust = (f'{esc(trust_label(f.get("trust_level")))} ({num:.2f} {_("of 1")}). '
              if isinstance(num, (int, float)) else "")
-    kv = (f'<dl class="mm-kv"><dt>{_("Who stands behind it")}</dt><dd>{esc(origin)}</dd>'
+    kv = (f'<dl class="mm-kv"><dt>{_("Who stands behind it")}</dt><dd>{esc(origin_label(f.get("origin")))}</dd>'
           f'<dt>{_("Recorded")}</dt><dd>{" · ".join(rec)}</dd>'
           f'<dt>{_("In force")}</dt><dd>{_("from")} {since} — {until}</dd>'
           f'<dt>{_("Confirmations")}</dt><dd>'
           + ("; ".join(c.d(x.get("d")) + (f' — {esc(x.get("by"))}' if x.get("by") else "") for x in conf) if conf
              else _("nobody confirmed it"))
-          + f'</dd><dt>{_("Trust")}</dt><dd>{trust}{_("Built from the origin, confirmations and usefulness marks; it is not a probability of truth.")}</dd>'
-          f'<dt>{_("Used")}</dt><dd>{used}</dd></dl>')
+          + f'</dd><dt>{_("Used")}</dt><dd>{usage}</dd>'
+          f'<dt>{_("Trust")}</dt><dd>{trust}{_("Built from the origin, confirmations and usefulness marks; it is not a probability of truth.")}</dd>'
+          + (f'<dt>{_("Category")}</dt><dd>{esc(f.get("cat"))}</dd>' if f.get("cat") else "") + '</dl>')
     versions = [v for v in f.get("versions") or [] if isinstance(v, dict)]
     vhtml = ""
     for v in versions:
@@ -786,65 +852,26 @@ def panel_fact(c: _Ctx, f) -> str:
             text = f'<span class="mm-dim">{_("Hidden by the safety screen.")}</span>'
         else:
             text = esc(v.get("text"))
-        vhtml += (f'<div class="card mm-ver {esc(v.get("status"))}"><div class="mm-m">'
-                  + _("version {n}").format(n=esc(v.get("seq"))) + f' · {version_status(v.get("status"))} · '
-                  + _("recorded {d}").format(d=c.d(v.get("rec"))) + (f' · {span}' if span else "")
-                  + f'</div><div>{text}</div></div>')
+        vhtml += (f'<li class="{esc(v.get("status"))}"><p class="mm-t">{text}</p><p class="mm-m">'
+                  + dot(_("version {n}").format(n=esc(v.get("seq"))), esc(version_status(v.get("status"))),
+                        _("recorded {d}").format(d=c.d(v.get("rec"))), span) + '</p></li>')
     merged = [m for m in f.get("mergedFrom") or [] if isinstance(m, dict)]
-    mhtml = "".join(f'<div class="card mm-ver"><div class="mm-m">№{esc(m.get("id"))} · {c.d(m.get("d"))}'
-                    + (f' · {esc(m.get("prop"))}' if m.get("prop") else "") + '</div>'
-                    + f'<div class="mm-dim">{esc(m.get("text")) if m.get("text") is not None else _("Hidden by the safety screen.")}</div></div>'
-                    for m in merged)
-    chips = "".join(ent_chip(c, e) for e in ents) + (f'<span class="mm-chip">{esc(f.get("cat"))}</span>' if f.get("cat") else "")
-    return (back + f'<div class="mm-m">{_("Fact №{n}").format(n=int(fid))}</div>'
-            f'<h2 class="mm-title">{esc(f.get("text"))}</h2>'
-            f'<div class="mm-meta">{origin_chip(f.get("origin"))}{trust_chip(f, True)}{chips}</div>{flags}'
-            + sec(_("Where it comes from"), "", kv)
-            + (sec(_("Version history"), pl(len(versions), _("{n} version|{n} versions")),
-                   timeline(c, f, versions) + vhtml) if versions else "")
-            + (sec(_("Merged into it"), "", mhtml) if mhtml else "")
+    links = [ent_link(c, e) for e in ents]
+    return (back + f'<h2 class="mm-h1 fact">{esc(f.get("text"))}{marks(c, f)}</h2>'
+            f'<p class="mm-m mm-who">{dot(_("Fact №{n}").format(n=int(fid)), ", ".join(links))}</p>'
+            + (f'<ul class="mm-notes">{"".join(f"<li>{n}</li>" for n in notes)}</ul>' if notes else "") + kv
+            + (f'<a class="mm-btn" href="#mmap/graph/f{int(fid)}">{_("Show the connections")}</a>' if f"f{fid}" in c.drawn else "")
+            + (part(_("How it changed"), pl(len(versions), _("{n} version|{n} versions")),
+                    timeline(c, f, versions) + f'<ul>{vhtml}</ul>') if versions else "")
+            + (part(_("Merged into it"), "", f"<ul>{_merged(c, merged)}</ul>") if merged else "")
             + hint(_("Read-only. To change it, say in the chat: «fact №{n} is outdated: …», «№{n} is a mistake» or «forget №{n}».").format(n=int(fid))))
 
 
-def panel_conflicts(c: _Ctx) -> str:
-    if not c.conflicts:
-        return f'<div class="card mm-small">{_("No contradictions between facts.")}</div>'
-    out = (f'<p class="mm-lead">{_("Two facts about the same thing say different things. The agent does not choose by itself: both stay until a person answers.")}</p>')
-    for x in c.conflicts:
-        a, b = c.facts.get(x.get("a")), c.facts.get(x.get("b"))
-        if not a or not b:  # a side the export's size limit left out: the card stays, that side is its number
-            out += (f'<div class="card mm-pend"><div class="mm-row"><span class="pill p-no">{_("contradiction")}</span>'
-                    + "".join(ent_chip(c, e) for e in x.get("shared") or []) + '</div><div class="mm-pair">'
-                    + side(c, _int(x.get("a")) if _int(x.get("a")) is not None else "?", _("One side"))
-                    + side(c, _int(x.get("b")) if _int(x.get("b")) is not None else "?", _("The other side"))
-                    + f'</div><p class="mm-small">{esc(_("A side that is not on the map: the store is over the map’s size limit."))}</p></div>')
-            continue
-        rel = x.get("relies") if isinstance(x.get("relies"), dict) else {}
-        on = rel.get("on")
-        shared = "".join(ent_chip(c, e) for e in x.get("shared") or [])
-        since = (f'<span class="mm-m">{_("both stand since {d}").format(d=c.d(x["since"]))}</span>'
-                 if x.get("since") else "")
-        if on in (a["id"], b["id"]):
-            first, second = (a, b) if on == a["id"] else (b, a)
-            pair = side(c, first["id"], _("Leans on now")) + side(c, second["id"], _("Disagrees"))
-            why = _leans_why(c, rel, first["id"], second["id"])
-            outdated, mistake = second["id"], first["id"]  # the side search does not lean on is the one to question
-        else:
-            first, second = (a, b) if str(a.get("rec") or "") <= str(b.get("rec") or "") else (b, a)
-            pair = side(c, first["id"], _("Recorded earlier")) + side(c, second["id"], _("Recorded later"))
-            outdated, mistake = first["id"], second["id"]
-            why = {"tie": _("Search weighs both the same: which comes first depends on the question."),
-                   "neither_found": _("Both are below the trust floor: search finds neither."),
-                   "rerank": _("The reranker orders them by the question’s text: which comes first depends on the question."),
-                   "settings_unknown": _("The memory settings could not be read, so the order is not known.")}.get(
-                rel.get("why"), "")
-        out += (f'<div class="card mm-pend"><div class="mm-row"><span class="pill p-no">{_("contradiction")}</span>'
-                f'{shared}{since}</div><div class="mm-pair">{pair}</div>'
-                + (f'<p class="mm-small">{esc(why)}</p>' if why else "")
-                + _differ(x, a["id"], b["id"])
-                + hint(_("Answer in the chat: «fact №{a} is outdated: …» or «№{b} is a mistake» — or «both are right».").format(
-                    a=int(outdated), b=int(mistake))) + '</div>')
-    return out
+def _merged(c: _Ctx, rows: list) -> str:
+    return "".join(f'<li><p class="mm-t">{esc(m.get("text")) if m.get("text") is not None else _("Hidden by the safety screen.")}</p>'
+                   f'<p class="mm-m">№{esc(m.get("id", m.get("from")))}'
+                   + (f' → {fref(m.get("into"))}' if "into" in m else "") + f' · {c.d(m.get("d"))}'
+                   + (f' · {esc(m.get("prop"))}' if m.get("prop") else "") + '</p></li>' for m in rows)
 
 
 def _leans_why(c: _Ctx, rel: dict, first: int, second: int) -> str:
@@ -852,9 +879,8 @@ def _leans_why(c: _Ctx, rel: dict, first: int, second: int) -> str:
     one, two = sides.get(str(first)) or {}, sides.get(str(second)) or {}
     num = lambda v: f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"  # noqa: E731
     if rel.get("why") == "floor":
-        floor = (c.snap.get("ranking") or {}).get("min_trust") if isinstance(c.snap.get("ranking"), dict) else None
         return _("Search does not find №{b} at all: its trust {t} is below the floor {f}.").format(
-            b=second, t=num(two.get("trust")), f=num(floor))
+            b=second, t=num(two.get("trust")), f=num(c.floor))
     text = _("When a question fits both equally, search puts №{a} first: trust {ta} against {tb}").format(
         a=first, ta=num(one.get("trust")), tb=num(two.get("trust")))
     if isinstance(one.get("decay"), (int, float)) and isinstance(two.get("decay"), (int, float)):
@@ -875,53 +901,43 @@ def _differ(x: dict, a: int, b: int) -> str:
     return f'<p class="mm-small"><b>{_("What differs")}:</b> {" · ".join(bits)}</p>' if bits else ""
 
 
-def panel_weak(c: _Ctx) -> str:
+def panel_pending(c: _Ctx) -> str:
+    n = len(c.questions)
+    out = (title(_count_questions(n), _("Answer in the chat: nothing can be changed on this page."))
+           + "".join(question_block(question(c, p)) for p in c.questions)) if n else \
+        title(_("Nothing is needed from you."))
     groups: dict[str, list] = {}
-    for f in c.facts.values():
-        if f.get("status") != "current":
-            continue
+    for f in c.live:   # what search no longer finds is on the first page, under its own words
         for w in f.get("weak") or []:
             groups.setdefault(w, []).append(f)
-    out = (f'<p class="mm-lead">{_("Facts the agent leans on with a reservation. These are candidates for «still relevant?», not mistakes; their cards are dashed everywhere.")}</p>')
-    names = {"low_trust": _("Low trust"), "never_recalled": _("Never came up in 60+ days"),
-             "unconfirmed_inference": _("Inferences nobody confirmed"), "near_duplicate": _("Almost repeat another fact"),
-             "no_source": _("Source not recorded")}
-    count = _counts(c)["weak"]
-    if count:
-        out += f'<p class="mm-small">{pl(count, _("{n} fact on a weak basis|{n} facts on a weak basis"))}</p>'
-    for code, fs in sorted(groups.items()):
-        out += sec(names.get(code, esc(code)), pl(len(fs), _("{n} fact|{n} facts")), "".join(fact_card(c, f) for f in fs))
-    if not groups:
-        out += f'<div class="card mm-small">{_("No facts on a weak basis.")}</div>'
-    legacy = _int((c.snap.get("counts") or {}).get("legacy")) or 0
-    if legacy:
-        out += f'<p class="mm-foot">{pl(legacy, _("{n} old record without a source is not counted as weak — see «About the snapshot».|{n} old records without a source are not counted as weak — see «About the snapshot»."))}</p>'
+    names = {"never_recalled": _("Never came up in 60+ days"), "near_duplicate": _("Almost repeat another fact"),
+             "unconfirmed_inference": _("The agent’s guesses nobody confirmed"), "no_source": _("Who said it is not recorded")}
     prov = [e for e in c.ents.values() if e.get("standing") == "provisional"]
+    if groups or prov:
+        out += (f'<div class="mm-top sub"><h2 class="mm-h2">{_("Worth a look, not urgent")}</h2>'
+                f'<p class="mm-lead">{_("Not mistakes: records the agent is less sure of. Leave them, or tell the agent in the chat what is right.")}</p></div>')
+    for code, fs in sorted(groups.items()):
+        out += part(names.get(code, esc(code)), pl(len(fs), _("{n} fact|{n} facts")),
+                    "<ul>" + "".join(fact_item(c, f) for f in fs) + "</ul>")
     if prov:
-        rows = "".join(f'<div class="card mm-pend"><div class="mm-row">{ent_chip(c, e["id"])}<span class="mm-m">'
-                       + _("since {d}").format(d=c.d(e.get("since")))
-                       + (f' · {_("unconfirmed for 60+ days")}' if e.get("stale") else "") + '</span></div>'
-                       + hint(_("Confirm: «{name} is a name» · remove: «{name} is not a name» — the facts stay.").format(
-                           name=esc(e.get("name")))) + '</div>' for e in prov)
-        out += sec(_("Names guessed from one fact"), pl(len(prov), _("{n} name|{n} names")), rows)
+        rows = "".join(f'<li><p class="mm-t">{ent_link(c, e["id"])}</p><p class="mm-m">'
+                       + dot(_("since {d}").format(d=c.d(e["since"])) if e.get("since") else "",
+                             _("unconfirmed for 60+ days") if e.get("stale") else "") + "<br>"
+                       + _("Confirm: «{name} is a name» · remove: «{name} is not a name» — the facts stay.").format(name=esc(e.get("name")))
+                       + '</p></li>' for e in prov)
+        out += part(_("Names taken from one fact"), pl(len(prov), _("{n} name|{n} names")), f"<ul>{rows}</ul>")
     return out
 
 
-def panel_pending(c: _Ctx) -> str:
-    if not c.pending:
-        return f'<div class="card mm-small">{_("Nothing waits for a decision.")}</div>'
-    return (f'<p class="mm-lead">{_("The nightly review changes nothing by itself — it asks. A question stays here until you answer the agent in the chat.")}</p>'
-            + "".join(pending_card(c, p) for p in c.pending))
-
-
 def feed_row(c: _Ctx, x) -> str:
-    cls, label = {"new": ("p-ok", _("new")), "chg": ("p-avail", _("changed")), "end": ("tg id", _("closed")),
-                  "conf": ("p-ok", _("confirmed")), "del": ("p-no", _("forgotten")), "mrg": ("p-avail", _("merged")),
-                  "night": ("p-part", _("night review"))}.get(x.get("k"), ("tg id", str(x.get("k") or "?")))
     k = x.get("k")
+    cls, label = {"new": ("new", _("new")), "chg": ("chg", _("changed")), "end": ("", _("closed")),
+                  "conf": ("new", _("confirmed")), "del": ("", _("forgotten")), "mrg": ("", _("merged")),
+                  "night": ("", _("night review"))}.get(k, ("", str(k or "?")))
+    tip = ""
     if k in ("new", "chg", "end", "conf"):
         f = c.facts.get(x.get("f"))
-        body = (fref(x["f"]) + " " + esc(f.get("text")) if f else "№" + esc(x.get("f")))
+        body = f'<a href="#mmap/f{int(x["f"])}">{esc(f.get("text"))}</a>' if f else "№" + esc(x.get("f"))
         if k == "chg" and x.get("how") == "corrected":
             body += f' <span class="mm-m">{_("a mistake was corrected")}</span>'
         if k == "conf" and x.get("by"):
@@ -933,53 +949,104 @@ def feed_row(c: _Ctx, x) -> str:
     elif k == "night":
         alerts = [a for a in x.get("alerts") or [] if isinstance(a, str)]
         stats = x.get("stats") if isinstance(x.get("stats"), dict) else {}
-        at = str(x.get("at") or "")
-        body = _("Nightly review") + (f' {esc(at[11:16])}' if len(at) >= 16 else "") + " — "
-        body += ("; ".join(f'<b class="mm-warn">{alert_label(a)}</b>' for a in alerts) if alerts else _("no warnings"))
-        if stats:
-            body += f' <span class="mm-m">{" · ".join(esc(k2) + " " + esc(v) for k2, v in stats.items())}</span>'
+        body = "; ".join(f'<b class="mm-warn">{alert_label(a)}</b>' for a in alerts) if alerts else _("no warnings")
+        tip = " · ".join(f"{k2} {v}" for k2, v in stats.items())   # the review's own counters, for whoever knows them
     else:
         body = esc(k)
-    return f'<div class="evt"><span class="pill {cls}">{esc(label)}</span><span class="etx">{body}</span></div>'
+    return (f'<li class="{"quiet" if k == "night" and not x.get("alerts") else ""}"{f" title={chr(34)}{esc(tip)}{chr(34)}" if tip else ""}>'
+            f'<p class="mm-t"><span class="mm-mk {cls}">{esc(label)}</span> {body}</p></li>')
 
 
 def panel_week(c: _Ctx) -> str:
-    if not c.feed:
-        return f'<div class="card mm-small">{_("Nothing happened in the 7 days before the snapshot.")}</div>'
+    lead = _("{a} — {b}: what the agent learned, changed, confirmed and forgot, and what the nightly review did.").format(
+        a=c.d(c.snap.get("week_from")), b=c.d(c.snap.get("made")))
+    out = title(_("The last 7 days"), lead if c.feed else _("Nothing happened in the 7 days before the snapshot."))
     days: dict[str, list] = {}
     for x in c.feed:
         days.setdefault(str(x.get("d") or ""), []).append(x)
-    out = f'<p class="mm-lead">{_("{a} — {b}: what the agent learned, changed, confirmed and forgot, and what the nightly review did.").format(a=c.d(c.snap.get("week_from")), b=c.d(c.snap.get("made")))}</p>'
-    out += (f'<p class="mm-small">{pl(len(c.new_week), _("{n} new fact|{n} new facts"))} · '
-            f'{pl(len(c.feed), _("{n} event in all|{n} events in all"))}</p>')
     for d in sorted(days, reverse=True):
-        out += sec(c.d(d), "", '<div class="card mm-feed">' + "".join(feed_row(c, x) for x in days[d]) + '</div>')
-    return out
+        out += part(c.d(d), "", "<ul>" + "".join(feed_row(c, x) for x in days[d]) + "</ul>")
+    return out + _removed(c)
 
 
-def panel_removed(c: _Ctx) -> str:
+def _removed(c: _Ctx) -> str:
+    """What is no longer memory, four ways: a forgotten fact is its number and date, nothing else."""
     tombs = [t for t in c.data["TOMBS"] if isinstance(t, dict)]
     hidden = [h for h in c.data["HIDDEN"] if isinstance(h, dict)]
     merges = [m for m in c.data["MERGES"] if isinstance(m, dict)]
     ended = [f for f in c.facts.values() if f.get("status") == "ended"]
-    out = (f'<p class="mm-lead">{_("Four different things. Forgotten — the text is gone from memory, only the number and the date are left. Hidden — the safety screen keeps the text out of answers and out of this page. Merged — the copy became part of another fact’s history. Closed — no longer in force, the history stays.")}</p>')
-    rows = "".join(f'<div class="mm-tomb"><b>№{esc(t.get("id"))}</b><span class="mm-m">{c.d(t.get("d"))}</span></div>' for t in tombs)
-    out += sec(_("Forgotten on request"), pl(len(tombs), _("{n} fact|{n} facts")),
-               (f'<div class="card">{rows}</div>' if rows else f'<div class="card mm-small">{_("none")}</div>'))
-    if hidden:
-        rows = "".join(f'<div class="mm-tomb"><b>№{esc(h.get("id"))}</b><span class="mm-m">{_("recorded {d}").format(d=c.d(h.get("d")))} · '
-                       f'{screen_label(h.get("why"))}</span></div>' for h in hidden)
-        out += sec(_("Hidden by the safety screen"), _("the agent does not use them in answers either"), f'<div class="card">{rows}</div>')
-    if merges:
-        rows = "".join(f'<div class="card mm-ver"><div class="mm-m">№{esc(m.get("from"))} → '
-                       + (fref(m.get("into")) if _int(m.get("into")) else "—") + f' · {c.d(m.get("d"))}'
-                       + (f' · {esc(m.get("prop"))}' if m.get("prop") else "") + '</div>'
-                       + f'<div class="mm-dim">{esc(m.get("text")) if m.get("text") is not None else _("Hidden by the safety screen.")}</div></div>'
-                       for m in merges)
-        out += sec(_("Merged"), pl(len(merges), _("{n} fact|{n} facts")), rows)
-    if ended:
-        out += sec(_("No longer in force"), pl(len(ended), _("{n} fact|{n} facts")), "".join(fact_card(c, f) for f in ended))
-    return out
+    rows = [(_("Forgotten on request"), _("the text is gone, only the number and the date are left"),
+             "".join(f'<li><p class="mm-m"><b>№{esc(t.get("id"))}</b> · {c.d(t.get("d"))}</p></li>' for t in tombs)),
+            (_("No longer in force"), _("the history stays"), "".join(fact_item(c, f) for f in ended)),
+            (_("Merged"), _("the copy became part of another fact’s history"), _merged(c, merges)),
+            (_("Hidden by the safety screen"), _("the agent does not use them in answers either"),
+             "".join(f'<li><p class="mm-m"><b>№{esc(h.get("id"))}</b> · {_("recorded {d}").format(d=c.d(h.get("d")))} · '
+                     f'{screen_label(h.get("why"))}</p></li>' for h in hidden))]
+    body = "".join(part(h, note, f"<ul>{html}</ul>") for h, note, html in rows if html)
+    return f'<div class="mm-top sub"><h2 class="mm-h2">{_("Forgotten and closed")}</h2></div>{body}' if body else ""
+
+
+# ── connections ───────────────────────────────────────────────────────
+
+def graph(c: _Ctx) -> tuple[list, list]:
+    """What the connections page draws: hubs [(id, kind, text)] and facts [(fact, [hub ids], disputed with, repeats)].
+    A fact is tied to the names it is about; one with no name to the kind of fact it is. A pair is named once, at its
+    lower number. Over the limits the names with most facts stay, then the newest facts about them."""
+    count: dict[str, int] = {}
+    ties: dict[int, list[str]] = {}
+    cats: dict[str, str] = {}
+    for f in c.current:
+        hubs = [f"e{int(e)}" for e in dict.fromkeys(c.names(f))]
+        if not hubs:
+            label = category_label(f.get("cat"))
+            hubs = [cats.setdefault(label, f"g{len(cats)}")]
+        ties[f["id"]] = hubs
+        for h in hubs:
+            count[h] = count.get(h, 0) + 1
+    top = lambda kind, n: [h for h in sorted(count, key=lambda h: (-count[h], h)) if (h[0] == "g") == kind][:n]  # noqa: E731
+    drawn = set(top(False, GRAPH_NAMES) + top(True, GRAPH_GROUPS))
+    facts = [f for f in c.current if any(h in drawn for h in ties[f["id"]])]
+    if len(facts) > GRAPH_FACTS:
+        facts = sorted(facts, key=lambda f: (f["id"] in c.disputed or f["id"] in c.repeated, str(f.get("rec") or ""), f["id"]),
+                       reverse=True)[:GRAPH_FACTS]
+    ids = {f["id"] for f in facts}
+    argue = {frozenset((x.get("a"), x.get("b"))) for x in c.conflicts}
+
+    def mates(pairs, fid):
+        return sorted(max(p) for p in pairs if len(p) == 2 and p <= ids and min(p) == fid)
+
+    label_of = {h: label for label, h in cats.items()}
+    used_hubs = {h for f in facts for h in ties[f["id"]]} & drawn
+    hubs = [(h, "group" if h[0] == "g" else "name", label_of[h] if h[0] == "g" else str(c.ents[int(h[1:])].get("name") or ""))
+            for h in sorted(used_hubs, key=lambda h: (-count[h], h))]
+    return hubs, [(f, [h for h in ties[f["id"]] if h in used_hubs], mates(argue, f["id"]), mates(c.repeats, f["id"])) for f in facts]
+
+
+def panel_graph(c: _Ctx) -> str:
+    hubs, facts = c.hubs, c.dots
+    if not facts:
+        return title(_("No facts in this store yet."))
+    nums = lambda ids: " ".join(f"f{int(i)}" for i in ids)  # noqa: E731
+    hub_rows = "".join(f'<li data-n="{h}" data-k="{kind}">{esc(text)}</li>' for h, kind, text in hubs)
+    fact_rows = "".join(
+        f'<li data-n="f{int(f["id"])}" data-l="{" ".join(ls)}" data-x="{nums(x)}" data-r="{nums(r)}" data-s="{" ".join(states(c, f))}">'
+        f'<p class="mm-t"><a href="#mmap/f{int(f["id"])}">{esc(f.get("text"))}</a>{marks(c, f)}</p>'
+        f'<p class="mm-m">{dot(kind_of(c, f), _("gone quiet") if f["id"] in c.dim_ids else "", used(f))}</p></li>' for f, ls, x, r in facts)
+    words = {"data-many": _("Facts that connect names"), "data-few": _("Choose a name or a dot"),
+             "data-near": _("Next to it"), "data-card": _("Open the card")}
+    attrs = "".join(f' {k}="{esc(v)}"' for k, v in words.items())
+    cut = (f'<p class="mm-m">{_("Drawn: {what}. The names with most facts, then the newest facts.").format(what=f"{len(facts)} " + pl(len(c.current), _("of {n} fact|of {n} facts")))}</p>'
+           if len(facts) < len(c.current) else "")
+    return (title(_("What is connected with what"),
+                  _("A big circle is a name, a dot is a fact. Two facts are connected when they are about the same name. Press a circle or a dot: the texts are in the list.")) + cut
+            + f'<div class="mm-gr"{attrs}><div class="mm-cv" hidden><div class="mm-zoom"><button type="button" data-z="1" aria-label="{esc(_("Zoom in"))}">+</button>'
+              f'<button type="button" data-z="-1" aria-label="{esc(_("Zoom out"))}">−</button>'
+              f'<button type="button" data-z="0">{_("Whole map")}</button></div><div class="mm-tip" hidden></div></div>'
+              f'<div class="mm-gs"><h3 class="mm-gt" aria-live="polite">{_("All facts")}</h3><ul class="mm-gl">{fact_rows}</ul></div>'
+              f'<p class="mm-gk"><span><i class="name"></i>{_("a name")}</span><span><i class="group"></i>{_("facts without a name")}</span>'
+              f'<span><i class="f"></i>{_("a fact")}</span><span><i class="f new"></i>{_("new")}</span>'
+              f'<span><i class="f dim"></i>{_("gone quiet")}</span><span><i class="ln"></i>{_("disputed or a repeat")}</span></p>'
+              f'<ul class="mm-gh" hidden>{hub_rows}</ul></div>')
 
 
 def panel_about(c: _Ctx, every: int) -> str:
@@ -1022,16 +1089,10 @@ def panel_about(c: _Ctx, every: int) -> str:
         (_("Behind the dashboard’s password."), _("The tab is part of the dashboard page and makes no requests of its own.")),
         (_("Read-only."), _("There are no edit or delete buttons: every change to memory goes through the chat, so it has an author and a date.")),
         (_("A snapshot, rebuilt with the dashboard ({f}).").format(f=freq), _("What the agent learned or forgot after the moment above is not here yet; «forget» reaches this page on the next rebuild.")),
-        (_("One store."), _("Stores of separate chats are not opened, not even counted.")),
+        (_("One store."), _("Stores of separate chats are not opened, not even counted. Note files (MEMORY.md, USER.md) and facts brought from other devices are not here either.")),
         (_("Downloaded copies are outside «forget».") , _("If you save or forward this page, deleting that copy is up to you.")),
     ])
-    legend = (f'<div class="mm-meta">{origin_chip("said")}{origin_chip("confirmed")}{origin_chip("inferred")}{origin_chip("unknown")}</div>'
-              f'<p class="mm-small">{_("Who stands behind a fact: a person said it · the agent inferred it and a person agreed · the agent inferred it and nobody confirmed · recorded before this was tracked.")}</p>'
-              f'<div class="mm-meta">{trust_chip({"trust_level": "strong"})}{trust_chip({"trust_level": "normal"})}{trust_chip({"trust_level": "weak"})}</div>'
-              f'<p class="mm-small">{_("Trust in three words: weak below 0.45 · normal 0.45–0.6 · strong from 0.65. The number is on the fact card.")}</p>'
-              f'<p class="mm-small">{_("A dashed card is a weak basis. A struck-through one is no longer in force. A red line is a contradiction.")}</p>')
-    return (kv + sec(_("Boundaries"), "", f'<div class="card mm-bounds">{bounds}</div>')
-            + sec(_("How to read a card"), "", f'<div class="card">{legend}</div>'))
+    return title(_("About the map")) + kv + part(_("Boundaries"), "", f'<div class="mm-bounds">{bounds}</div>')
 
 
 # ── the view ──────────────────────────────────────────────────────────
@@ -1051,15 +1112,9 @@ def _style() -> str:
         return _LABEL_CSS
 
 
-def _head(cfg: Config, made: str = "") -> str:
-    meta = f'{_("source")} — <b>holographic · memory_map.py</b>'
-    if made:
-        meta += f' · {_("snapshot")} <b>{made}</b>'
-    return (f'<div class="vh"><div class="kick">{_("What the agent remembers")}</div><h1>{_("Memory map")}'
-            f' <span class="exp" title="{_("A new feature: its format and rules may still change. The memory plugin’s docs/memory-map.md lists its limits.")}">'
-            f'{_("experimental")}</span></h1>'
-            f'<p>{_("Facts with their source and trust, what contradicts itself, what stands on a weak basis, what waits for your decision and what was removed. Read-only; changes go through the chat.")}</p>'
-            f'<div class="meta">{meta}</div></div>')
+def _title() -> str:
+    return (f'<h1>{_("Memory map")} <span class="exp" title="{_("A new feature: its format and rules may still change. The memory plugin’s docs/memory-map.md lists its limits.")}">'
+            f'{_("experimental")}</span></h1>')
 
 
 def unavailable(cfg: Config, err: MapUnavailable | None) -> str:
@@ -1072,83 +1127,41 @@ def unavailable(cfg: Config, err: MapUnavailable | None) -> str:
            "exit": _("the export failed (exit code {n})").format(n=esc(err.value) if err else "?"),
            "not_json": _("the export printed something that is not JSON"),
            "schema": _("the snapshot has a format this dashboard does not know")}.get(code, _("the view could not be drawn"))
-    return (f'<section class="view" id="v-mmap">{_LABEL_CSS}{_head(cfg)}'
+    return (f'<section class="view" id="v-mmap">{_LABEL_CSS}<div class="vh"><div class="kick">{_("What the agent remembers")}</div>{_title()}</div>'
             f'<div class="card"><h3>{_("Memory map unavailable")}</h3>'
             f'<p class="mm-small" style="margin:0">{esc(why)}. {_("Nothing is shown rather than numbers that could be wrong; the dashboard log has the details.")}</p></div>'
             f'<div class="printonly">{_("system dashboard")} · {_("Memory map")}</div></section>')
 
 
-NAV = ("home", "ents", "pending", "conflicts", "weak", "week", "removed", "about")
+NAV = ("home", "graph", "pending", "week", "about")
 
 
 def view(cfg: Config, data: dict | None, err: MapUnavailable | None = None, every: int = 0) -> str:
-    """The <section id="v-mmap">: sub-navigation and one panel per page; MM_JS switches them."""
+    """The <section id="v-mmap">: sub-navigation and one panel per page; memory-map.js switches them."""
     if data is None:
         return unavailable(cfg, err)
     c = _Ctx(cfg, data)
-    n = _counts(c)
-    labels = {"home": _("Overview"), "ents": _("People and topics"), "pending": _("Waits for your decision"),
-              "conflicts": _("Contradictions"), "weak": _("Weak basis"), "week": _("This week"),
-              "removed": _("Removed and closed"), "about": _("About the snapshot")}
-    # the same numbers as the overview tiles (_counts), nothing added
-    badge = {"pending": n["pending"], "conflicts": n["conflicts"], "weak": n["weak"], "week": n["new"],
-             "removed": n["forgotten"]}
+    labels = {"home": _("Memory"), "graph": _("Connections"), "pending": _("Needed from you"),
+              "week": _("What changed"), "about": _("About the map")}
+    badge = {"pending": len(c.questions)}
     on = ' class="on"'
     nav = "".join(f'<a href="#mmap/{key}" data-pg="{key}"{on if key == "home" else ""}>{esc(labels[key])}'
-                  + (f'<b class="{"hot" if key in ("pending", "conflicts") else ""}">{badge[key]}</b>' if badge.get(key) else "")
-                  + '</a>' for key in NAV)
-    panels = {"home": panel_home(c, n), "ents": panel_ents(c), "pending": panel_pending(c),
-              "conflicts": panel_conflicts(c), "weak": panel_weak(c), "week": panel_week(c),
-              "removed": panel_removed(c), "about": panel_about(c, every)}
-    body = "".join(f'<div class="mm-pg{" on" if key == "home" else ""}" data-pg="{key}">'
-                   + (f'<h2 class="mm-title">{esc(labels[key])}</h2>' if key != "home" else "") + html + '</div>'
-                   for key, html in panels.items())
+                  + (f'<b>{badge[key]}</b>' if badge.get(key) else "") + '</a>' for key in NAV)
+    panels = {"home": panel_home(c), "loose": panel_loose(c), "graph": panel_graph(c), "pending": panel_pending(c),
+              "week": panel_week(c), "about": panel_about(c, every)}
+    body = "".join(f'<div class="mm-pg{" on" if key == "home" else ""}" data-pg="{key}">{html}</div>' for key, html in panels.items())
     body += "".join(f'<div class="mm-pg" data-pg="e{int(eid)}">{panel_entity(c, e)}</div>' for eid, e in sorted(c.ents.items()))
     body += "".join(f'<div class="mm-pg" data-pg="f{int(fid)}">{panel_fact(c, f)}</div>' for fid, f in sorted(c.facts.items()))
-    made = str(c.snap.get("made") or "")
-    return (f'<section class="view" id="v-mmap">{_style()}{_head(cfg, (c.d(made) + " " + esc(made[11:16])).strip())}'
+    return (f'<section class="view" id="v-mmap">{_style()}<div class="vh">{_title()}'
+            f'<p class="mm-built">{_("Page built on {when}").format(when=f"<b>{c.built()}</b>")}</p></div>'
             f'<nav class="mm-nav">{nav}</nav>{body}'
             f'<div class="printonly">{_("system dashboard")} · {_("Memory map")}</div></section>')
 
 
-# Sub-pages inside the view: #mmap/<page>. The shared view switcher only knows
-# #<view>, so this script also turns the view on when such a hash is opened or
-# followed. Plain ES5 like the rest of the page.
-MM_JS = r"""
-(function(){
-  var root = document.getElementById("v-mmap"); if(!root) return;
-  var pages = [].slice.call(root.querySelectorAll(".mm-pg"));
-  var links = [].slice.call(root.querySelectorAll(".mm-nav a"));
-  function open(pg){
-    var ok = pages.some(function(p){ return p.getAttribute("data-pg") === pg; });
-    if(!ok) pg = "home";
-    var nav = /^e\d+$/.test(pg) ? "ents" : pg;
-    pages.forEach(function(p){ p.classList.toggle("on", p.getAttribute("data-pg") === pg); });
-    links.forEach(function(a){ a.classList.toggle("on", a.getAttribute("data-pg") === nav); });
-  }
-  function route(){
-    var h = (location.hash || "").replace("#", "");
-    if(h !== "mmap" && h.indexOf("mmap/") !== 0){
-      // "Back" from the map to another view: the base script reads the hash only on load, so switch here
-      if(root.classList.contains("on") && /^[a-z]+$/.test(h) && document.getElementById("v-" + h)){
-        [].slice.call(document.querySelectorAll(".view")).forEach(function(v){ v.classList.toggle("on", v.id === "v-" + h); });
-        [].slice.call(document.querySelectorAll("[data-v]")).forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-v") === h); });
-      }
-      return false;
-    }
-    [].slice.call(document.querySelectorAll(".view")).forEach(function(v){ v.classList.toggle("on", v.id === "v-mmap"); });
-    [].slice.call(document.querySelectorAll("[data-v]")).forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-v") === "mmap"); });
-    open(h.slice(5) || "home");
-    return true;
-  }
-  addEventListener("hashchange", function(){ if(route()) scrollTo(0, 0); });
-  [].slice.call(document.querySelectorAll('[data-v="mmap"]')).forEach(function(b){
-    b.addEventListener("click", function(){ open("home"); });
-  });
-  route();
-})();
-"""
-
-
+# Sub-pages inside the view: #mmap/<page>, and #mmap/graph/<id> for the graph with something chosen. The shared view
+# switcher only knows #<view>, so this script also turns the view on when such a hash is opened or followed.
 def script() -> str:
-    return "<script>" + MM_JS + "</script>"
+    try:
+        return "<script>" + (ASSETS / "memory-map.js").read_text(encoding="utf-8") + "</script>"
+    except OSError:
+        return ""
