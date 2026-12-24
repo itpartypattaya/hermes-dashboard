@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.0 — 2026-12-25
 
 **The page starts with what needs you.** A new block on top of the overview lists at most five things, the
 urgent first, with their age and a link to the card: Gateway down, disk or RAM full, cron jobs overdue, failed,
