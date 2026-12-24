@@ -24,9 +24,20 @@ def _run(cmd: list[str], timeout: int = 10) -> str:
 
 
 def gateway_state() -> str:
-    unit = str(current().get("paths.gateway_unit", "hermes-gateway"))
-    out = _run(["systemctl", "is-active", unit]).strip()
+    unit = str(current().get("paths.gateway_unit") or "hermes-gateway")
+    out = _run(["systemctl", "is-active", "--", unit]).strip()
     return out or "unknown"
+
+
+def gateway_look(state: str) -> tuple[str, str]:
+    """(tile class, dot colour). A host without systemd says nothing about the gateway: neutral."""
+    if state == "active":
+        return "ok", "var(--ok)"
+    if state in ("", "unknown"):
+        return "na", "var(--ink3)"
+    if state in ("activating", "reloading"):
+        return "warn", "var(--part)"
+    return "no", "var(--no)"
 
 
 def uptime_text() -> str:
@@ -62,16 +73,21 @@ def cores() -> str:
     return str(os.cpu_count() or "?")
 
 
-def disk() -> tuple[str, str]:
+def disk() -> tuple[str, float | None]:
+    """The disk the agent lives on, and how full it is for the agent.
+
+    The share is the one `df` prints: used / (used + available). Blocks reserved for
+    root are neither, and counting them as free shows 78% on a disk df calls 82% full.
+    """
     try:
-        u = shutil.disk_usage("/")
+        u = shutil.disk_usage(home())
     except OSError:
-        return "—", ""
+        return "—", None
     gb = 1024 ** 3
-    return f"{u.used/gb:.0f}G / {u.total/gb:.0f}G", f"{u.used*100/u.total:.0f}%"
+    return f"{u.used/gb:.0f}G / {u.total/gb:.0f}G", (u.used * 100 / (u.used + u.free) if u.used + u.free else None)
 
 
-def ram() -> str:
+def ram() -> tuple[str, float | None]:
     try:
         info = {}
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -79,9 +95,9 @@ def ram() -> str:
             info[k] = int(v.split()[0])
         total = info["MemTotal"] / 1024 / 1024
         used = (info["MemTotal"] - info.get("MemAvailable", 0)) / 1024 / 1024
-        return f"{used:.1f} / {total:.1f} GB"
-    except (OSError, KeyError, ValueError, IndexError):
-        return "—"
+        return f"{used:.1f} / {total:.1f} GB", used * 100 / total
+    except (OSError, KeyError, ValueError, IndexError, ZeroDivisionError):
+        return "—", None
 
 
 def git_head() -> tuple[str, str]:

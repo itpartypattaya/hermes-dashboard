@@ -21,6 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,28 +46,36 @@ TOOLS = ["terminal", "read_file", "write_file", "memory", "web_search", "vision_
          "mcp_google_workspace_sheets_read", "mcp_google_calendar_list", "tg_send_message",
          "skill_view", "execute_code", "delegate_task"]
 
+
+
+def ran(hours_ago: float) -> str:
+    """A run relative to now: with fixed dates every job of the demo ages into "overdue"."""
+    return datetime.fromtimestamp(time.time() - hours_ago * 3600, timezone(timedelta(hours=2))).isoformat(
+        timespec="seconds")
+
+
 JOBS = {"jobs": [
     {"id": "a1b2c3d4e5f6", "name": "Agent: nightly memory consolidation", "enabled": True,
      "schedule": {"kind": "cron", "expr": "0 3 * * *"}, "script": "scripts/dream-precheck.py",
-     "last_status": "ok", "last_run_at": "2026-08-16T03:00:11+02:00"},
+     "last_status": "ok", "last_run_at": ran(6)},
     {"id": "b2c3d4e5f6a1", "name": "Agent: morning reminder", "enabled": True, "no_agent": True,
      "schedule": {"kind": "cron", "expr": "15 7 * * 1-5"}, "last_status": "ok",
-     "last_run_at": "2026-08-16T07:15:02+02:00"},
+     "last_run_at": ran(10)},
     {"id": "c3d4e5f6a1b2", "name": "Agent: weekly digest of the book club", "enabled": True,
      "schedule": {"kind": "cron", "expr": "0 21 * * 0"}, "script": "scripts/digest-precheck.py",
-     "last_status": "ok", "last_run_at": "2026-08-11T21:00:05+02:00"},
+     "last_status": "ok", "last_run_at": ran(70)},
     {"id": "d4e5f6a1b2c3", "name": "Watchdog: command scanner", "enabled": True, "no_agent": True,
      "schedule": {"kind": "interval", "minutes": 15}, "last_status": "ok",
-     "last_run_at": "2026-08-16T18:15:00+02:00"},
+     "last_run_at": ran(0.1)},
     {"id": "e5f6a1b2c3d4", "name": "Watchdog: token ingest", "enabled": True, "no_agent": True,
      "schedule": {"kind": "cron", "expr": "30 8 * * *"}, "last_status": "ok",
-     "last_run_at": "2026-08-16T08:30:00+02:00"},
+     "last_run_at": ran(9)},
     {"id": "f6a1b2c3d4e5", "name": "Agent: monthly report to the owner", "enabled": True,
      "schedule": {"kind": "cron", "expr": "0 9 1 * *"}, "last_status": "error",
-     "last_error": "provider returned 503 twice", "last_run_at": "2026-08-01T09:00:31+02:00"},
+     "last_error": "provider returned 503 twice", "last_run_at": ran(290)},
     {"id": "a1b2c3d4e5f7", "name": "Agent: receipt OCR", "enabled": True, "provider": "gemini",
      "model": "gemini-2.5-flash", "schedule": {"kind": "cron", "expr": "0 20 * * *"},
-     "last_status": "ok", "last_run_at": "2026-08-16T20:00:07+02:00"},
+     "last_status": "ok", "last_run_at": ran(13)},
 ]}
 
 CONFIG_YAML = """model:
@@ -356,9 +365,9 @@ def build_home(home: Path) -> None:
     # live quota + a fresh billing export cache
     now = time.time()
     (home / "cache" / "quota.json").write_text(json.dumps({
-        "plan": "Plus", "windows": [{"key": "session", "label": "session window",
-                                     "remaining_percent": 63.0, "reset_local": "20.08 14:15",
-                                     "reset_in_h": 91.2}]}), encoding="utf-8")
+        "fetched_at": ran(0), "plan": "Plus",
+        "windows": [{"key": "session", "label": "session window", "remaining_percent": 63.0,
+                     "reset_at": ran(-91.2)}]}), encoding="utf-8")
     from datetime import date, timedelta
     buckets = [{"date": (date.today() - timedelta(days=i)).isoformat(),
                 "usd": round(RNG.uniform(0, 0.9), 2) if i % 3 else 0.0} for i in range(0, 30)]

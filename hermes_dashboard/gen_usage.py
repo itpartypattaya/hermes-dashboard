@@ -13,15 +13,16 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from datetime import date, datetime, timedelta
 
 from . import gen_chats
 from .common import (
-    active, connect_ro, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
-    forced_fallback_of, local_day, metrics, num, primary_id, primary_model, provider_cond,
+    active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
+    forced_fallback_of, local_day, metrics, num, parse_ts, primary_id, primary_model, provider_cond,
     read_json,
     remain_color, sec,
-    simple_bar, sql_str, ubar, yaml_get,
+    simple_bar, sql_str, tz, ubar, usage_from, yaml_get,
 )
 from .config import current
 from .i18n import _, date_fmt
@@ -29,29 +30,32 @@ from .i18n import _, date_fmt
 # ── queries ─────────────────────────────────────────────────────────────
 
 AGG_SQL = """
-    SELECT count(*) sess,
+    SELECT count(DISTINCT id) sess,
            coalesce(sum(input_tokens),0)     in_tok,
            coalesce(sum(output_tokens),0)     out_tok,
            coalesce(sum(reasoning_tokens),0)  reason,
            coalesce(sum(cache_read_tokens),0) cache,
-           coalesce(sum(tool_call_count),0)   tools,
-           coalesce(sum(message_count),0)     msgs,
            coalesce(sum(api_call_count),0)    calls,
-           coalesce(sum(CASE WHEN cost_status='estimated' THEN estimated_cost_usd END),0) core_usd,
-           sum(CASE WHEN cost_status='estimated' THEN 1 ELSE 0 END) core_n
-    FROM sessions
-    WHERE ({cond}) AND started_at >= strftime('%s','now',?)
+           coalesce(sum(cost_usd),0)          core_usd,
+           -- what the core could not price: only this part needs the tariff
+           coalesce(sum(CASE WHEN cost_usd IS NULL THEN input_tokens END),0)  unpriced_in,
+           coalesce(sum(CASE WHEN cost_usd IS NULL THEN output_tokens END),0) unpriced_out
+    FROM {source}
+    WHERE ({cond}) AND {active} AND {since} >= strftime('%s','now',?)
 """
 
-EMPTY = {"sess": 0, "in_tok": 0, "out_tok": 0, "reason": 0, "cache": 0, "tools": 0,
-         "msgs": 0, "calls": 0, "core_usd": 0.0, "core_n": 0}
+
+def agg_where(db, days: int, cond: str, helpers: bool = True, since: str = "started_at") -> dict:
+    """Totals of the calls that match `cond`; see usage_from() for what a row is and for its two times."""
+    return dict(db.execute(AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active(), since=since),
+                           (f"-{days} days",)).fetchone())
 
 
-def agg_where(db, days: int, cond: str) -> dict:
-    row = db.execute(AGG_SQL.format(cond=cond), (f"-{days} days",)).fetchone()
-    d = dict(row) if row else dict(EMPTY)
-    d["core_n"] = d.get("core_n") or 0
-    return d
+def session_counts(db, days: int, cond: str) -> dict:
+    """Tool calls and messages: kept per conversation, not per provider."""
+    return dict(db.execute("SELECT coalesce(sum(tool_call_count),0) tools, coalesce(sum(message_count),0) msgs "
+                           "FROM sessions WHERE (" + cond + ") AND started_at >= strftime('%s','now',?)",
+                           (f"-{days} days",)).fetchone())
 
 
 def tool_count(db, days: int, like: str, not_like: str | None = None) -> int:
@@ -104,7 +108,7 @@ def source_breakdown(db, days: int, provider: str):
     cfg = current()
     labels = cfg.get("sources", {})
     rs = db.execute(
-        "SELECT coalesce(source,'—') s, count(*) c FROM sessions "
+        "SELECT coalesce(source,'—') s, count(DISTINCT id) c FROM " + usage_from(helpers=False) + " "
         "WHERE billing_provider = ? AND " + active() + " AND started_at >= strftime('%s','now',?) "
         "GROUP BY s ORDER BY c DESC", (provider, f"-{days} days")).fetchall()
     return [(_(str(labels.get(r["s"], r["s"]))), r["c"]) for r in rs]
@@ -129,47 +133,60 @@ def pretty_tool(n: str) -> str:
     return n.replace("mcp_", "").replace("_", " ")
 
 
-def _reset_in_txt(hours) -> str:
-    try:
-        h = float(hours)
-    except (TypeError, ValueError):
-        return ""
-    if h <= 0:
-        return _("reset any moment")
-    if h < 48:
-        return _("in {h} h").format(h=f"{h:.0f}")
-    return _("in {d} d {h} h").format(d=int(h // 24), h=int(h % 24))
+# The build refreshes the quota on every run. A snapshot older than this was not
+# refreshed by several builds in a row, so it no longer says anything about "now".
+QUOTA_FRESH_S = 3 * 3600
 
 
 def quota_card() -> str:
-    """Live subscription quota of the primary provider (providers.primary.quota_cache)."""
+    """Subscription quota of the primary provider (providers.primary.quota_cache), with its age.
+
+    The collector keeps the previous cache when it gets no answer, and that is exactly
+    when the quota is likely to be gone: the time left is therefore counted from the
+    reset itself, and a window that has reset since the snapshot shows no remainder.
+    """
     cfg = current()
     rel = cfg.get("providers.primary.quota_cache", "")
     data = read_json(cfg.path_in_home(rel)) if rel else None
     if not data or not data.get("windows"):
         return ""
     plan = data.get("plan") or "—"
+    now = time.time()
+    fetched = parse_ts(data.get("fetched_at"))
+    fresh = fetched is not None and now - fetched <= QUOTA_FRESH_S
     bars = ""
     for w in data["windows"]:
         rem = float(w.get("remaining_percent", 0))
-        reset = w.get("reset_local") or w.get("reset_bkk")
-        horizon = _reset_in_txt(w.get("reset_in_h"))
-        sub = (_("resets {t}").format(t=esc(reset)) if reset else _("quota window"))
-        if horizon:
-            sub += f" · {horizon}"
+        reset = parse_ts(w.get("reset_at"))
+        name = esc(_(str(w.get("label", ""))))
+        if reset is not None and reset <= now and (fetched is None or reset > fetched):
+            bars += (f'<div class="ubar"><div class="ubh"><span>{name}</span><b>—</b></div>'
+                     f'<div class="ubp">{esc(_("this window has reset since the snapshot; no new reading yet"))}</div></div>')
+            continue
+        sub = _("quota window")
+        if reset is not None and reset > now:
+            sub = (_("resets {t}").format(t=datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"))
+                   + " · " + _("in {t}").format(t=duration(reset - now)))
         bars += (
-            f'<div class="ubar"><div class="ubh"><span>{esc(_(str(w.get("label", ""))))}</span>'
-            f'<b>{rem:.0f}% {_("free")}</b></div>'
+            f'<div class="ubar"><div class="ubh"><span>{name}</span>'
+            f'<b>{esc(_("{n}% free").format(n=f"{rem:.0f}"))}</b></div>'
             f'<div class="ubt"><span class="ubf" style="width:{max(2,min(100,rem)):.0f}%;'
-            f'background:{remain_color(rem)}"></span></div>'
+            f'background:{remain_color(rem) if fresh else "var(--ink3)"}"></span></div>'
             f'<div class="ubp">{sub}</div></div>'
         )
     label = cfg.get("providers.primary.label", "")
+    if fresh:
+        title, pill, stale = _("{p} limits right now"), f'<span class="pill p-ok">{esc(_("plan"))} {esc(plan)}</span>', ""
+    else:
+        title = _("{p} limits — old snapshot")
+        when = (_("as of {t} · {a} ago").format(t=datetime.fromtimestamp(fetched, tz()).strftime("%d.%m %H:%M"),
+                                                a=duration(now - fetched)) if fetched is not None else _("age unknown"))
+        pill = f'<span class="pill p-part">{esc(when)}</span>'
+        stale = _("The collector has not received a new reading since then; the build log says why.") + " "
     return (
-        f'<div class="card full"><div class="uhead"><h3>{esc(_("{p} limits right now").format(p=label))}</h3>'
-        f'<span class="pill p-ok">{esc(_("plan"))} {esc(plan)}</span></div>'
+        f'<div class="card full"><div class="uhead"><h3>{esc(title.format(p=label))}</h3>{pill}</div>'
         + bars
-        + f'<div class="algo" style="margin-top:12px">{esc(_("Live remainder of the subscription quota (the provider usage API). As many windows as upstream returns are shown; the window length is not labelled by hand — the horizon is computed from the reset time. When a window hits zero, answers are forced onto the paid fallback."))}</div></div>'
+        + f'<div class="algo" style="margin-top:12px">{esc(stale)}{esc(_("Remainder of the subscription quota (the provider usage API). As many windows as upstream returns are shown; the window length is not labelled by hand — the horizon is computed from the reset time. When a window hits zero, answers are forced onto the paid fallback."))}</div></div>'
     )
 
 
@@ -184,14 +201,20 @@ TOKEN_TYPE_COLORS = {
 
 
 def _best_est(a: dict, in_rate: float, out_rate: float) -> tuple[float, str]:
-    """(usd, 'core'|'tariff') — core estimate if present for every session of the window."""
-    if a["sess"] and a["core_n"] == a["sess"] and a["core_usd"] > 0:
-        return float(a["core_usd"]), "core"
-    return a["in_tok"] / 1e6 * in_rate + a["out_tok"] / 1e6 * out_rate, "tariff"
+    """(usd, 'core' | 'mixed' | 'tariff') — the core's own price where it has one, the tariff for the rest."""
+    if a["core_usd"] <= 0:
+        return a["in_tok"] / 1e6 * in_rate + a["out_tok"] / 1e6 * out_rate, "tariff"
+    rest = a["unpriced_in"] / 1e6 * in_rate + a["unpriced_out"] / 1e6 * out_rate
+    return float(a["core_usd"]) + rest, "mixed" if rest else "core"
 
 
-def paid_card(p: dict, a7: dict, a30: dict, forced30: dict, cost_fresh_days: int) -> tuple[str, float]:
-    """One usage-billed provider. Returns (html, usd_30d used in totals)."""
+def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30: dict,
+              cost_fresh_days: int) -> tuple[str, float]:
+    """One usage-billed provider. Returns (html, usd_30d used in totals).
+
+    answers30 and forced30 are the chats it answered lately, a7 and a30 the usage that
+    began in the window, `side` the helper requests among a30.
+    """
     cfg = current()
     label = str(p.get("label") or p["id"])
     in_rate, out_rate = float(p.get("in_per_m", 0)), float(p.get("out_per_m", 0))
@@ -199,8 +222,7 @@ def paid_card(p: dict, a7: dict, a30: dict, forced30: dict, cost_fresh_days: int
     est7, _s = _best_est(a7, in_rate, out_rate)
 
     cost = read_json(cfg.path_in_home(p["cost_cache"])) if p.get("cost_cache") else None
-    age = (cost or {}).get("data_age_days")
-    age = int(age) if isinstance(age, (int, float)) else None
+    age = cost_age_days(cost)
     through = (cost or {}).get("data_through")
     have_export = bool(cost and "usd_30d" in cost)
     real = bool(have_export and age is not None and age <= cost_fresh_days)
@@ -209,7 +231,7 @@ def paid_card(p: dict, a7: dict, a30: dict, forced30: dict, cost_fresh_days: int
     usd7 = float(cost.get("usd_7d", 0)) if real else est7
     stale = have_export and not real
 
-    est_lbl = (_("Hermes core estimate") if est_src == "core"
+    est_lbl = (_("Hermes core estimate") if est_src == "core" else _("core estimate + tariff") if est_src == "mixed"
                else _("tariff estimate ${i}/${o} per 1M").format(i=f"{in_rate:.2f}", o=f"{out_rate:.2f}"))
     if real:
         sub = _("real $ over 30 days") + f" · {fmt_usd(usd7)} " + _("over 7d")
@@ -220,10 +242,11 @@ def paid_card(p: dict, a7: dict, a30: dict, forced30: dict, cost_fresh_days: int
     else:
         sub = f"{est_lbl} · " + _("30 days") + f" · {fmt_usd(usd7)} " + _("over 7d")
         pill = f'<span class="pill p-part">{esc(_("PAID · usage billing"))}</span>'
-        src_note = ((_("Hermes core estimate from its own price table (estimated_cost_usd).") if est_src == "core"
-                     else _("Estimate by the public tariff (${i}/1M input, ${o}/1M output).").format(
-                         i=f"{in_rate:.2f}", o=f"{out_rate:.2f}"))
-                    + " " + _("Cache writes are not part of the estimate — the real bill is usually higher.") + " ")
+        src_note = ((_("Hermes core estimate from its own price table (estimated_cost_usd).") if est_src != "tariff" else "")
+                    + ("" if est_src == "core" else " " + _("Estimate by the public tariff (${i}/1M input, ${o}/1M output).").format(
+                        i=f"{in_rate:.2f}", o=f"{out_rate:.2f}")
+                       + " " + _("Cache reads and writes are not part of the tariff estimate — the real bill is usually higher."))
+                    ).strip() + " "
     stale_note = ""
     if stale:
         stale_note = (
@@ -259,14 +282,16 @@ def paid_card(p: dict, a7: dict, a30: dict, forced30: dict, cost_fresh_days: int
                   f'<div class="spark">{spk}</div>'
                   f'<div class="sparx"><span>{date_fmt(days[0])}</span><span>{date_fmt(days[-1])}</span></div>')
 
-    if a30["calls"] > 0:
+    if a30["calls"] or answers30["calls"]:
         forced = forced30["sess"]
-        delib = a30["sess"] - forced
+        delib = answers30["sess"] - forced
         note = _("Fallback rank {r}.").format(r=p.get("rank", "?")) + " " + _("Over 30d: forced sessions — {f}").format(f=f"<b>{forced}</b>")
         if delib:
-            note += ", " + _("deliberate (CLI, paid key) — {d} ({t} input)").format(
-                d=f"<b>{delib}</b>", t=fmt_tok(a30["in_tok"] - forced30["in_tok"]))
-        note += ". "
+            note += ", " + _("deliberate, outside the interactive sources — {d} ({t} input)").format(
+                d=f"<b>{delib}</b>", t=fmt_tok(answers30["in_tok"] - forced30["in_tok"]))
+        if side:
+            note += ", " + _("helper requests (pictures, titles, review) — {n}").format(n=f"<b>{side}</b>")
+        note += ". " + esc(_("Tokens and money of a long chat count on the day it first used this model.")) + " "
     else:
         note = _("Fallback rank {r}.").format(r=p.get("rank", "?")) + " " + _("Not triggered yet, no tokens.") + " "
 
@@ -297,16 +322,19 @@ def build() -> tuple[str, str]:
         # quote theirs, and hand-rolling this one is how a stray apostrophe turns
         # into broken SQL and a missing section.
         prim_cond = "billing_provider=" + sql_str(pid) + " AND " + active()
-        cx7 = agg_where(db, 7, prim_cond)
-        cx30 = agg_where(db, 30, prim_cond)
+        cx7 = {**agg_where(db, 7, prim_cond), **session_counts(db, 7, prim_cond)}
+        cx30 = {**agg_where(db, 30, prim_cond), **session_counts(db, 30, prim_cond)}
         cx_src = source_breakdown(db, 30, pid)
         paid_data = []
         for p in cfg.get("providers.paid", []):
             if not p.get("id"):
                 continue
             c = provider_cond(p)
-            paid_data.append((p, agg_where(db, 7, c), agg_where(db, 30, c),
-                              agg_where(db, 30, forced_fallback_of(c, cfg))))
+            a30 = agg_where(db, 30, c)
+            paid_data.append((p, agg_where(db, 7, c), a30,
+                              a30["calls"] - agg_where(db, 30, c, helpers=False)["calls"],
+                              agg_where(db, 30, c, helpers=False, since="last_seen"),
+                              agg_where(db, 30, forced_fallback_of(c, cfg), helpers=False, since="last_seen")))
         free30 = agg_where(db, 30, free_cond(cfg))
         oauth = [(g.get("label", "?"), tool_count(db, 30, g.get("like", "%"), g.get("not_like")))
                  for g in cfg.get("usage.oauth_groups", [])]
@@ -323,7 +351,7 @@ def build() -> tuple[str, str]:
         day_tok_rows = db.execute(
             "SELECT " + local_day() + " d, coalesce(sum(input_tokens),0) i,"
             " coalesce(sum(output_tokens),0) o, coalesce(sum(reasoning_tokens),0) r,"
-            " coalesce(sum(cache_read_tokens),0) c FROM sessions "
+            " coalesce(sum(cache_read_tokens),0) c FROM " + usage_from() + " "
             "WHERE started_at >= strftime('%s','now','-30 days') GROUP BY d").fetchall()
     db.close()
     stt, stt_since = log_count(str(cfg.get("usage.stt_log_regex", "Transcribed")))
@@ -337,8 +365,9 @@ def build() -> tuple[str, str]:
     # ── primary card ─────────────────────────────────────────────────
     cache_hit = (cx30["cache"] / (cx30["cache"] + cx30["in_tok"]) * 100) if (cx30["cache"] + cx30["in_tok"]) else 0
     reason_share = (cx30["reason"] / cx30["out_tok"] * 100) if cx30["out_tok"] else 0
-    total_proc30 = cx30["in_tok"] + cx30["out_tok"] + cx30["reason"] + cx30["cache"]
-    avg_tok = ((cx30["in_tok"] + cx30["out_tok"] + cx30["reason"]) / cx30["sess"]) if cx30["sess"] else 0
+    # reasoning is a part of the output (Hermes: output_tokens_details.reasoning_tokens), never added to it
+    total_proc30 = cx30["in_tok"] + cx30["out_tok"] + cx30["cache"]
+    avg_tok = ((cx30["in_tok"] + cx30["out_tok"]) / cx30["sess"]) if cx30["sess"] else 0
     avg_calls = (cx30["calls"] / cx30["sess"]) if cx30["sess"] else 0
     smax = max((c for _l, c in cx_src), default=1)
     pal = ["var(--brand)", "var(--avail)", "var(--ok)", "var(--part)", "var(--no)", "var(--brand-d)"]
@@ -377,8 +406,8 @@ def build() -> tuple[str, str]:
     paid_html = ""
     real_paid30 = 0.0
     paid_calls30 = 0
-    for p, a7, a30, fb30 in paid_data:
-        h, usd = paid_card(p, a7, a30, fb30, fresh_days)
+    for p, a7, a30, side, answers30, forced30 in paid_data:
+        h, usd = paid_card(p, a7, a30, side, answers30, forced30, fresh_days)
         paid_html += h
         real_paid30 += usd
         paid_calls30 += a30["calls"]
@@ -430,7 +459,7 @@ def build() -> tuple[str, str]:
 
     # ════════════════ analytics ════════════════
     codex_would = (cx30["in_tok"] / 1e6 * float(prim.get("ref_in_per_m", 0))
-                   + (cx30["out_tok"] + cx30["reason"]) / 1e6 * float(prim.get("ref_out_per_m", 0)))
+                   + cx30["out_tok"] / 1e6 * float(prim.get("ref_out_per_m", 0)))
     real_total30 = (sub_usd if is_sub else 0) + real_paid30
     free_calls = cx30["calls"] + free30["calls"]
     total_calls = free_calls + paid_calls30
@@ -495,7 +524,8 @@ def build() -> tuple[str, str]:
         + f'<div class="algo" style="margin-top:12px">{esc(_("Tool calls from messages, collapsed by meaning (spreadsheets, messenger, memory, web…). Shows where the agent really spends actions."))}</div></div>'
     )
 
-    tmap = {r["d"]: (r["i"], r["o"], r["r"], r["c"]) for r in day_tok_rows}
+    # the output column is drawn as two parts of itself: the answer and the reasoning before it
+    tmap = {r["d"]: (r["i"], r["o"] - min(r["r"], r["o"]), min(r["r"], r["o"]), r["c"]) for r in day_tok_rows}
     CH = 122
     day_tot = [sum(tmap.get(d.isoformat(), (0, 0, 0, 0))) for d in days_list]
     tot_max = max(day_tot) or 1
@@ -507,7 +537,7 @@ def build() -> tuple[str, str]:
         if tot == 0:
             cols += f'<div class="stc z" title="{d.isoformat()}: 0"></div>'
             continue
-        tip = f"{d.isoformat()}: input {fmt_tok(i)} · output {fmt_tok(o)} · reasoning {fmt_tok(r)} · cache {fmt_tok(c)}"
+        tip = f"{d.isoformat()}: input {fmt_tok(i)} · output {fmt_tok(o + r)} · of it reasoning {fmt_tok(r)} · cache {fmt_tok(c)}"
         segs = ""
         for cls, v in (("sc", c), ("sr", r), ("so", o), ("si", i)):
             h = round(v / tot_max * CH)
@@ -527,7 +557,7 @@ def build() -> tuple[str, str]:
         '<div class="spleg" style="margin-top:10px">'
         f'<i><span class="dot" style="background:var(--brand)"></span>Input</i>'
         f'<i><span class="dot" style="background:var(--avail)"></span>Output</i>'
-        f'<i><span class="dot" style="background:var(--brand-d)"></span>Reasoning</i>'
+        f'<i><span class="dot" style="background:var(--lime-dim)"></span>Reasoning</i>'
         f'<i><span class="dot" style="background:var(--line)"></span>{esc(_("From cache"))}</i></div>'
         + metrics([(_("Total · 30d"), fmt_tok(tok_total30)), (_("Peak") + " · " + date_fmt(peak_d), fmt_tok(peak_v)),
                    (_("Avg per day"), fmt_tok(tok_total30 / 30)), (_("Cache share"), f"{cache_share30:.0f}%")])

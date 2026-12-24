@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import urljoin
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -301,8 +302,8 @@ class HardeningTests(unittest.TestCase):
         h.end_headers = lambda: None
         h._send = lambda *args, **kwargs: sent.append(("body", args[0] if args else ""))
         h._do_post_locked()
-        location = dict((k, v) for k, v in sent if k == "Location")["Location"]
-        self.assertEqual(location, "/settings/?lang=en")
+        location = dict((k, urljoin("http://localhost/settings/", v)) for k, v in sent if k == "Location")["Location"]
+        self.assertEqual(location, "http://localhost/settings/?lang=en")
         self.assertNotIn("\r", location)
         self.assertNotIn("\n", location)
         self.assertEqual([k for k, _ in sent if k not in ("status", "body")], ["Location"])
@@ -324,30 +325,32 @@ class HardeningTests(unittest.TestCase):
             sent.clear()
             h._do_post_locked()
             headers = [(k, v) for k, v in sent if k not in ("status", "body")]
-            self.assertEqual(headers, [("Location", "/settings/?lang=en")])
+            self.assertEqual([k for k, _v in headers], ["Location"])
+            self.assertEqual(urljoin("http://localhost/settings/", headers[0][1]), "http://localhost/settings/?lang=en")
             self.assertNotRegex(headers[0][1], r"[\r\n]")
 
         h.rfile = BytesIO(b"_csrf=csrf&action=unknown&lang=%E6%97%A5%E6%9C%AC")
         h.headers["Content-Length"] = str(len(h.rfile.getvalue()))
         sent.clear()
         h._do_post_locked()
-        location = dict((k, v) for k, v in sent if k == "Location")["Location"]
-        self.assertEqual(location, "/settings/?lang=%E6%97%A5%E6%9C%AC")
+        location = dict((k, urljoin("http://localhost/settings/", v)) for k, v in sent if k == "Location")["Location"]
+        self.assertEqual(location, "http://localhost/settings/?lang=%E6%97%A5%E6%9C%AC")
 
         for payload in (b'" onmouseover="alert(1)', b'<script>alert(1)</script>', b'unknown', b''):
             h.rfile = BytesIO(b"_csrf=csrf&action=unknown&lang=" + payload.replace(b" ", b"%20"))
             h.headers["Content-Length"] = str(len(h.rfile.getvalue()))
             sent.clear()
             h._do_post_locked()
-            location = dict((k, v) for k, v in sent if k == "Location")["Location"]
-            self.assertEqual(location, "/settings/?lang=en")
+            location = dict((k, urljoin("http://localhost/settings/", v)) for k, v in sent if k == "Location")["Location"]
+            self.assertEqual(location, "http://localhost/settings/?lang=en")
             self.assertEqual(i18n.lang(), "en")
 
         h.rfile = BytesIO(b"_csrf=csrf&action=unknown&lang=ru")
         h.headers["Content-Length"] = str(len(h.rfile.getvalue()))
         sent.clear()
         h._do_post_locked()
-        self.assertEqual(dict((k, v) for k, v in sent if k == "Location")["Location"], "/settings/?lang=ru")
+        self.assertEqual(dict((k, urljoin("http://localhost/settings/", v)) for k, v in sent if k == "Location")["Location"],
+                         "http://localhost/settings/?lang=ru")
 
     def test_settings_get_keeps_language_in_state_cookie_and_form_safe(self):
         """GET must apply the same allowlist to every reflected lang sink."""
