@@ -213,7 +213,18 @@ FAMILY = [
     (34, "Our daughter Varya wants a scooter for her birthday.", [3], "family", "said", .5, 5, "auto_extract", "group", "Alena", [], 0, []),
     (36, "The pump at the dacha is broken; Timur promised to have a look.", [8, 6], "dacha", "said", .5, 4, "auto_extract", "group", "Dmitry", [], 0, []),
     (39, "No internet at the dacha, only by the gate.", [8], "dacha", "said", .5, 9, "auto_extract", "group", "Dmitry", [], 0, ["near_duplicate"]),
-    (40, "The Wi-Fi router is in the hallway cupboard.", [], "home", "unknown", .5, 400, "legacy", None, None, [], 3, []),
+    (40, "The Wi-Fi router is in the hallway cupboard.", [], "general", "unknown", .5, 400, "legacy", None, None, [], 3, []),
+    # with no name at all, as a good part of a real store is
+    (42, "Short answers; lists only when asked for.", [], "user_pref", "said", .65, 190, "tool", "dm", "Dmitry", [(90, "Dmitry")], 26, []),
+    (43, "Prices are always shown in the local currency.", [], "user_pref", "said", .5, 160, "tool", "dm", "Dmitry", [], 5, []),
+    (44, "Anything with a date goes to the family calendar at once.", [], "tool", "said", .6, 205, "tool", "dm", "Alena", [], 15, []),
+    (45, "Voice messages are transcribed without asking.", [], "tool", "said", .55, 175, "tool", "dm", "Dmitry", [], 11, []),
+    (46, "Groceries are ordered on Wednesdays and Saturdays.", [], "general", "said", .55, 170, "tool", "dm", "Alena", [], 12, []),
+    # below the search floor: still stored, never found again
+    (47, "The vacuum cleaner is at the repair shop.", [], "general", "said", .2, 150, "auto_extract", "group", "Alena", [], 1, ["low_trust"]),
+    (48, "In summer dinner is at eight.", [], "general", "said", .25, 195, "auto_extract", "group", "Alena", [], 1, ["low_trust"]),
+    (49, "The cinema subscription runs until May.", [], "general", "unknown", .2, 230, "auto_extract", "group", None, [], 0, ["low_trust"]),
+    (50, "Slides were saved in two formats.", [], "project", "said", .25, 95, "auto_extract", "dm", "Dmitry", [], 0, ["low_trust"]),
 ]
 DUP_OF = {28: 1, 39: 18}
 # facts with more than one version: id -> [(status, old text or None for the current one, from, to)] in days ago

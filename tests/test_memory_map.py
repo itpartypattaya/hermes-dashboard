@@ -9,7 +9,13 @@ Requirements, in the owner's words, each a test below:
 - memory text is written from chat messages, so markup in it is shown as text, never run;
 - the tab shows what the export decided (trust words, what is weak, the health category) without re-deciding;
 - the exporter is asked for the configured store, in the dashboard's zone;
-- the tab says it is experimental, in both languages.
+- the tab says it is experimental, in both languages;
+- the first page is the memory itself: every fact the agent can still find is there as a sentence, with or without a
+  name, with when it was recorded and how often it came up; what search no longer finds is apart and says so;
+- it says when the last new fact came and when the page was built, so a quiet memory is not taken for a stale page,
+  and that the map is one store, not everything the agent knows;
+- a question shows the texts it is about and what to answer in the chat, not only numbers;
+- the connections page has every fact the map shows, tied to its names and to the facts it argues with or repeats.
 
 The snapshots below are shaped like the plugin's real output (schema_version 1, docs/memory-map.md there),
 including its dirty cases: an old record with no source, a corrected version with no text, a hidden version."""
@@ -237,7 +243,7 @@ class MemoryMapTests(unittest.TestCase):
         self.assertIn('href="#mmap"', mem, "the Memory view links to the map")
         self.assertIn(">Memory map<", en)
         self.assertIn(">Карта памяти<", ru)
-        self.assertIn("Ждут твоего решения", ru)
+        self.assertIn("Нужно от тебя", ru)
         self.assertIn("Varya is in class 2B.", en)
         for name, html in pages.items():
             self.assertEqual(html.count("<div"), html.count("</div>"), f"div balance in {name}")
@@ -297,7 +303,7 @@ class MemoryMapTests(unittest.TestCase):
                 self.assertIn("[section] memory-map failed", buf.getvalue())
                 html = build.gen_memory_map.view(cfg, data, why)
                 self.assertIn("Memory map unavailable", html)
-                self.assertNotIn("mm-kpi", html, "no numbers on a failed export")
+                self.assertNotIn("mm-pg", html, "no page of the map, so no numbers, on a failed export")
         for label, cfg_extra in {"no plugin folder set": {"memory_map": {"plugin_dir": ""}},
                                  "no memory_map.py": {"memory_map": {"plugin_dir": "nowhere"}},
                                  "no store": {"memory_map": {"store": "missing.db"}}}.items():
@@ -358,10 +364,9 @@ class MemoryMapTests(unittest.TestCase):
         legacy = panel(html, "f2")
         self.assertIn("normal trust", legacy)
         self.assertNotIn("weak trust", legacy, "the 0.3 the export calls normal is not re-judged by the number")
-        self.assertNotIn("On a weak basis", legacy)
-        weak = panel(html, "weak")
-        self.assertIn("No facts on a weak basis.", weak)
-        self.assertIn("1 old record without a source is not counted as weak", weak)
+        self.assertNotIn("mm-notes", legacy, "no reason for doubt is listed that the export did not name")
+        self.assertNotIn("Worth a look", panel(html, "pending"), "nothing is called weak that the export did not")
+        self.assertIn("1 fact was written before memory recorded who said it", panel(html, "about"))
         self.assertIn(">health<", html)
         self.assertIn("Varya is allergic to peanuts.", html)
         # a corrected version and a hidden one show no text; the current one does
@@ -369,7 +374,7 @@ class MemoryMapTests(unittest.TestCase):
         self.assertIn("The text of a corrected mistake is not shown", fact)
         self.assertIn("Hidden by the safety screen.", fact)
         # forgotten: the number and the date, nothing else
-        removed = panel(html, "removed")
+        removed = panel(html, "week")
         self.assertIn("№9", removed)
 
     def test_the_exporter_gets_the_configured_store_and_zone(self):
@@ -458,12 +463,6 @@ def rich_snapshot() -> dict:
     return s
 
 
-def tile(html: str, key: str) -> int:
-    m = re.search(r'<a class="kpi mm-kpi[^"]*" href="#mmap/%s"><div class="v">(\d+)</div>' % key, html)
-    assert m, "no tile " + key
-    return int(m.group(1))
-
-
 def badge(html: str, key: str) -> int:
     m = re.search(r'<a href="#mmap/%s" data-pg="%s"[^>]*>[^<]*(?:<b[^>]*>(\d+)</b>)?</a>' % (key, key), html)
     assert m, "no nav link " + key
@@ -484,18 +483,166 @@ class MemoryMapPagesTests(unittest.TestCase):
     def tearDown(self):
         i18n.set_lang("en")
 
-    def test_one_number_means_one_thing_on_the_tile_and_the_tab(self):
-        """The number on an overview tile and on the tab it leads to count the same things: «6 facts on a weak
-        basis» on the tile and 8 on the tab (6 facts + 2 names) was the bug."""
-        h = self.html
-        self.assertEqual(tile(h, "weak"), 3, "facts 2, 3 and 6")
-        for key in ("pending", "conflicts", "weak", "week", "removed"):
-            self.assertEqual(tile(h, key), badge(h, key), key)
-        home = visible(panel(h, "home"))
-        self.assertIn("and 2 names in question", home, "the names are said apart, next to the facts")
-        self.assertIn("Names guessed from one fact", panel(h, "weak"))
-        self.assertEqual(tile(h, "week"), 2, "two new facts, not four events")
-        self.assertEqual(tile(h, "removed"), 1, "forgotten on request")
+    def test_the_number_on_the_button_is_the_number_of_questions_behind_it(self):
+        """The person comes for «what do you need from me»: the button, the first page and the page it leads to
+        count the same questions."""
+        page = panel(self.html, "pending")
+        cards = page.count('<section class="mm-fk">')
+        self.assertEqual(cards, 6, "a merge that is also a contradiction, two more contradictions, long-term memory, "
+                                   "still relevant, the queue")
+        self.assertEqual(badge(self.html, "pending"), cards)
+        self.assertIn("6 questions for you", visible(panel(self.html, "home")))
+
+    def test_the_first_page_is_the_memory_itself(self):
+        """Every fact the agent can still find is on the first page as a sentence, the ones with no name too; a fact
+        search no longer finds is apart from them, under words that say so; a closed one is not there."""
+        home = panel(self.html, "home")
+        living, gone = home.split('id="mm-dim"')
+        for text in ("Varya swims on Tuesdays.", "Alena does not eat dairy.", "Alena asked for cottage cheese.",
+                     "Dmitry wakes at 7.", "Dmitry wakes at 6."):
+            self.assertIn(text, visible(living))
+        timeline = living[living.index('class="mm-tm"'):]
+        self.assertNotIn("Varya swims on Wednesdays.", visible(timeline.split("</section>", 1)[1]),
+                         "№2 is below the search floor: only the question above may quote it")
+        self.assertIn("Varya swims on Wednesdays.", visible(gone))
+        self.assertIn("no longer finds", visible(gone))
+        self.assertNotIn("Sunshine kindergarten", visible(home), "closed: not what the agent remembers now")
+
+    def test_a_fact_says_how_often_it_came_up(self):
+        s = rich_snapshot()
+        s["FACTS"][0]["recalls"], s["FACTS"][3]["recalls"] = 31, 0
+        home = panel(build.gen_memory_map.view(cfg_for(new_home()), s), "home")
+        item = {m.group(1): visible(m.group(2)) for m in re.finditer(r'<li[^>]* data-f="(\d+)">(.*?)</li>', home, re.S)}
+        self.assertIn("came up 31 times", item["1"])
+        self.assertIn("never came up", item["4"])
+
+    def test_a_quiet_memory_is_not_a_stale_page(self):
+        """Two dates side by side: the page was built now, the last new fact came earlier. A fact whose wording
+        changed yesterday is a change, not a new fact."""
+        s = rich_snapshot()
+        for f in s["FACTS"]:
+            f["first"] = "2026-08-01"
+        s["FACTS"][3]["first"] = "2026-10-13"      # recorded again on 26.10, first heard on 13.10
+        i18n.set_lang("en")
+        html = build.gen_memory_map.view(cfg_for(new_home()), s)
+        top = visible(re.search(r'<div class="vh">.*?</div>', html, re.S).group(0) + panel(html, "home"))
+        self.assertIn("28 October at 03:14", top, "when the page was built")
+        self.assertRegex(top, r"last new fact came on\s+13 October")
+        self.assertIn("15 days before", top)
+        self.assertRegex(top, r"last change on\s+26 October")
+        i18n.set_lang("ru")
+        ru = visible(panel(build.gen_memory_map.view(cfg_for(new_home()), s), "home"))
+        self.assertIn("13 октября", ru)
+
+    def test_a_store_with_no_dates_or_no_facts_still_draws(self):
+        s = rich_snapshot()
+        for f in s["FACTS"]:
+            f.update(rec=None, first=None, recalls=None)
+        home = visible(panel(build.gen_memory_map.view(cfg_for(new_home()), s), "home"))
+        self.assertIn("Varya swims on Tuesdays.", home)
+        self.assertIn("No date", home)
+        empty = snapshot(FACTS=[], ENT=[], FEED=[])
+        self.assertIn("No facts in this store yet.",
+                      visible(panel(build.gen_memory_map.view(cfg_for(new_home()), empty), "home")))
+
+    def test_the_month_bars_count_what_was_recorded(self):
+        """One bar per month of the last year, as high as the facts recorded in it; older facts are said in words."""
+        s = rich_snapshot()
+        s["FACTS"][4]["rec"] = "2024-02-02"
+        home = panel(build.gen_memory_map.view(cfg_for(new_home()), s), "home")
+        got = re.findall(r'<div class="mm-br[^"]*" data-m="([\d-]+)" data-n="(\d+)"', home)
+        self.assertEqual(len(got), 12)
+        self.assertEqual((got[0][0], got[-1][0]), ("2025-11", "2026-10"))
+        self.assertEqual({m: n for m, n in got if n != "0"}, {"2026-08": "1", "2026-09": "1", "2026-10": "3"})
+        self.assertIn("1 more is older", visible(home))
+
+    def test_the_map_says_it_is_not_the_whole_memory(self):
+        for lang, words in (("en", "one memory store"), ("ru", "одно хранилище")):
+            i18n.set_lang(lang)
+            html = build.gen_memory_map.view(cfg_for(new_home()), rich_snapshot())
+            self.assertIn(words, visible(panel(html, "home")))
+
+    def test_a_question_quotes_what_it_is_about(self):
+        """«Facts №4 and №5 say different things» asked the person to go and look: the texts of both sides and the
+        answer to send are in the question itself, and the first page quotes them too."""
+        page, home = visible(panel(self.html, "pending")), visible(panel(self.html, "home"))
+        for text in ("Varya swims on Tuesdays.", "Varya swims on Wednesdays.", "Swims on Fridays.", "Water the flowers."):
+            self.assertIn(text, page)
+        self.assertIn("Varya swims on Wednesdays.", home.split("Gone quiet")[0])
+        self.assertIn("yes D-4", page)
+        self.assertIn("/memory pending", page)
+
+    def test_two_records_of_one_thing_are_not_called_a_quarrel(self):
+        """The contradiction check also pairs two wordings of one thing: when the export itself marks one as the
+        other's near-duplicate, the question says «almost the same», not «two facts disagree»."""
+        s = rich_snapshot()
+        s["FACTS"][1].update(weak=["near_duplicate"], dup_of=1)
+        s["CONFLICTS"], s["PENDING"] = s["CONFLICTS"][:1], []
+        page = visible(panel(build.gen_memory_map.view(cfg_for(new_home()), s), "pending"))
+        self.assertIn("Almost the same", page)
+        self.assertNotIn("Two facts disagree", page)
+
+    def card(self, html: str, words: str) -> str:
+        """The question on the «needed from you» page that has *words* in it, as a person reads it."""
+        found = [visible(x.split("</section>")[0]) for x in panel(html, "pending").split('<section class="mm-fk">')[1:]]
+        found = [x for x in found if words in x]
+        self.assertEqual(len(found), 1, "one question with «%s»" % words)
+        return found[0]
+
+    def test_one_pair_of_facts_is_one_question(self):
+        """The night proposes to merge №1 and №2, the contradiction check pairs them too. Two questions about one
+        pair, each with its own answers, left the person guessing which to answer: it is one, with both ways out."""
+        card = self.card(self.html, "Varya swims on Wednesdays.")
+        self.assertIn("yes D-4", card)
+        self.assertIn("fact №2 is outdated", card, "the pair may differ in earnest: Tuesdays or Wednesdays")
+        self.assertIn("wednesdays", card, "what differs is still said")
+        self.assertNotIn("Disagrees with", visible(panel(self.html, "f1")), "the fact's page names the same one question")
+
+    def test_a_merge_question_says_what_each_answer_does(self):
+        """Asked or not yet, since when, that the copy adds nothing, and that «different» settles it for good."""
+        card = self.card(self.html, "yes D-4")
+        self.assertIn("26 October", card)
+        self.assertIn("not asked yet", card)
+        self.assertIn("will not be asked again", card)
+        self.assertIn("nothing of its own", card)
+
+    def test_every_question_says_what_to_write(self):
+        for part in panel(self.html, "pending").split('<section class="mm-fk">')[1:]:
+            self.assertRegex(part.split("</section>")[0], r'<div class="mm-say">.*?<code>\S', visible(part)[:80])
+
+    def test_a_question_says_since_when(self):
+        self.assertIn("26 October", self.card(self.html, "Alena does not eat dairy.").split("Write in the chat")[0]
+                      .split("Recorded earlier")[0], "both facts stand side by side since then")
+        s = rich_snapshot()
+        s["ENT"][1].update(since="2026-08-03", stale=True)
+        page = visible(panel(build.gen_memory_map.view(cfg_for(new_home()), s), "pending"))
+        names = page[page.index("Names taken from one fact"):]
+        self.assertIn("3 August", names)
+        self.assertEqual(names.count("60+ days"), 1, "only the name that waited that long")
+
+    def test_facts_without_a_name_open_as_a_list(self):
+        """«Without a name: 2» promises those two facts: a press opens them, not a picture with nothing chosen."""
+        m = re.search(r'<a class="mm-nm none" href="#mmap/([\w/-]+)">.*?<b>(\d+)</b>', panel(self.html, "home"))
+        page = panel(self.html, m.group(1))
+        self.assertEqual(sorted(re.findall(r'data-f="(\d+)"', page)), ["6", "7"])
+        self.assertEqual(m.group(2), "2")
+
+    def test_one_fact_is_spoken_of_as_one(self):
+        """The heading of a list and the note on one fact are different sentences: in Russian the number shows."""
+        s = rich_snapshot()
+        s["FACTS"][3]["weak"] = ["never_recalled"]
+        i18n.set_lang("ru")
+        html = build.gen_memory_map.view(cfg_for(new_home()), s)
+        self.assertIn("Не пригодился", visible(panel(html, "f4")))
+        self.assertIn("Не пригодились", visible(panel(html, "pending")))
+
+    def test_the_search_floor_is_the_configured_one(self):
+        s = rich_snapshot()
+        for floor, said in ((0.5, "below 0.5"), (None, "too low")):
+            s["SNAP"]["ranking"] = {"min_trust": floor}
+            page = visible(panel(build.gen_memory_map.view(cfg_for(new_home()), s), "f2"))
+            self.assertIn(said, page)
+            self.assertNotIn("0.3", page)
 
     def test_a_question_shows_only_a_number_the_chat_takes(self):
         """D-4 is what the person answers in the chat («yes D-4»); C1, M-1, R-7 are the export's own counters that
@@ -505,25 +652,34 @@ class MemoryMapPagesTests(unittest.TestCase):
         for internal in ("C1", "C2", "M-1", "R-7"):
             self.assertIsNone(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(internal), text), internal)
 
-    def test_people_topics_and_undetermined_names_are_apart(self):
+    def test_every_name_is_on_the_first_page_without_a_bucket_for_the_undetermined(self):
+        """Most names come untyped: a «not determined» section held nearly all of them. The first page lists every
+        name with its number of facts; whether it is a person is said on its card, only when the export knows."""
         s = rich_snapshot()
         s["ENT"].append(dict(s["ENT"][0], id=6, name="Lyceum No. 3", type="topic", type_by="digit"))
         s["FACTS"][4]["ents"] = [6]
         html = build.gen_memory_map.view(cfg_for(new_home()), s)
-        ents = panel(html, "ents")
-        sections = {m.group(1): m.group(2) for m in re.finditer(
-            r'<h2>([^<]+)</h2>(.*?)(?=<div class="sec">|$)', ents, re.S)}
-        self.assertIn("Varya", visible(sections["People"]))
-        self.assertNotIn("Olga Petrovna", visible(sections["People"]), "an undetermined name is not a person")
-        self.assertIn("Lyceum No. 3", visible(sections["Topics and projects"]))
-        self.assertIn("Olga Petrovna", visible(sections["Not determined"]))
-        self.assertIn("Swimming", visible(sections["Not determined"]))
-        self.assertNotIn("<h2>People and topics</h2>", ents, "no mixed section any more")
+        home = panel(html, "home")
+        names = dict(re.findall(r'<a class="mm-nm" href="#mmap/e(\d+)">.*?<b>(\d+)</b>', home))
+        self.assertEqual(names, {"3": "1", "4": "2", "5": "0", "6": "1"}, "facts search still finds")
+        self.assertNotIn("ot determined", visible(html))
+        self.assertIn("person", visible(panel(html, "e3")))
+        self.assertIn("topic", visible(panel(html, "e6")))
+        self.assertNotIn("person:", visible(panel(html, "e4")), "an undetermined name is not called a person")
+
+    def test_a_name_card_has_its_facts_and_a_way_to_answer(self):
+        card = panel(self.html, "e3")
+        self.assertIn("Varya swims on Tuesdays.", visible(card))
+        self.assertIn("Varya went to the Sunshine kindergarten.", visible(card), "what no longer holds is there, below")
+        self.assertIn('href="#mmap/graph/e3"', card)
+        guessed = visible(panel(self.html, "e4"))
+        self.assertIn("Olga Petrovna is not a name", guessed, "a name taken from one fact can be taken back")
 
     def test_a_contradiction_shows_what_the_agent_leans_on_now(self):
-        page = panel(self.html, "conflicts")
-        cards = page.split('<div class="card mm-pend">')[1:]
-        self.assertEqual(len(cards), 3)
+        s = rich_snapshot()
+        s["PENDING"] = [p for p in s["PENDING"] if p["kind"] != "merge"]   # №1 and №2 only disagree here
+        page = panel(build.gen_memory_map.view(cfg_for(new_home()), s), "pending")
+        cards = page.split('<section class="mm-fk">')[1:4]
         first = visible(cards[0])
         # №1 was recorded earlier but is trusted more: it is what search puts first, on the left
         self.assertLess(first.index("Leans on now"), first.index("№1"))
@@ -571,31 +727,68 @@ class MemoryMapPagesTests(unittest.TestCase):
         ended = bars(5)
         self.assertLess(ended[0][1] + ended[0][2], 90, "a closed fact's bar stops where it was closed")
 
-    def test_connections_are_drawn_around_the_name(self):
+    def graph(self, s: dict) -> tuple[dict, dict]:
+        """(hubs, facts) the connections page is drawn from: id -> attributes with the text."""
+        page = panel(build.gen_memory_map.view(cfg_for(new_home()), s), "graph")
+        out = []
+        for cls in ("mm-gh", "mm-gl"):
+            body = re.search(r'<ul class="%s"[^>]*>(.*?)</ul>' % cls, page, re.S).group(1)
+            rows = {}
+            for attrs, inner in re.findall(r"<li([^>]*)>(.*?)</li>", body, re.S):
+                a = dict(re.findall(r'data-(\w+)="([^"]*)"', attrs))
+                rows[a["n"]] = dict(a, text=visible(inner))
+            out.append(rows)
+        return out[0], out[1]
+
+    def test_the_graph_ties_facts_to_their_names_and_to_each_other(self):
+        hubs, facts = self.graph(rich_snapshot())
+        self.assertEqual(set(facts), {"f1", "f2", "f3", "f4", "f6", "f7"}, "every fact in force, none that is closed")
+        self.assertEqual(facts["f1"]["l"], "e3")
+        self.assertEqual(facts["f1"]["x"], "f2", "a contradiction is a line between the two facts")
+        self.assertEqual(facts["f1"]["r"], "f2", "so is a proposed merge")
+        self.assertEqual(facts["f2"]["x"], "", "a line is drawn once")
+        self.assertIn("dim", facts["f2"]["s"].split(), "search no longer finds it")
+        self.assertIn("Varya swims on Tuesdays.", facts["f1"]["text"])
+        self.assertEqual(hubs["e3"]["k"], "name")
+        self.assertNotIn("e5", hubs, "a name with no fact in force has nothing to be tied to")
+        # facts with no name are not lost: they gather round their kind, which is not a name
+        group = facts["f6"]["l"]
+        self.assertEqual(facts["f7"]["l"], group)
+        self.assertEqual(hubs[group]["k"], "group")
+
+    def test_a_large_store_draws_a_part_of_the_graph_and_says_so(self):
         s = rich_snapshot()
         base = s["FACTS"][0]
-        s["ENT"] = [dict(s["ENT"][0], id=i, name=("<b>N%d</b>" % i), type=None) for i in range(20, 32)]
-        # ten neighbours of 20 with 3 shared facts each; 21 and 22 get more; 31 shares nothing
-        s["FACTS"] = [dict(base, id=100 + k, ents=[20, 21 + k % 10], weak=[], versions=[]) for k in range(30)]
-        s["FACTS"] += [dict(base, id=200 + k, ents=[20, 21], weak=[], versions=[]) for k in range(4)]
-        s["FACTS"] += [dict(base, id=300 + k, ents=[20, 22], weak=[], versions=[]) for k in range(2)]
-        s["FACTS"] += [dict(base, id=400, ents=[31], weak=[], versions=[])]
-        s["CONFLICTS"], s["PENDING"] = [], []
+        s["ENT"] = [dict(s["ENT"][0], id=i, name="N%d" % i) for i in range(1000, 1200)]
+        s["FACTS"] = [dict(base, id=k, ents=[1000 + k % 200], rec="2026-09-01") for k in range(1, 900)]
+        s["CONFLICTS"], s["PENDING"], s["FEED"], s["MERGES"] = [], [], [], []
+        hubs, facts = self.graph(s)
+        self.assertLessEqual(len(hubs), 60)
+        self.assertLessEqual(len(facts), 400)
+        for f in facts.values():
+            self.assertTrue(set(f["l"].split()) <= set(hubs) and f["l"], "a fact is tied to a name that is drawn")
+        page = visible(panel(build.gen_memory_map.view(cfg_for(new_home()), s), "graph"))
+        self.assertIn("%d of 899 facts" % len(facts), page)
+
+    def test_a_card_offers_the_connections_only_when_they_are_drawn(self):
+        """Over the drawing's limits most names are not on it: their button led to a picture with nothing chosen."""
+        s = rich_snapshot()
+        base = s["FACTS"][0]
+        s["ENT"] = [dict(s["ENT"][0], id=i, name="N%d" % i) for i in range(1000, 1200)]
+        s["FACTS"] = [dict(base, id=k, ents=[1000 + k % 200], rec="2026-09-01") for k in range(1, 900)]
+        s["CONFLICTS"], s["PENDING"], s["FEED"], s["MERGES"] = [], [], [], []
+        hubs, facts = self.graph(s)
         html = build.gen_memory_map.view(cfg_for(new_home()), s)
-        page = panel(html, "e20")
-        svg = re.search(r"<svg[^>]*>.*?</svg>", page, re.S)
-        self.assertIsNotNone(svg, "no drawing of the connections")
-        svg = svg.group(0)
-        links = re.findall(r'<a href="#mmap/e(\d+)"', svg)
-        self.assertEqual(len(links), 8, "the 8 with most shared facts")
-        self.assertEqual(links[:2], ["21", "22"])
-        self.assertIn("+2 more", visible(page))
-        widths = [float(w) for w in re.findall(r'<line[^>]*stroke-width="([\d.]+)"', svg)]
-        self.assertEqual(len(widths), 8)
-        self.assertEqual(widths, sorted(widths, reverse=True))
-        self.assertGreater(widths[0], widths[-1])
-        self.assertNotIn("<b>N2", svg)
-        self.assertNotIn("<svg", panel(html, "e31"), "a name that shares nothing has no drawing")
+        offered = set(re.findall(r'<a class="mm-btn" href="#mmap/graph/(\w+)"', html))
+        self.assertEqual(offered, set(hubs) | set(facts))
+
+    def test_the_graph_shows_stored_text_as_text(self):
+        s = rich_snapshot()
+        s["FACTS"][0]["text"], s["ENT"][0]["name"], s["FACTS"][4]["cat"] = XSS, IMG, IMG
+        page = panel(build.gen_memory_map.view(cfg_for(new_home()), s), "graph")
+        self.assertNotIn("<script>alert", page)
+        self.assertNotIn("<img src=x", page)
+        self.assertNotIn("innerHTML", build.gen_memory_map.script(), "the script puts stored text in as text")
 
 
 if __name__ == "__main__":
@@ -625,6 +818,16 @@ class MemoryMapLimitTests(unittest.TestCase):
         ru = self.render(cut, "ru")
         self.assertIn("2 из 1500 фактов", panel(ru, "home"))
 
+    def test_a_cut_map_is_not_called_the_whole_memory(self):
+        """«The agent remembers 2 facts» over a store of 1500 is false: a cut map counts what is on the map."""
+        cut = {"facts": {"max": 2, "total": 1500, "shown": 2}}
+        for lang, false, true in (("en", "The agent remembers", "2 facts on the map"),
+                                  ("ru", "Агент помнит", "На карте 2 факта")):
+            top = re.search(r'<h2 class="mm-h1">(.*?)</h2>', panel(self.render(cut, lang), "home")).group(1)
+            self.assertNotIn(false, top)
+            self.assertIn(true, top)
+            self.assertIn(false, panel(self.render(None, lang), "home"), "a whole map does say it")
+
     def test_a_whole_map_or_an_older_plugin_says_nothing(self):
         whole = {"facts": {"max": 1000, "total": 2, "shown": 2}, "entities": {"max": 300, "total": 1, "shown": 1}}
         for limits in (whole, None, {"facts": "garbage"}):
@@ -636,8 +839,8 @@ class MemoryMapLimitTests(unittest.TestCase):
         snap = snapshot(CONFLICTS=[{"id": "C-1", "a": 1, "b": 77, "shared": [3], "relies": {"on": None, "why": "tie"}}])
         snap["SNAP"]["limits"] = {"facts": {"max": 2, "total": 900, "shown": 2}}
         html = build.gen_memory_map.view(cfg_for(new_home()), snap, None)
-        page = panel(html, "conflicts")
-        self.assertEqual(page.count('<div class="card mm-pend">'), 1)
+        page = panel(html, "pending")
+        self.assertEqual(page.count('<section class="mm-fk">'), 1)
         self.assertIn("№77", visible(page))
         self.assertIn("size limit", visible(page))
 
