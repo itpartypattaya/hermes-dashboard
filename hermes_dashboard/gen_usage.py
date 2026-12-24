@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from . import gen_chats
 from .common import (
@@ -22,7 +22,7 @@ from .common import (
     forced_fallback_of, local_day, metrics, num, parse_ts, primary_id, primary_model, provider_cond,
     read_json,
     remain_color, sec,
-    simple_bar, sql_str, tz, ubar, usage_from, yaml_get,
+    simple_bar, sql_str, today, tz, ubar, usage_from, yaml_get,
 )
 from .config import current
 from .i18n import _, date_fmt
@@ -200,16 +200,36 @@ TOKEN_TYPE_COLORS = {
 }
 
 
+def fresh_bill(p: dict) -> dict | None:
+    """The provider's own invoice (cost_cache) while it is recent enough to stand for real money."""
+    cfg = current()
+    cost = read_json(cfg.path_in_home(p["cost_cache"])) if p.get("cost_cache") else None
+    age = cost_age_days(cost)
+    if not (cost and "usd_30d" in cost and age is not None):
+        return None
+    return cost if age <= cfg.number("providers.cost_fresh_days", 6, int) else None
+
+
+def tariff_only(a: dict) -> bool:
+    """The core priced none of this usage, so all of it goes by the tariff."""
+    return a["core_usd"] <= 0
+
+
+def usd_of(a: dict, p: dict, flat: bool) -> float:
+    """Estimate for a part of a provider's usage; `flat` is tariff_only() of the whole of it."""
+    i, o = (a["in_tok"], a["out_tok"]) if flat else (a["unpriced_in"], a["unpriced_out"])
+    return (0.0 if flat else float(a["core_usd"])) + i / 1e6 * float(p.get("in_per_m", 0)) + o / 1e6 * float(p.get("out_per_m", 0))
+
+
 def _best_est(a: dict, in_rate: float, out_rate: float) -> tuple[float, str]:
     """(usd, 'core' | 'mixed' | 'tariff') — the core's own price where it has one, the tariff for the rest."""
-    if a["core_usd"] <= 0:
+    if tariff_only(a):
         return a["in_tok"] / 1e6 * in_rate + a["out_tok"] / 1e6 * out_rate, "tariff"
     rest = a["unpriced_in"] / 1e6 * in_rate + a["unpriced_out"] / 1e6 * out_rate
     return float(a["core_usd"]) + rest, "mixed" if rest else "core"
 
 
-def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30: dict,
-              cost_fresh_days: int) -> tuple[str, float]:
+def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30: dict) -> tuple[str, float]:
     """One usage-billed provider. Returns (html, usd_30d used in totals).
 
     answers30 and forced30 are the chats it answered lately, a7 and a30 the usage that
@@ -225,7 +245,7 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
     age = cost_age_days(cost)
     through = (cost or {}).get("data_through")
     have_export = bool(cost and "usd_30d" in cost)
-    real = bool(have_export and age is not None and age <= cost_fresh_days)
+    real = fresh_bill(p) is not None
     source = (cost.get("source") or "api") if real else None
     usd30 = float(cost["usd_30d"]) if real else est30
     usd7 = float(cost.get("usd_7d", 0)) if real else est7
@@ -270,7 +290,7 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
                 c=fmt_usd(cw), p=f"{cw / usd30 * 100:.0f}")
     buckets = ({b.get("date"): float(b.get("usd") or 0) for b in (cost or {}).get("buckets") or []} if real else {})
     if buckets:
-        days = [date.today() - timedelta(days=i) for i in range(29, -1, -1)]
+        days = [today() - timedelta(days=i) for i in range(29, -1, -1)]
         vals = [buckets.get(d.isoformat(), 0.0) for d in days]
         vmax = max(vals) or 1
         spk = ""
@@ -307,6 +327,20 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
     return html, usd30
 
 
+def scale_top(peak: int) -> float:
+    """The round number the day chart is scaled to: the smallest 1 / 2 / 2.5 / 5 × 10ⁿ that holds the peak."""
+    step = 10 ** (len(str(peak)) - 1)
+    return next(m * step for m in (1, 2, 2.5, 5, 10) if m * step >= peak)
+
+
+def scale_label(n: float) -> str:
+    """fmt_tok rounds (1.25M → 1.2M); a scale has to print the number its line stands for."""
+    for size, unit in ((1_000_000, "M"), (1_000, "K")):
+        if n >= size:
+            return f"{n / size:g}{unit}"
+    return f"{n:g}"
+
+
 def build() -> tuple[str, str]:
     cfg = current()
     db = connect_ro()
@@ -314,7 +348,6 @@ def build() -> tuple[str, str]:
         return "", ""
     prim = cfg.get("providers.primary", {})
     pid = primary_id(cfg)
-    fresh_days = cfg.number("providers.cost_fresh_days", 6, int)
     with db:
         # active(): a session with no model call is not usage — README's first
         # honesty rule — and would otherwise inflate the session count here.
@@ -352,7 +385,7 @@ def build() -> tuple[str, str]:
             "SELECT " + local_day() + " d, coalesce(sum(input_tokens),0) i,"
             " coalesce(sum(output_tokens),0) o, coalesce(sum(reasoning_tokens),0) r,"
             " coalesce(sum(cache_read_tokens),0) c FROM " + usage_from() + " "
-            "WHERE started_at >= strftime('%s','now','-30 days') GROUP BY d").fetchall()
+            "WHERE " + active() + " AND started_at >= strftime('%s','now','-30 days') GROUP BY d").fetchall()
     db.close()
     stt, stt_since = log_count(str(cfg.get("usage.stt_log_regex", "Transcribed")))
     model_main = primary_model()
@@ -407,7 +440,7 @@ def build() -> tuple[str, str]:
     real_paid30 = 0.0
     paid_calls30 = 0
     for p, a7, a30, side, answers30, forced30 in paid_data:
-        h, usd = paid_card(p, a7, a30, side, answers30, forced30, fresh_days)
+        h, usd = paid_card(p, a7, a30, side, answers30, forced30)
         paid_html += h
         real_paid30 += usd
         paid_calls30 += a30["calls"]
@@ -443,7 +476,7 @@ def build() -> tuple[str, str]:
     c_aux = (
         f'<div class="card"><div class="uhead"><h3>{esc(_("Auxiliary · recognition"))}</h3>'
         f'<span class="pill p-avail">{esc(_("not for decisions"))}</span></div>'
-        + simple_bar(f"Vision / OCR · {vis_prov}", vision, amax, "var(--avail)")
+        + simple_bar(_("Vision / OCR") + f" · {vis_prov}", vision, amax, "var(--avail)")
         + simple_bar((_("STT · speech · log {s}").format(s=stt_since)).rstrip(), stt, amax, "var(--brand)")
         + simple_bar(_("Web · search + extract"), web, amax, "var(--ok)")
         + simple_bar(_("TTS · voice"), tts, amax, "var(--part)")
@@ -490,8 +523,7 @@ def build() -> tuple[str, str]:
     )
 
     dmap = {r["d"]: r["c"] for r in day_rows}
-    today = date.today()
-    days_list = [today - timedelta(days=i) for i in range(29, -1, -1)]
+    days_list = [today() - timedelta(days=i) for i in range(29, -1, -1)]
     counts = [dmap.get(d.isoformat(), 0) for d in days_list]
     dmax = max(counts) or 1
     act = [c for c in counts if c > 0]
@@ -524,44 +556,38 @@ def build() -> tuple[str, str]:
         + f'<div class="algo" style="margin-top:12px">{esc(_("Tool calls from messages, collapsed by meaning (spreadsheets, messenger, memory, web…). Shows where the agent really spends actions."))}</div></div>'
     )
 
-    # the output column is drawn as two parts of itself: the answer and the reasoning before it
+    # A column is the input plus the output, and the output is drawn as two parts of itself:
+    # the reasoning and the answer after it. Cache is a number only: on the same scale it
+    # would leave a few pixels for everything else.
     tmap = {r["d"]: (r["i"], r["o"] - min(r["r"], r["o"]), min(r["r"], r["o"]), r["c"]) for r in day_tok_rows}
-    CH = 122
-    day_tot = [sum(tmap.get(d.isoformat(), (0, 0, 0, 0))) for d in days_list]
-    tot_max = max(day_tot) or 1
+    CH = 120
+    per_day = [tmap.get(d.isoformat(), (0, 0, 0, 0)) for d in days_list]
+    day_tot = [i + a + r for i, a, r, _c in per_day]
+    tok30, cache30 = sum(day_tot), sum(c for _i, _a, _r, c in per_day)
+    top = scale_top(max(day_tot)) if tok30 else 0
     cols = ""
-    sum_i = sum_o = sum_r = sum_c = 0
-    for d, tot in zip(days_list, day_tot):
-        i, o, r, c = tmap.get(d.isoformat(), (0, 0, 0, 0))
-        sum_i += i; sum_o += o; sum_r += r; sum_c += c
-        if tot == 0:
-            cols += f'<div class="stc z" title="{d.isoformat()}: 0"></div>'
-            continue
-        tip = f"{d.isoformat()}: input {fmt_tok(i)} · output {fmt_tok(o + r)} · of it reasoning {fmt_tok(r)} · cache {fmt_tok(c)}"
-        segs = ""
-        for cls, v in (("sc", c), ("sr", r), ("so", o), ("si", i)):
-            h = round(v / tot_max * CH)
-            if v and h < 1:
-                h = 1
-            if h:
-                segs += f'<i class="{cls}" style="height:{h}px"></i>'
-        cols += f'<div class="stc" title="{esc(tip)}">{segs}</div>'
-    tok_total30 = sum_i + sum_o + sum_r + sum_c
+    for d, (i, a, r, c), tot in zip(days_list, per_day, day_tot):
+        tip = _("{d}: {t} without cache (input {i}, answer {a}, reasoning {r}) · cache {c}").format(
+            d=d.isoformat(), t=fmt_tok(tot), i=fmt_tok(i), a=fmt_tok(a), r=fmt_tok(r), c=fmt_tok(c))
+        segs = "".join(f'<i class="{cls}" style="height:{max(1, round(v / top * CH))}px"></i>'
+                       for cls, v in (("sr", r), ("so", a), ("si", i)) if v)
+        cols += f'<div class="{"stc" if tot else "stc z"}" title="{esc(tip)}">{segs}</div>'
+    lines = "".join(f'<div class="gl" style="bottom:{h}px"><b>{scale_label(v)}</b></div>'
+                    for h, v in ((CH, top), (CH // 2, top / 2)) if v)
     peak_d, peak_v = max(zip(days_list, day_tot), key=lambda kv: kv[1])
-    cache_share30 = (sum_c / tok_total30 * 100) if tok_total30 else 0
+    cache_share30 = (cache30 / (tok30 + cache30) * 100) if tok30 + cache30 else 0
     c_daily = (
         f'<div class="card full"><div class="uhead"><h3>{esc(_("Tokens by day · 30 days"))}</h3>'
         f'<span class="pill p-avail">{esc(_("all providers · state.db"))}</span></div>'
-        f'<div class="stack">{cols}</div>'
+        f'<div class="tokch">{lines}<div class="stack" style="height:{CH}px">{cols}</div></div>'
         f'<div class="sparx"><span>{date_fmt(days_list[0])}</span><span>{date_fmt(days_list[-1])}</span></div>'
         '<div class="spleg" style="margin-top:10px">'
-        f'<i><span class="dot" style="background:var(--brand)"></span>Input</i>'
-        f'<i><span class="dot" style="background:var(--avail)"></span>Output</i>'
-        f'<i><span class="dot" style="background:var(--lime-dim)"></span>Reasoning</i>'
-        f'<i><span class="dot" style="background:var(--line)"></span>{esc(_("From cache"))}</i></div>'
-        + metrics([(_("Total · 30d"), fmt_tok(tok_total30)), (_("Peak") + " · " + date_fmt(peak_d), fmt_tok(peak_v)),
-                   (_("Avg per day"), fmt_tok(tok_total30 / 30)), (_("Cache share"), f"{cache_share30:.0f}%")])
-        + f'<div class="algo" style="margin-top:14px">{esc(_("Daily token spend across all providers. Coloured segments — input/output/reasoning, grey — context read from cache (not recomputed, not re-billed). Spikes show when and with what the agent burned tokens."))}</div></div>'
+        f'<i><span class="dot si"></span>{esc(_("Input"))}</i>'
+        f'<i><span class="dot so"></span>{esc(_("Answer"))}</i>'
+        f'<i><span class="dot sr"></span>{esc(_("Reasoning"))}</i></div>'
+        + metrics([(_("Total with cache · 30d"), fmt_tok(tok30 + cache30)), (_("Peak") + " · " + date_fmt(peak_d), fmt_tok(peak_v)),
+                   (_("Avg per day"), fmt_tok(tok30 / 30)), (_("Cache · 30d"), fmt_tok(cache30))])
+        + f'<div class="algo" style="margin-top:14px">{esc(_("Daily token spend across all providers. A column is the input, the reasoning and the answer. Cache is not drawn: it is usually many times larger than the rest and would squeeze the columns into a thin strip. Over 30 days {c} tokens were read from cache, {p}% of everything processed. The peak and the average are counted without it.").format(c=fmt_tok(cache30), p=f"{cache_share30:.0f}"))}</div></div>'
     )
 
     analytics = sec(_("Analytics · how the agent works"), _("state.db · tokens, activity, chats · 30 days"),

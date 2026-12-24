@@ -1,7 +1,7 @@
 """«Important events» — a curated feed, not a raw log.
 
 Sources (all already exist, nothing invented):
-  • cron/jobs.json — jobs with last_status != ok (red) + the last dreaming ok (green);
+  • cron/jobs.json — jobs that failed or whose result was not delivered (red) + the last dreaming ok (green);
   • state.db      — forced fallback sessions over 7 days (amber: primary was down);
   • git-autosync.log — last sync run (blue);
   • git (config repo) — last deploy/commit (blue).
@@ -9,17 +9,16 @@ Sorted by time, max 8 rows; without incidents the first row is a green "no incid
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 import subprocess
 import time
 from datetime import datetime, timezone
 
-from .common import (connect_ro, duration, esc, fallback, home, jobs_path, paid_label, parse_ts, tz, tz_label,
+from .common import (connect_ro, duration, esc, fallback, home, paid_label, parse_ts, tz, tz_label,
                      usage_from)
 from .config import current
-from .gen_cron import overdue
+from .gen_cron import failed_status, job_problems, overdue, read_jobs, strip_name, undelivered_text
 from .i18n import _
 
 MAX_EVENTS = 8
@@ -29,36 +28,29 @@ def ev(epoch: float, color: str, html: str) -> dict:
     return {"t": epoch, "color": color, "html": html}
 
 
-def cron_events() -> list[dict]:
+def cron_events(jobs: list[dict]) -> list[dict]:
     out: list[dict] = []
     dream_id = str(current().get("cron.dream_job_id", "") or "")
-    try:
-        jobs = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
-    except (OSError, ValueError):
-        return out
     for j in jobs:
-        if not j.get("enabled", True):
+        problems, epoch = job_problems(j), parse_ts(j.get("last_run_at"))
+        if epoch is None:
             continue
-        st, epoch = j.get("last_status"), parse_ts(j.get("last_run_at"))
-        if not st or epoch is None:
-            continue
-        name = j.get("name", j.get("id", "?"))
-        if st != "ok":
+        name = esc(j.get("name", j.get("id", "?")))
+        if "failed" in problems:
             err = str(j.get("last_error") or "")[:120]
             out.append(ev(epoch, "var(--no)",
-                          _("Cron <b>{n}</b> finished with status <b>{s}</b>").format(n=esc(name), s=esc(st))
+                          _("Cron <b>{n}</b> finished with status <b>{s}</b>").format(n=name, s=esc(failed_status(j)))
                           + ((" — " + esc(err)) if err else "")))
-        elif dream_id and j.get("id") == dream_id:
+        elif problems.get("undelivered") in ("last", "queued"):    # "earlier" has no time of its own
+            out.append(ev(epoch, "var(--no)",
+                          _("Cron <b>{n}</b>: {what}").format(n=name, what=esc(undelivered_text(problems["undelivered"])))))
+        elif dream_id and j.get("id") == dream_id and j.get("enabled", True) and j.get("last_status") == "ok":
             out.append(ev(epoch, "var(--ok)", _("Nightly memory consolidation (<b>dreaming</b>) — ok")))
     return out
 
 
-def overdue_events() -> list[dict]:
+def overdue_events(jobs: list[dict]) -> list[dict]:
     """Jobs that should have run and did not, as one row: a stopped scheduler is one event, not twenty."""
-    try:
-        jobs = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
-    except (OSError, ValueError):
-        return []
     late = sorted(((s, str(j.get("name") or j.get("id", "?"))) for j in jobs for s in [overdue(j)] if s is not None),
                   reverse=True)
     if not late:
@@ -126,15 +118,24 @@ def deploy_event() -> list[dict]:
         return []
 
 
-def build() -> str:
-    events = overdue_events() + cron_events() + fallback_events() + autosync_event() + deploy_event()
+def skipped_events(skipped) -> list[dict]:
+    return [ev(s["at"], "var(--part)", _("Cron <b>{n}</b> skipped its run").format(n=esc(strip_name(s["name"]))) if s["name"]
+               else _("<b>A one-off job never ran</b>")) for s in skipped]
+
+
+def build(skipped=()) -> str:
+    """`skipped`: runs that never happened (gen_cron_history.never_ran); None = nobody knows."""
+    jobs = read_jobs()
+    events = overdue_events(jobs or []) + cron_events(jobs or []) + skipped_events(skipped or []) + fallback_events() + autosync_event() + deploy_event()
     if not events:
         return ""
     events.sort(key=lambda e: e["t"], reverse=True)
     events = events[:MAX_EVENTS]
+    # an older undelivered result has no time to stand at in the feed, but it is not "nominal" either
+    calm = jobs is not None and skipped is not None and not skipped and not any(job_problems(j) for j in jobs)
     has_incident = any(e["color"] in ("var(--no)", "var(--part)") for e in events)
     rows = ""
-    if not has_incident:
+    if calm and not has_incident:
         rows += ('<div class="evt"><span class="edot" style="background:var(--ok)"></span>'
                  f'<span class="ets">{_("now")}</span>'
                  f'<span class="etx"><b>{_("No incidents")}</b> — {_("cron, sync and providers are nominal")}</span></div>')

@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+**The page starts with what needs you.** A new block on top of the overview lists at most five things, the
+urgent first, with their age and a link to the card: Gateway down, disk or RAM full, cron jobs overdue, failed,
+skipped or without their result delivered, a failed command scanner, edits waiting for approval, a tool that keeps
+failing. One row per kind of problem, not per job. What could not be checked is named, and then the block does
+not turn green.
+
+**Cron: what never arrived and what never ran.** The page read only the last status of a job. Now it also shows a
+result that did not reach the chat (the text of the error is not printed: it can hold a chat address), a one-off
+reminder that was lost, a send stuck in the queue, and, from `cron/executions.db`, a run history: failures, skipped
+runs, undelivered results, and whether a failure is over, going on or muted. **Fixed:** a result still being sent
+(`delivery_queued`) and a run stopped on request (`cancelled`) were counted as failures in the cron card, the feed and
+the watchdog tiles; a broken `jobs.json` read as "No incidents". The tile "Failing or overdue" is now "Jobs with problems".
+
+**Approval queue** on the Memory view: how many memory and skill edits wait, for how long, and whether the gate is on.
+
+**Tools that keep failing** on the Cost view: "Terminal: command not found, 7 times in 8 days". Kinds come from a closed
+list; error texts, paths and arguments never reach the page.
+
+**Spend by model** on the Cost view: requests, tokens and money of every model, adding up to the provider cards and to
+"Economics". With a real bill loaded, the difference from the estimate is a row of its own.
+
+**The fact tile says both numbers:** how many facts are stored and how many the agent can still recall, the
+number the memory map opens with.
+
+**Easier to read.** Tokens by day no longer draw the cache, which squeezed everything else into a strip, and have a scale;
+reasoning has its own colour; the average, like the peak, is without the cache. Daily charts end with the owner's day (`timezone.offset_hours`): on a server
+in UTC the first hours of a new day were missing. Secondary text has a contrast of at least 4.5:1
+and is 11 px or larger (the labels inside the scalable diagrams are not changed). The Russian page speaks Russian: words that bypassed translation (chart legend, Gateway state,
+quota windows) and English left inside the translations.
+
 **The memory map is made to be read.** The tab opened with counters and names; to read what the agent remembers
 one had to open cards one by one, facts without a name were at the very end, and nothing said when memory last
 changed, so a fresh page looked abandoned. Now:

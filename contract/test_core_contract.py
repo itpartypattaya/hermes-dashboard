@@ -32,7 +32,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hermes_dashboard import common, config, gen_cron, gen_usage, i18n  # noqa: E402
+from hermes_dashboard import common, config, gen_cron, gen_cron_history, gen_models  # noqa: E402
+from hermes_dashboard import gen_tool_failures, gen_usage, i18n  # noqa: E402
 from hermes_dashboard import build as dashboard_build  # noqa: E402
 
 # Per model call: 1200 prompt tokens of which 1000 came from the prompt cache, 30 completion tokens.
@@ -242,7 +243,7 @@ class CoreWrittenHome(unittest.TestCase):
         self.assertEqual(gen_cron.cron_db_stats(), (1, FRESH * self.cron_calls))
         card = gen_cron.efficiency_card()
         for label, value in (("Jobs enabled", 3), ("Script-only · no LLM", 2), ("LLM jobs · with a model", 1),
-                             ("Failing or overdue", 1), ("LLM cron sessions · 7d", 1)):
+                             ("Jobs with problems", 1), ("LLM cron sessions · 7d", 1)):
             self.assertRegex(card, rf'<div class="uml">{re.escape(label)}</div><div class="umv">{value}</div>')
         self.assertRegex(card, rf"<b>broken watchdog</b> — error · [^<]*{FAIL_ERROR}")
 
@@ -253,6 +254,26 @@ class CoreWrittenHome(unittest.TestCase):
         row = re.search(r"<tr><td>morning brief</td><td>(\d+)</td>", card)
         self.assertIsNotNone(row, card)
         self.assertEqual(row.group(1), "1")
+
+    def test_the_run_ledger_is_read(self):
+        ledger = gen_cron_history.read_ledger()
+        self.assertIsNotNone(ledger, "cron/executions.db is missing or has another schema")
+        self.assertEqual({r["job"]: r["status"] for r in ledger["runs"]},
+                         {self.llm_job: "completed", self.script_job: "completed", self.broken_job: "failed"})
+
+    def test_tool_results_can_be_checked(self):
+        self.assertEqual(gen_tool_failures.collect(), [], "one successful tool call: readable, and nothing repeats")
+
+    def test_spend_by_model_counts_every_call(self):
+        db = common.connect_ro()
+        try:
+            rows, _bills = gen_models.collect(db)
+        finally:
+            db.close()
+        self.assertEqual([r["model"] for r in rows], ["stub-model"])
+        # with the helper calls (session titles), which the core may or may not have booked by now
+        self.assertGreaterEqual(rows[0]["calls"], self.agent_calls)
+        self.assertLessEqual(rows[0]["calls"], len(StubModel.calls))
 
     def test_cost_view(self):
         usage, analytics = gen_usage.build()

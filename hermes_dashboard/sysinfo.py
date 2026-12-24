@@ -40,6 +40,12 @@ def gateway_look(state: str) -> tuple[str, str]:
     return "no", "var(--no)"
 
 
+def state_label(state: str) -> str:
+    """The systemd word in the reader's language."""
+    return {"": _("unknown"), "unknown": _("unknown"), "failed": _("crashed"), "inactive": _("stopped"),
+            "activating": _("starting"), "deactivating": _("stopping"), "reloading": _("reloading")}.get(state, state)
+
+
 def uptime_text() -> str:
     """'5 w 2 d' style, from /proc/uptime (locale-independent, translated)."""
     try:

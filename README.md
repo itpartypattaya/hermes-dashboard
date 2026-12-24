@@ -35,11 +35,11 @@ exactly the same code as production. Nothing in it is real.
 
 | View | Content |
 |---|---|
-| **Overview** | gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
-| **Cost** | primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota, one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers — then analytics: economics, routing health, tokens by day (stacked), activity, top tools, requests by chat |
-| **Memory** | durable facts and their growth, bounded files against their limits, memory-tool calls, transcript count, the memory pipeline diagram |
+| **Overview** | **Needs attention** first: at most five rows, what happened, how long ago and where to look, and what could not be checked; then gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
+| **Cost** | primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota, one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **tools that keep failing** |
+| **Memory** | durable facts (how many are stored and how many the agent can still recall) and their growth, memory and skill edits **waiting for your approval** (number and age, never the text), bounded files against their limits, memory-tool calls, transcript count, the memory pipeline diagram |
 | **Memory map** *(experimental)* | *off by default* (`views.memory_map`); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
-| **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry |
+| **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry, **run history**: failed, skipped and undelivered runs |
 | **Config** | live config map: engine defaults ↔ effective `config.yaml` ↔ a git truth ref, with a **drift** column and hand-written descriptions |
 | **Capability map** | separate page: MCP connectors, channels, plugins, model chain, web access, custom skills, bundled packs — read from the real config |
 | **Settings** | its own page in the same design system: every setting as a field, the budget file key by key, billing-CSV upload, rebuild now, build log |
@@ -74,6 +74,12 @@ These are the opinions of this dashboard — they are what its numbers mean.
   pictures) are money too, but not a fallback. Hermes keeps one running total per chat and
   model, without days: a fallback counts when it last happened, while tokens and money count
   on the day the chat first used that model.
+* **"Could not check" is not "all is well".** A missing or broken file is named in the block, and the block
+  does not turn green.
+* **A result nobody received is a problem; a run somebody stopped is not.** `delivery_failed`, a stale
+  `delivery_queued` and an unsent reminder count; `cancelled` and a send still in progress do not.
+* **Run history covers what Hermes kept:** the last 1000 finished runs of all jobs, so the page prints
+  the real start of the period instead of "7 days".
 * **"ok" has to be recent.** A cron job or watchdog that is behind its own schedule is shown
   as overdue, and a quota snapshot older than three hours is called an old snapshot.
 * **Log-derived metrics print the real window of the log**, not a round "30 days".
@@ -123,6 +129,10 @@ the page builds, and stderr says why.
 | durable fact count | `memory_store.db` → `facts` |
 | memory map (when on) | the holographic plugin's `memory_map.py --json` over one store (+ the nightly review's files about that store) |
 | bounded memory fill | `memories/*.md` against the limits in `config.yaml` |
+| skipped, undelivered and failed runs | `cron/executions.db` → `executions`, `cron_incidents` |
+| approval queue | `pending/memory`, `pending/skills`: file count and `created_at` only |
+| repeating tool failures | `state.db` → `messages.content`, by Hermes' own failure rule; only the tool, the kind and the count leave it |
+| facts the agent can recall | the memory map's export (when the tab is on) |
 | cron timeline, job status, watchdogs, no-op economy | `cron/jobs.json` + `crontab -l` |
 | model chain, vision/STT/TTS, MCP servers, plugins, channels | `config.yaml` (+ `.env` **variable names** only — values are never read) |
 | gateway state, uptime, load, disk, RAM | systemd and `/proc` |
