@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "hermes_dashboard"
 TABLE_KEYS = {"TOOL_LABELS": 1, "STATUS_LABEL": 0, "DRIFT_LABEL": 1, "FLAG_LABEL": 0,
-              "TOKEN_TYPE_LABELS": 1}
+              "TOKEN_TYPE_LABELS": 1, "LABELS": 1}
 
 
 def call_keys(src: str) -> set[str]:
@@ -57,7 +57,16 @@ def collect() -> set[str]:
     keys.update(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
                  "w", "d", "h", "min", "no data", "since"])
     keys.update(schema_keys())
+    keys.update(data_labels())
     return keys
+
+
+def data_labels() -> set[str]:
+    """Labels that reach _() as data: the default session sources and the windows of the quota cache."""
+    sys.path.insert(0, str(ROOT))
+    from hermes_dashboard.collectors.codex_quota import WINDOW_LABELS
+    from hermes_dashboard.config import DEFAULTS
+    return set(DEFAULTS["sources"].values()) | set(WINDOW_LABELS.values())
 
 
 def schema_keys() -> set[str]:

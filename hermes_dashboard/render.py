@@ -291,6 +291,16 @@ SCRIPT = r"""
       scrollTo({top:0, behavior: reduce ? "auto" : "smooth"});
     });
   });
+  // a link into another view: open it and bring the card into sight
+  [].slice.call(document.querySelectorAll("a[data-go]")).forEach(function(a){
+    a.addEventListener("click", function(e){
+      if(e.ctrlKey || e.metaKey || e.shiftKey || !document.getElementById("v-" + a.dataset.go)) return;
+      e.preventDefault();
+      show(a.dataset.go);
+      var at = document.getElementById(a.dataset.at);
+      if(at) at.scrollIntoView({block:"start", behavior:"instant"}); else scrollTo(0, 0);
+    });
+  });
   var h = (location.hash || "").replace("#","");
   if(h && document.getElementById("v-" + h)) show(h);
   replay(document.querySelector(".view.on"));

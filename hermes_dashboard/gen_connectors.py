@@ -203,17 +203,17 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
     if isinstance(m, str):
         m = {"default": m}
     prov, mdl = m.get("provider", ""), _short_model(m.get("default", ""))
-    cards.append({"nm": f"{PROV_NAME.get(prov, prov)} {mdl}".strip(), "sv": f"{prov} · primary", "status": "ok",
+    cards.append({"nm": f"{PROV_NAME.get(prov, prov)} {mdl}".strip(), "sv": f"{prov} · " + _("primary"), "status": "ok",
                   "ds": _desc(cfg, "engine:primary", lang, _("The model for dialogue, analysis, memory and analytical cron."))})
     for i, fb in enumerate(y.get("fallback_model") or y.get("fallback_providers") or [], 1):
         p, md = fb.get("provider", ""), _short_model(fb.get("model", fb.get("default", "")))
-        cards.append({"nm": f"{PROV_NAME.get(p, p)} {md}".strip(), "sv": f"{p} · fallback {i}", "status": "ok",
+        cards.append({"nm": f"{PROV_NAME.get(p, p)} {md}".strip(), "sv": f"{p} · " + _("reserve {n}").format(n=i), "status": "ok",
                       "ds": _("Reserve #{i} in the switch-over chain when the previous model fails.").format(i=i)})
     v = (y.get("auxiliary") or {}).get("vision") or {}
     if v.get("provider"):
         native = v["provider"] == prov
         cards.append({"nm": f"{PROV_NAME.get(v['provider'], v['provider'])} {_short_model(v.get('model', ''))}".strip(),
-                      "sv": "vision · OCR" + (" · " + _("native, in the subscription") if native else ""), "status": "ok",
+                      "sv": _("Vision / OCR") + (" · " + _("native, in the subscription") if native else ""), "status": "ok",
                       "ds": _desc(cfg, "engine:vision", lang, _("Recognition of photos, video and documents; the primary model analyses the result."))})
     stt = y.get("stt") or {}
     sttp = stt.get("provider", "")
@@ -326,7 +326,7 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
     n_ok = sum(1 for c in all_cards if c.get("status") == "ok")
     n_avail = sum(1 for c in all_cards if c.get("status") == "avail")
     n_no = sum(1 for c in all_cards if c.get("status") in ("no", "part"))
-    bundled_card = [{"nm": _("{n} bundled Hermes skill packs").format(n=len(bundled)), "sv": "builtin · engine",
+    bundled_card = [{"nm": _("{n} bundled Hermes skill packs").format(n=len(bundled)), "sv": _("built into the engine"),
                      "status": "avail", "ds": (" · ".join(bundled) + ".") if bundled else "—",
                      "how": _("shipped with the engine; not tailored to this agent.")}] if bundled else []
     asof = datetime.now(timezone.utc).strftime("%Y-%m-%d")

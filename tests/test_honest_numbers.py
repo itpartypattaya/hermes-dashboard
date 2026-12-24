@@ -220,7 +220,7 @@ class MoneyTests(HomeCase):
         usage, analytics = gen_usage.build()
         self.assertIn("Processed · 30d 1.5M", text(usage))
         self.assertIn("Covered by subscription ≈$6.00", text(analytics))
-        self.assertIn("Total · 30d 1.5M", text(analytics))
+        self.assertIn("Total with cache · 30d 1.5M", text(analytics))
         self.assertNotIn("1.8M", text(usage + analytics))
 
 
@@ -302,13 +302,13 @@ class FreshnessTests(HomeCase):
         self.assertIn("scanner check", feed)
         card = text(gen_cron.efficiency_card())
         self.assertNotIn("All enabled jobs report", card)
-        self.assertIn("Failing or overdue 1", card, "the counter above the list agrees with the list")
+        self.assertIn("Jobs with problems 1", card, "the counter above the list agrees with the list")
 
     def test_a_job_that_failed_and_then_stopped_is_one_problem(self):
         self.jobs({"id": "w", "name": "scanner check", "enabled": True, "last_status": "error", "last_error": "boom",
                    "schedule": self.EVERY_15, "last_run_at": self.iso(DAY), "next_run_at": self.iso(DAY - 900)})
         card = gen_cron.efficiency_card()
-        self.assertIn("Failing or overdue 1", text(card))
+        self.assertIn("Jobs with problems 1", text(card))
         self.assertEqual(card.count("scanner check"), 1)
         for part in ("error", "overdue by", "boom"):
             self.assertIn(part, card)
@@ -352,7 +352,7 @@ class FreshnessTests(HomeCase):
                    "last_run_at": self.iso(DAY), "next_run_at": self.iso(DAY),
                    "quota_hold_until": self.iso(-2 * DAY)})
         self.assertNotIn("overdue", text(gen_events.build()))
-        self.assertIn("Failing or overdue 0", text(gen_cron.efficiency_card()))
+        self.assertIn("Jobs with problems 0", text(gen_cron.efficiency_card()))
 
     def test_a_stopped_scheduler_is_one_message_not_a_wall(self):
         self.jobs(*[{"id": str(i), "name": f"job {i}", "enabled": True, "schedule": self.EVERY_15, "last_status": "ok",

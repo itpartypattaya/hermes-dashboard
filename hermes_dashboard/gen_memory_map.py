@@ -209,14 +209,44 @@ def pair(x: dict) -> frozenset:
     return frozenset((x.get("a"), x.get("b")))
 
 
+def searchable(facts) -> tuple[list, list]:
+    """Current facts as (what the agent's search still returns, what it does not)."""
+    current = [f for f in facts if f.get("status") == "current"]
+    # the export's word for «below the trust floor»: the agent's search does not return it any more
+    dim = [f for f in current if "low_trust" in (f.get("weak") or [])]
+    return [f for f in current if "low_trust" not in (f.get("weak") or [])], dim
+
+
+def _by_id(items) -> dict:
+    return {x["id"]: x for x in items if isinstance(x, dict) and _int(x.get("id")) is not None}
+
+
+def _shown_of(snap: dict, key: str) -> tuple[int, int] | None:
+    """(shown, total) when the export's size limit left some out (plugin 0.25.0+, SNAP.limits)."""
+    limits = snap.get("limits") if isinstance(snap.get("limits"), dict) else {}
+    x = limits.get(key) if isinstance(limits.get(key), dict) else {}
+    shown, total = _int(x.get("shown")), _int(x.get("total"))
+    return (shown, total) if shown is not None and total is not None and total > shown else None
+
+
+def recallable(data: dict | None) -> int | None:
+    """How many facts the agent can still find: the number in the map's own headline. None when nobody
+    knows: no snapshot, a cut one, or an export that does not name the trust floor it judged by."""
+    if data is None or _shown_of(data["SNAP"], "facts"):
+        return None
+    ranking = data["SNAP"].get("ranking")
+    if not isinstance(ranking, dict) or ranking.get("min_trust") is None:
+        return None
+    return len(searchable(_by_id(data["FACTS"]).values())[0])
+
+
 class _Ctx:
     """The snapshot with its lookups, built once per language pass."""
 
     def __init__(self, cfg: Config, data: dict):
         self.cfg, self.data = cfg, data
         self.snap = data["SNAP"]
-        self.facts = {f["id"]: f for f in data["FACTS"] if isinstance(f, dict) and _int(f.get("id")) is not None}
-        self.ents = {e["id"]: e for e in data["ENT"] if isinstance(e, dict) and _int(e.get("id")) is not None}
+        self.facts, self.ents = _by_id(data["FACTS"]), _by_id(data["ENT"])
         self.made = None
         try:
             self.made = datetime.fromisoformat(str(self.snap.get("made")))
@@ -232,10 +262,8 @@ class _Ctx:
         self.questions = [dict(x, kind="conflict") for x in self.conflicts if pair(x) not in self.merging] + [
             p for p in self.pending if p.get("kind") != "conflict"]
         self.current = [f for f in self.facts.values() if f.get("status") == "current"]
-        # the export's word for «below the trust floor»: the agent's search does not return it any more
-        self.dim = [f for f in self.current if "low_trust" in (f.get("weak") or [])]
+        self.live, self.dim = searchable(self.facts.values())
         self.dim_ids = {f["id"] for f in self.dim}
-        self.live = [f for f in self.current if f["id"] not in self.dim_ids]
         self.repeats = {frozenset((f["id"], f["dup_of"])) for f in self.current
                         if _int(f.get("dup_of")) is not None and f["dup_of"] != f["id"]}
         self.repeats |= {frozenset((p.get("keep"), p.get("copy"))) for p in self.pending if p.get("kind") == "merge"
@@ -557,15 +585,13 @@ def question_block(q: dict) -> str:
 # ── panels ────────────────────────────────────────────────────────────
 
 def limit_note(c: _Ctx) -> str:
-    """What the export's size limit left out (plugin 0.25.0+, SNAP.limits), or "" when nothing was cut."""
-    limits = c.snap.get("limits") if isinstance(c.snap.get("limits"), dict) else {}
+    """What the export's size limit left out, or "" when nothing was cut."""
     parts = []
     for key, forms in (("facts", _("of {n} fact|of {n} facts")),
                        ("entities", _("of {n} name|of {n} names"))):
-        x = limits.get(key) if isinstance(limits.get(key), dict) else {}
-        shown, total = _int(x.get("shown")), _int(x.get("total"))
-        if shown is not None and total is not None and total > shown:
-            parts.append(f"{shown} " + pl(total, forms))
+        cut = _shown_of(c.snap, key)
+        if cut:
+            parts.append(f"{cut[0]} " + pl(cut[1], forms))
     if not parts:
         return ""
     return _("The store is over the map's size limit: it shows {what}. Questions and the week's facts come first, "
@@ -1100,7 +1126,7 @@ def panel_about(c: _Ctx, every: int) -> str:
 # The "experimental" label beside the tab's title: shown also when the export failed, so it is not in memory-map.css
 # (inlined only with a map), and not in style.css, so a dashboard with the tab off stays byte-identical (Codex review)
 _LABEL_CSS = ("<style>.vh h1 .exp{display:inline-block;vertical-align:middle;margin-left:6px;font-family:var(--f-num);"
-              "font-size:9.5px;font-weight:400;letter-spacing:.14em;text-transform:uppercase;line-height:1.5;"
+              "font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;line-height:1.5;"
               "color:var(--ink2);border:1px solid var(--amber);border-radius:999px;padding:1px 8px;"
               "white-space:nowrap}</style>")
 

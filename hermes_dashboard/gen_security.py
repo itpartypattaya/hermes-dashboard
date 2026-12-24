@@ -15,13 +15,19 @@ import re
 import subprocess
 from datetime import datetime, timedelta
 
-from .common import duration, esc, home, jobs_path, kpi, parse_ts, sec, tz, yaml_get
+from .common import duration, esc, home, kpi, parse_ts, sec, tz, yaml_get
 from .config import current
-from .gen_cron import overdue
+from .gen_cron import failed_status, job_problems, read_jobs
 from .i18n import _, lang
 
 
-def tirith_failures_7d() -> int | None:
+def scanner_configured() -> bool:
+    return bool(current().get("security.tirith_regex", "") or "")
+
+
+def tirith_failures_7d() -> tuple[int, float | None] | None:
+    """(failures in 7 days, time of the last dated one); None: no detector, no logs to search, or a
+    log that cannot be read while the others hold nothing: "0 · clean" would be a guess."""
     cfg = current()
     rx_s = str(cfg.get("security.tirith_regex", "") or "")
     if not rx_s:
@@ -29,47 +35,54 @@ def tirith_failures_7d() -> int | None:
     rx = re.compile(rx_s, re.IGNORECASE)
     cutoff = datetime.now() - timedelta(days=7)
     line_re = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
-    n = 0
-    seen = False
+    n, last, seen, unread = 0, None, False, False
     for name in cfg.get("security.log_files", []):
         p = home() / name
         if not p.is_file():
             continue
-        seen = True
+        at = None               # a line without a date continues the record above it
         try:
             with p.open(encoding="utf-8", errors="ignore") as fh:
+                seen = True
                 for line in fh:
-                    if not rx.search(line):
-                        continue
                     m = line_re.match(line)
                     if m:
                         try:
-                            if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S") < cutoff:
-                                continue
+                            at = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
                         except ValueError:
                             pass
+                    if not rx.search(line) or (at is not None and at < cutoff):
+                        continue
+                    if at is not None:
+                        last = max(last or 0.0, at.timestamp())
                     n += 1
         except OSError:
-            continue
-    return n if seen else None
+            unread = True
+    return (n, last) if n or (seen and not unread) else None
 
 
-def watchdog_state(jid: str) -> tuple[str, str]:
-    try:
-        jobs = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
-    except (OSError, ValueError):
-        return "—", "—"
+def watchdog_state(jid: str) -> tuple[str, str, str]:
+    """(tile class, status, last tick) of one watchdog job."""
+    jobs = read_jobs()
+    if jobs is None:
+        return "warn", "—", "—"
     j = next((x for x in jobs if x.get("id") == jid), None)
     if not j:
-        return _("no job"), "—"
+        return "warn", _("no job"), "—"
     if not j.get("enabled", True):
-        return _("disabled"), "—"
-    st = j.get("last_status") or "—"
-    late = overdue(j)
-    if late is not None:
-        st = _("overdue by {t}").format(t=duration(late))
+        return "no", _("disabled"), "—"
     ran = parse_ts(j.get("last_run_at"))
-    return st, datetime.fromtimestamp(ran, tz()).strftime("%d.%m %H:%M") if ran is not None else "—"
+    tick = datetime.fromtimestamp(ran, tz()).strftime("%d.%m %H:%M") if ran is not None else "—"
+    problems, st = job_problems(j), str(j.get("last_status") or "")
+    if "overdue" in problems:
+        return "no", _("overdue by {t}").format(t=duration(problems["overdue"])), tick
+    if "failed" in problems:
+        return "no", failed_status(j), tick
+    if "undelivered" in problems:       # a watchdog whose alarm reaches nobody does not watch
+        return "warn" if problems["undelivered"] == "earlier" else "no", _("result not delivered"), tick
+    if st == "cancelled":
+        return "na", _("stopped on request"), tick
+    return ("ok", "ok", tick) if st else ("warn", "—", tick)
 
 
 def file_git_date(rel: str) -> str:
@@ -95,15 +108,15 @@ def evals_count(rel: str) -> int:
 def build() -> str:
     cfg = current()
     tiles = ""
-    tf = tirith_failures_7d()
+    found = tirith_failures_7d()
+    tf = found[0] if found else None
     chan = str(cfg.get("security.alert_channel_label", "") or "")
     if tf is not None:
         tiles += kpi("ok" if tf == 0 else "no", _("Tirith fail-open · 7d"),
                      (_("0 · clean") if tf == 0 else str(tf)),
                      _("command scanner failures") if tf == 0 else (_("engine failed open") + (f" — {chan}" if chan else "")))
     for w in cfg.get("cron.watchdogs", []):
-        st, tick = watchdog_state(str(w.get("id", "")))
-        cls = "ok" if st == "ok" else ("warn" if st in ("—", _("no job")) else "no")
+        cls, st, tick = watchdog_state(str(w.get("id", "")))
         tiles += kpi(cls, cfg.text(w.get("label", ""), lang()), esc(st),
                      f"{cfg.text(w.get('schedule', ''), lang())} · {_('tick')} {tick}")
 
@@ -115,9 +128,10 @@ def build() -> str:
     if shield or bullets or en:
         lis = "".join(f"<li>{b}</li>" for b in bullets)
         if en:
+            state = {"true": _("on"), "false": _("off")}.get(en, en)
             fo_note = (_("fail-open: when Tirith fails, commands are not blocked — that is why a watchdog watches the engine")
                        if fo == "true" else _("fail-closed: a Tirith failure blocks commands"))
-            lis += f"<li>{_('Tirith command scanner')}: enabled=<b>{esc(en)}</b> · {esc(fo_note)}</li>"
+            lis += f"<li>{_('Tirith command scanner')}: <b>{esc(state)}</b> · {esc(fo_note)}</li>"
         pill = (f'<span class="pill p-ok">{_("updated")} {esc(file_git_date(shield))}</span>' if shield else "")
         cards += (f'<div class="card"><div class="uhead"><h3>{_("Shield — rules of the agent")}</h3>{pill}</div>'
                   f'<ul>{lis}</ul></div>')

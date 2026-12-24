@@ -118,6 +118,11 @@ def tz() -> timezone:
     return timezone(timedelta(hours=hours))
 
 
+def today() -> date:
+    """The owner's calendar day, the one local_day() puts a row into."""
+    return datetime.now(tz()).date()
+
+
 def local_day(col: str = "started_at") -> str:
     """SQL for the calendar day of `col` in the *configured* timezone.
 
@@ -431,6 +436,11 @@ def duration(seconds: float) -> str:
     if hours < 48:
         return _("{h} h").format(h=hours)
     return _("{d} d {h} h").format(d=hours // 24, h=hours % 24)
+
+
+def fmt_age(seconds: float) -> str:
+    """'5 min ago'."""
+    return _("{t} ago").format(t=duration(max(0.0, seconds)))
 
 
 # ── formatting ────────────────────────────────────────────────────────

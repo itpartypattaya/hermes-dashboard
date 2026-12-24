@@ -35,7 +35,7 @@ CREATE TABLE sessions(
   billing_provider TEXT, estimated_cost_usd REAL, cost_status TEXT, cost_source TEXT,
   api_call_count INT DEFAULT 0, chat_id TEXT, chat_type TEXT, display_name TEXT);
 CREATE TABLE messages(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, tool_name TEXT, timestamp REAL);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, tool_name TEXT, timestamp REAL, content TEXT, tool_call_id TEXT);
 """
 
 # Deliberately short, obviously-fake ids: a realistic-looking chat id in a public
@@ -63,7 +63,7 @@ JOBS = {"jobs": [
      "last_run_at": ran(10)},
     {"id": "c3d4e5f6a1b2", "name": "Agent: weekly digest of the book club", "enabled": True,
      "schedule": {"kind": "cron", "expr": "0 21 * * 0"}, "script": "scripts/digest-precheck.py",
-     "last_status": "ok", "last_run_at": ran(70)},
+     "last_status": "delivery_failed", "last_delivery_error": "chat not found", "last_run_at": ran(70)},
     {"id": "d4e5f6a1b2c3", "name": "Watchdog: command scanner", "enabled": True, "no_agent": True,
      "schedule": {"kind": "interval", "minutes": 15}, "last_status": "ok",
      "last_run_at": ran(0.1)},
@@ -76,7 +76,54 @@ JOBS = {"jobs": [
     {"id": "a1b2c3d4e5f7", "name": "Agent: receipt OCR", "enabled": True, "provider": "gemini",
      "model": "gemini-2.5-flash", "schedule": {"kind": "cron", "expr": "0 20 * * *"},
      "last_status": "ok", "last_run_at": ran(13)},
+    {"id": "b1c2d3e4f5a6", "name": "Agent: water the plants", "enabled": True, "no_agent": True,
+     "schedule": {"kind": "cron", "expr": "0 10 * * 1"}, "last_status": "ok", "last_run_at": ran(150)},
+    # neither of these two is a failure: one is still being sent, the other was stopped by a person
+    {"id": "c1d2e3f4a5b6", "name": "Agent: evening summary", "enabled": True,
+     "schedule": {"kind": "cron", "expr": "0 22 * * *"}, "last_status": "delivery_queued", "last_run_at": ran(0.05)},
+    {"id": "d1e2f3a4b5c6", "name": "Agent: photo archive", "enabled": True,
+     "schedule": {"kind": "cron", "expr": "0 4 * * *"}, "last_status": "cancelled", "last_run_at": ran(5)},
 ]}
+
+# cron/executions.db as Hermes 1.1 creates it (the columns the dashboard reads, and the ones that must be there)
+LEDGER_SCHEMA = """
+CREATE TABLE executions(id TEXT PRIMARY KEY, job_id TEXT NOT NULL, source TEXT NOT NULL, process_id TEXT NOT NULL,
+  pid INTEGER NOT NULL, status TEXT NOT NULL, claimed_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error TEXT,
+  delivery_outcome TEXT, scheduled_instant TEXT);
+CREATE TABLE cron_incidents(id TEXT PRIMARY KEY, job_id TEXT NOT NULL, error_sig TEXT NOT NULL, state TEXT NOT NULL,
+  failure_type TEXT NOT NULL, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, error TEXT NOT NULL);
+"""
+
+
+def demo_ledger(path: Path) -> None:
+    """A scanner every 15 minutes fills most of the ledger; the rest is what a week of small trouble looks like."""
+    runs = [("d4e5f6a1b2c3", "completed", h / 4, None, "suppressed", None) for h in range(1, 300)]
+    runs += [("a1b2c3d4e5f6", "completed", 6 + 24 * d, None, "suppressed", None) for d in range(3)]
+    runs += [("e5f6a1b2c3d4", "failed", 33, "exit 1", "delivered", None), ("e5f6a1b2c3d4", "completed", 9, None, "delivered", None),
+             ("c3d4e5f6a1b2", "completed", 70, None, "failed", None), ("d1e2f3a4b5c6", "cancelled", 5, None, None, None),
+             ("c1d2e3f4a5b6", "completed", 0.05, None, "queued", None),
+             ("b1c2d3e4f5a6", "missed", 20, "missed ×1 (skipped, catch-up off; next run in a week)", None, ran(21)),
+             ("d4e5f6a1b2c3", "missed", 40, "missed ×6 (collapsed into one catch-up run)", None, ran(42))]
+    db = sqlite3.connect(path)
+    db.executescript(LEDGER_SCHEMA)
+    db.executemany("INSERT INTO executions VALUES (?,?,'builtin','demo',1,?,?,NULL,?,?,?,?)",
+                   [("x%d" % i, job, st, ran(ago), ran(ago), err, sent, due)
+                    for i, (job, st, ago, err, sent, due) in enumerate(runs)])
+    db.executemany("INSERT INTO cron_incidents VALUES (?,?,'demo',?,?,?,?,'demo')", [
+        ("i1", "f6a1b2c3d4e5", "alerted", "agent", ran(290), ran(290)), ("i2", "c3d4e5f6a1b2", "alerted", "delivery_failed", ran(70), ran(70)),
+        ("i3", "e5f6a1b2c3d4", "resolved", "script", ran(33), ran(33)), ("i4", "a1b2c3d4e5f7", "closed", "rate_limit", ran(400), ran(200))])
+    db.commit()
+    db.close()
+
+
+def demo_failures(now: float) -> list:
+    """(tool, result) pairs shaped like the core's: a missing program, a file that moved, a quiet grep."""
+    gone = json.dumps({"output": "bash: line 1: pdftotext: command not found", "exit_code": 127, "error": None})
+    lost = json.dumps({"error": "File not found: /demo/notes.md"})
+    fine = json.dumps({"output": "", "exit_code": 1, "error": None, "exit_code_meaning": "No matches found (not an error)"})
+    return ([("terminal", gone, now - h * 3600) for h in (3, 20, 28, 51, 74, 120, 170)]
+            + [("read_file", lost, now - h * 3600) for h in (30, 55, 100, 160)]
+            + [("terminal", fine, now - h * 3600) for h in range(2, 90, 9)])
 
 CONFIG_YAML = """model:
   default: gpt-5.6-terra
@@ -103,6 +150,7 @@ web:
   search_backend: tavily
 memory:
   provider: holographic
+  write_approval: true
   memory_char_limit: 4200
   user_char_limit: 2800
 platforms:
@@ -345,6 +393,14 @@ def build_home(home: Path) -> None:
     (home / "plugins" / "voice-replies").mkdir(parents=True, exist_ok=True)
     (home / "config.yaml").write_text(CONFIG_YAML, encoding="utf-8")
     (home / "cron" / "jobs.json").write_text(json.dumps(JOBS, indent=1), encoding="utf-8")
+    demo_ledger(home / "cron" / "executions.db")
+    (home / "logs").mkdir(exist_ok=True)
+    (home / "logs" / "agent.log").write_text("2026-01-01 00:00:00 INFO demo agent started\n", encoding="utf-8")
+    for kind, ages in (("memory", (4 * 86400, 86400, 3600)), ("skills", (2 * 86400,))):
+        (home / "pending" / kind).mkdir(parents=True, exist_ok=True)
+        for i, age in enumerate(ages):
+            (home / "pending" / kind / ("%08x.json" % i)).write_text(
+                json.dumps({"id": "%08x" % i, "created_at": time.time() - age, "summary": "demo"}), encoding="utf-8")
     (home / "dashboard" / "dashboard.json").write_text(
         json.dumps(DASHBOARD_JSON, ensure_ascii=False, indent=2), encoding="utf-8")
     (home / "memories" / "MEMORY.md").write_text("§ " + ("demo rule. " * 30) * 12, encoding="utf-8")
@@ -396,14 +452,15 @@ def build_home(home: Path) -> None:
                 prov, model, cost, status = "openai-codex", "gpt-5.6-terra", 0.0, "included"
             calls = 0 if (src == "telegram" and RNG.random() < 0.22) else RNG.randint(1, 22)
             inp = 0 if not calls else RNG.randint(4000, 260000)
-            sid = ("cron_%s_%d" % (RNG.choice(list(JOBS["jobs"]))["id"], ts)) if src == "cron" else "s%d_%d" % (day, ts)
+            sid = ("cron_%s_%d" % (RNG.choice(JOBS["jobs"][:7])["id"], ts)) if src == "cron" else "s%d_%d" % (day, ts)
             rows.append((sid, src, "", model, ts, RNG.randint(0, 30), RNG.randint(0, 20), inp,
                          inp // 12, inp * RNG.randint(4, 9), inp // 20, prov, cost, status, None,
                          calls, chat[0], chat[1], chat[2]))
             for _t in range(RNG.randint(0, 6)):
-                msgs.append((sid, "tool", RNG.choice(TOOLS), ts + RNG.randint(1, 500)))
+                msgs.append((sid, "tool", RNG.choice(TOOLS), ts + RNG.randint(1, 500), "{}"))
+    msgs += [(rows[-1][0], "tool", tool, ts, content) for tool, content, ts in demo_failures(now)]
     db.executemany("INSERT OR IGNORE INTO sessions VALUES (" + ",".join("?" * 19) + ")", rows)
-    db.executemany("INSERT INTO messages(session_id, role, tool_name, timestamp) VALUES (?,?,?,?)", msgs)
+    db.executemany("INSERT INTO messages(session_id, role, tool_name, timestamp, content) VALUES (?,?,?,?,?)", msgs)
     db.commit()
     db.close()
 

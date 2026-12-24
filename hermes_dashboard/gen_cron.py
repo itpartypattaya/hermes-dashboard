@@ -16,6 +16,7 @@ import time
 from .common import (active, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary_id,
                      sec, usage_from)
 from .config import current
+from .gen_memory_map import pl
 from .i18n import _, lang
 
 LB_CLASS = {"lime": "lb", "cy": "lbc", "am": "lba", "n": "lbd"}
@@ -123,11 +124,7 @@ def load_system_jobs():
 
 def load_jobs():
     out, background = [], []
-    try:
-        d = json.loads(jobs_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {"jobs": []}
-    for j in d.get("jobs", []):
+    for j in read_jobs() or []:
         if not j.get("enabled", True):
             continue
         sch = j.get("schedule") or {}
@@ -230,6 +227,72 @@ def overdue(job: dict, now: float | None = None) -> float | None:
     return late - gap if late > max(OVERDUE_GRACE_S, 3 * gap, rest) else None
 
 
+def read_jobs() -> list[dict] | None:
+    """Jobs of cron/jobs.json, or None when the file is missing or broken: "no jobs" and
+    "nobody knows" must not look the same on the page."""
+    try:
+        data = json.loads(jobs_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    return [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else None
+
+
+# `last_status` values that are not a failure of the run (Hermes cron/jobs.py). A status this list
+# does not know counts as a failure: better one row too many than a problem nobody sees.
+NOT_A_FAILURE = ("", "ok", "delivery_queued", "delivery_failed", "cancelled")
+# The core sends within minutes; what is still in the queue after an hour is stuck there.
+QUEUE_GRACE_S = 3600
+# A finished one-off job never runs again, so nothing would ever clear its problem.
+ONE_OFF_SHOWN_S = 3 * 86400
+
+
+def job_problems(job: dict, now: float | None = None) -> dict:
+    """What is wrong with a job: {} when nothing is. The one rule every card, tile and list asks.
+
+    failed      — the last run did not succeed;
+    overdue     — seconds behind the schedule;
+    undelivered — the run worked but its result did not reach the chat: "last" (the last run),
+                  "queued" (stuck in the send queue), "earlier" (an older send failed and the
+                  runs since had nothing to say, so nothing has been sent after it).
+    """
+    now = time.time() if now is None else now
+    ran = parse_ts(job.get("last_run_at"))
+    enabled = job.get("enabled", True)
+    if not enabled and not (job.get("state") == "completed" and ran is not None and now - ran < ONE_OFF_SHOWN_S):
+        return {}
+    out: dict = {}
+    status = str(job.get("last_status") or "")
+    # state "error": Hermes could not compute the next run, and the last status may still say "ok"
+    if status not in NOT_A_FAILURE or (enabled and job.get("state") == "error"):
+        out["failed"] = True
+    late = overdue(job, now)
+    if late is not None:
+        out["overdue"] = late
+    error = bool(str(job.get("last_delivery_error") or "").strip())
+    if status == "delivery_queued":
+        if ran is not None and now - ran > QUEUE_GRACE_S:
+            out["undelivered"] = "queued"
+    elif status == "delivery_failed" or (error and not job.get("last_run_silent")):
+        out["undelivered"] = "last"
+    elif error:
+        out["undelivered"] = "earlier"
+    return out
+
+
+def failed_status(job: dict) -> str:
+    """The status to print for a failed job; "ok" is what an unschedulable one may still carry."""
+    status = str(job.get("last_status") or "")
+    status = "error" if status in NOT_A_FAILURE else status
+    return {"error": _("error"), "blocked_config": _("blocked by its settings")}.get(status, status)
+
+
+def undelivered_text(kind: str) -> str:
+    return {"last": _("the result did not reach the chat"),
+            "queued": _("the result is stuck in the send queue"),
+            "earlier": _("the last send failed and nothing has been sent since")}[kind]
+
+
 def cron_db_stats() -> tuple[int, int]:
     if not db_path().is_file():
         return -1, -1
@@ -247,39 +310,46 @@ def um(label, value):
     return f'<div class="um"><div class="uml">{esc(label)}</div><div class="umv">{esc(str(value))}</div></div>'
 
 
-def efficiency_card() -> str:
-    try:
-        raw = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
-    except (OSError, ValueError):
+def efficiency_card(skipped=()) -> str:
+    """`skipped`: runs that never happened (gen_cron_history.never_ran); jobs.json itself still says "ok"."""
+    raw = read_jobs()
+    if raw is None:
         return ""
     enabled = [j for j in raw if j.get("enabled", True)]
     script_only = [j for j in enabled if j.get("no_agent")]
     llm = [j for j in enabled if not j.get("no_agent")]
     precheck = [j for j in llm if j.get("script")]
-    failed = [j for j in enabled if j.get("last_status") and j.get("last_status") != "ok"]
     noop_week = sum(schedule_weekly_ticks(j.get("schedule") or {}) for j in script_only)
     once_queue = [j for j in enabled if (j.get("schedule") or {}).get("kind") == "once"]
-    late = {id(j): s for j in enabled for s in [overdue(j)] if s is not None}
-    broken = [j for j in enabled if j in failed or id(j) in late]
+    broken = [(j, p) for j in raw for p in [job_problems(j)] if p]
     sess7, tok7 = cron_db_stats()
     mrow = ('<div class="umrow">' + um(_("Jobs enabled"), len(enabled)) + um(_("Script-only · no LLM"), len(script_only))
-            + um(_("LLM jobs · with a model"), len(llm)) + um(_("Failing or overdue"), len(broken)) + '</div>')
+            + um(_("LLM jobs · with a model"), len(llm)) + um(_("Jobs with problems"), len(broken)) + '</div>')
     mrow2 = ('<div class="umrow">' + um(_("≈ runs/week without LLM"), f"{noop_week:.0f}")
              + um(_("LLM cron sessions · 7d"), "—" if sess7 < 0 else str(sess7))
              + um(_("Cron input · 7d"), "—" if tok7 < 0 else fmt_tok(tok7)) + um(_("Jobs with precheck"), len(precheck)) + '</div>')
     if broken:
         items = ""
-        for j in broken:
-            what = [_("overdue by {t}").format(t=duration(late[id(j)]))] if id(j) in late else []
-            if j in failed:
-                what += [str(j.get("last_status"))] + ([str(j["last_error"])[:100]] if j.get("last_error") else [])
+        for j, p in broken:
+            what = [_("overdue by {t}").format(t=duration(p["overdue"]))] if "overdue" in p else []
+            if "failed" in p:
+                what += [failed_status(j)] + ([str(j["last_error"])[:100]] if j.get("last_error") else [])
+            if "undelivered" in p:
+                what.append(undelivered_text(p["undelivered"]))
             items += f'<li><b>{esc(j.get("name", ""))}</b> — {esc(" · ".join(what))}</li>'
-        status_html = f'<div class="algo" style="margin-top:14px">⚠️ {_("Failing or overdue jobs")}:<ul style="margin-top:6px">{items}</ul></div>'
+        status_html = f'<div class="algo" style="margin-top:14px">⚠️ {_("Look at these jobs")}:<ul style="margin-top:6px">{items}</ul></div>'
     else:
-        status_html = (f'<div class="algo" style="margin-top:14px">🟢 {_("All enabled jobs report <b>ok</b>.")} '
+        all_ok = all(j.get("last_status") in (None, "ok") for j in enabled)
+        verdict = (_("All enabled jobs report <b>ok</b>.") if all_ok else
+                   _("No job is failing, overdue or without its result delivered."))
+        mark = "🟢"
+        if skipped:
+            mark = "⚠️"
+            verdict = pl(len(skipped), _("<b>{n}</b> job skipped a run, see the run history below.|<b>{n}</b> jobs skipped a run, see the run history below."))
+        status_html = (f'<div class="algo" style="margin-top:14px">{mark} {verdict} '
                        + _("Economy: <b>{n}</b> runs a week (watchdogs, reminders, context logs) are executed by scripts <b>without a single LLM call</b>; precheck jobs wake the model only when there is real work. Tokens are spent by {m} analytical jobs").format(n=f"{noop_week:.0f}", m=len(llm))
                        + (("; " + _("one-off reminders queued — {n}").format(n=len(once_queue))) if once_queue else "") + '.</div>')
-    return ('<div class="card full" style="margin-top:15px"><div class="uhead"><h3>' + _("Cron efficiency") + '</h3>'
+    return ('<div class="card full" id="cronjobs" style="margin-top:15px"><div class="uhead"><h3>' + _("Cron efficiency") + '</h3>'
             f'<span class="pill p-ok">{_("no-op without LLM")}</span></div>' + mrow + mrow2 + status_html + '</div>')
 
 
@@ -317,10 +387,7 @@ ADMITTED_JOB = """(SELECT substr(a.request_id, 6, instr(substr(a.request_id, 6),
 def job_telemetry_card() -> str:
     if not db_path().is_file():
         return ""
-    try:
-        raw = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
-    except (OSError, ValueError):
-        raw = []
+    raw = read_jobs() or []
     names = {j.get("id"): j.get("name") or j.get("id", "?") for j in raw}
     try:
         with sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True) as db:
@@ -376,9 +443,8 @@ def _sched_short(sch: dict) -> str:
 
 def billing_card() -> str:
     cfg = current()
-    try:
-        raw = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
-    except (OSError, ValueError):
+    raw = read_jobs()
+    if raw is None:
         return ""
     enabled = [j for j in raw if j.get("enabled", True)]
     pid = primary_id(cfg)
@@ -418,14 +484,14 @@ def billing_card() -> str:
             + f'<div class="algo" style="margin-top:13px">{_("Grouped by billing tier of each job (provider/model fields of jobs.json). Real per-token money is possible only when the primary is down and a job degrades to the paid fallback (those sessions are marked 💳 in the telemetry below).")}</div></div>')
 
 
-def build() -> str:
+def build(skipped=()) -> str:
     cfg = current()
     jobs, background = load_jobs()
     if not jobs:
         # Only interval jobs (or none the parser understands): there is no day
         # axis to draw, but the economics, billing tiers and per-job telemetry
         # are still real — returning "" here used to erase the whole view.
-        rest = efficiency_card() + billing_card() + job_telemetry_card()
+        rest = efficiency_card(skipped) + billing_card() + job_telemetry_card()
         if not (rest.strip() or background):
             return ""
         bg = ('<div class="blk"><h2><em>◆</em> ' + _("Background jobs") + ' <span>'
@@ -490,4 +556,4 @@ def build() -> str:
     return sec(_("Day schedule and efficiency"), f'{cfg.get("timezone.name", "UTC")} · jobs.json + crontab · ' + _("run economics"),
                f'<div class="blk"><h2><em>◆</em> {_("Day axis")} <span>{_("when what wakes up")}</span></h2>'
                '<div class="body"><div class="dg">' + "".join(parts) + '</div>' + legend + '</div></div>'
-               + efficiency_card() + billing_card() + job_telemetry_card())
+               + efficiency_card(skipped) + billing_card() + job_telemetry_card())
