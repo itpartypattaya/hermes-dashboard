@@ -13,14 +13,14 @@ import argparse
 import os
 import subprocess
 import sys
-import tempfile
+import tempfile  # noqa: F401 — tests patch it here
 import time
 from pathlib import Path
 
 from . import (gen_banner, gen_connectors, gen_cron, gen_events, gen_memory_map, gen_security,
                gen_usage, history, render, sysinfo)
 from .common import (active, atomic_write, deliberate_paid, esc, fallback, fmt_tok, home,
-                     paid, primary_id, primary_model, read_text_safe, scalar, yaml_get)
+                     primary_model, read_text_safe, scalar, usage_from, yaml_get)
 from .config import Config, child_environment, load_budgets_env, load_config, set_current
 from .i18n import _, set_lang
 
@@ -29,17 +29,18 @@ from .i18n import _, set_lang
 
 def collect_kpis(cfg: Config) -> dict:
     W7 = "started_at >= strftime('%s','now','-7 days')"
+    calls, answers = usage_from(), usage_from(helpers=False)
     q = {
         "SESS7": f"SELECT count(*) FROM sessions WHERE {active()} AND {W7}",
         "PASSIVE7": f"SELECT count(*) FROM sessions WHERE NOT ({active()}) AND {W7}",
         "CRON7": f"SELECT count(*) FROM sessions WHERE source='cron' AND {active()} AND {W7}",
-        "FALLBACK7": f"SELECT count(*) FROM sessions WHERE {fallback(cfg)} AND {W7}",
-        "PAIDCLI7": f"SELECT count(*) FROM sessions WHERE {deliberate_paid(cfg)} AND {W7}",
-        "TOK7_IN": f"SELECT coalesce(sum(input_tokens),0) FROM sessions WHERE {W7}",
-        "TOK7_OUT": f"SELECT coalesce(sum(output_tokens),0) FROM sessions WHERE {W7}",
-        "TOK7_REASON": f"SELECT coalesce(sum(reasoning_tokens),0) FROM sessions WHERE {W7}",
-        "TOK7_CALLS": f"SELECT coalesce(sum(api_call_count),0) FROM sessions WHERE {W7}",
-        "TOK7_CRON": f"SELECT coalesce(sum(input_tokens),0) FROM sessions WHERE source='cron' AND {W7}",
+        "FALLBACK7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {fallback(cfg)} AND {W7}",
+        "PAIDCLI7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {deliberate_paid(cfg)} AND {W7}",
+        "TOK7_IN": f"SELECT coalesce(sum(input_tokens),0) FROM {calls} WHERE {W7}",
+        "TOK7_OUT": f"SELECT coalesce(sum(output_tokens),0) FROM {calls} WHERE {W7}",
+        "TOK7_REASON": f"SELECT coalesce(sum(reasoning_tokens),0) FROM {calls} WHERE {W7}",
+        "TOK7_CALLS": f"SELECT coalesce(sum(api_call_count),0) FROM {calls} WHERE {W7}",
+        "TOK7_CRON": f"SELECT coalesce(sum(input_tokens),0) FROM {calls} WHERE source='cron' AND {W7}",
         "MSGS": "SELECT count(*) FROM messages",
         "SESS": f"SELECT count(*) FROM sessions WHERE {active()}",
         "MEMCALLS": "SELECT count(*) FROM messages WHERE tool_name='memory' AND timestamp >= strftime('%s','now','-30 days')",
@@ -79,7 +80,9 @@ def run_collectors(cfg: Config) -> None:
         # build: the page renders from the previous cache and stderr says why.
         try:
             r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
-            if r.returncode != 0:
+            # a collector that got nothing exits 0 and leaves the old cache: its reason is
+            # the only sign that the page is about to show old numbers
+            if r.returncode != 0 or r.stderr.strip():
                 print(f"[collector] {cmd[-1]}: rc={r.returncode} {r.stderr.strip()[-300:]}", file=sys.stderr)
         except (OSError, subprocess.SubprocessError) as e:
             print(f"[collector] {cmd[-1]}: not run ({e})", file=sys.stderr)
@@ -127,6 +130,22 @@ def cls_pct(p) -> str:
     return "no" if p >= 97 else ("warn" if p >= 85 else "ok")
 
 
+def share_class(pct) -> str:
+    """Colour of a "how full" tile. No reading = no colour: green would claim health."""
+    if pct is None:
+        return "na"
+    return "no" if pct >= 95 else ("warn" if pct >= 85 else "ok")
+
+
+def load_class(load: str, cores) -> str:
+    """Five-minute load per core: 1.0 = every core busy, 2.0 = work queues up."""
+    try:
+        per_core = float(load.split()[1]) / int(cores)
+    except (ValueError, IndexError, ZeroDivisionError):
+        return "na"
+    return "no" if per_core >= 2 else ("warn" if per_core >= 1 else "ok")
+
+
 def pct_txt(p) -> str:
     return "—" if p is None else f"{p}%"
 
@@ -150,6 +169,9 @@ def chain_card(cfg: Config, state: dict) -> str:
         cls, pip, note = "lnk", "pip off", ""
         if key == state.get("active"):
             cls, pip, note = "lnk act", "pip on", f' · <b>{_("answering now")}</b>'
+        if key == "primary" and state.get("primary") == "rejected":
+            pip = "pip bad"
+            note = f' · <b>{_("credential rejected — sign in again")}</b>'
         if key == "primary" and state.get("primary") == "cooldown":
             pip = "pip bad"
             note = (f' · <b>{_("unavailable until {t}").format(t=esc(state.get("reset")))}</b>' if state.get("reset")
@@ -187,20 +209,21 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
     if (k.get("PAIDCLI7") or 0) > 0:
         fb_sub = _("forced · plus {n} deliberate paid runs outside the interactive sources").format(n=k["PAIDCLI7"])
     dot = host["dot"]
+    pulse = "pip on" if host["gwcls"] == "ok" else "pip"
     return (
         f'<section class="view on" id="v-over">'
         f'<div class="vh"><div class="kick">{esc(cfg.text(cfg.get("agent.tagline"), lang))}</div>'
         f'<h1>{_("System overview")}</h1><p>{esc(cfg.text(cfg.get("agent.description"), lang))}</p>{fam}'
         f'<div class="meta">{_("built")} <b>{esc(host["now"])}</b> · {esc(host["freq"])} · {_("sync")} <b>{esc(host["sync"])}</b> · {_("commit")} <b>{esc(host["commit"])}</b></div></div>'
         '<div class="kpis prime">'
-        f'<div class="kpi ok"><div class="l"><span class="pip on" style="background:{dot}"></span>Gateway</div><div class="v">{esc(host["gwt"])}</div><div class="x">{_("uptime")} {esc(host["up"])}</div></div>'
+        f'<div class="kpi {host["gwcls"]}"><div class="l"><span class="{pulse}" style="background:{dot}"></span>Gateway</div><div class="v">{esc(host["gwt"])}</div><div class="x">{_("uptime")} {esc(host["up"])}</div></div>'
         f'<div class="kpi"><div class="l">{_("Sessions · 7 days")}</div><div class="v">{s(k["SESS7"])}</div><div class="x">{_("with a model call")} · cron: {s(k["CRON7"])} · {_("no answer")}: {s(k["PASSIVE7"])} {deltas.get("sess7", "")}</div></div>'
         f'<div class="kpi {fbclass}"><div class="l">{_("Fallback · 7 days")}</div><div class="v">{s(fb)}</div><div class="x">{esc(fb_sub)} {deltas.get("fallback7", "")}</div></div>'
         f'<div class="kpi info"><div class="l">{_("Input · 7 days")}</div><div class="v">{fmt_tok(k["TOK7_IN"] or 0)}</div><div class="x">cron: {fmt_tok(k["TOK7_CRON"] or 0)} {deltas.get("input7d", "")}</div></div>'
         '</div><div class="kpis sub">'
-        f'<div class="kpi ok"><div class="l">{_("Load 1/5/15")}</div><div class="v">{esc(host["load"])}</div><div class="x">CPU load · {esc(host["cores"])} {_("cores")}</div></div>'
-        f'<div class="kpi ok"><div class="l">{_("Server disk")}</div><div class="v">{esc(host["disk"])}</div><div class="x">{_("used")} {esc(host["diskp"])}</div></div>'
-        f'<div class="kpi ok"><div class="l">{_("Server RAM")}</div><div class="v">{esc(host["ram"])}</div><div class="x">{_("used / total")}</div></div>'
+        f'<div class="kpi {load_class(host["load"], host["cores"])}"><div class="l">{_("Load 1/5/15")}</div><div class="v">{esc(host["load"])}</div><div class="x">CPU load · {esc(host["cores"])} {_("cores")}</div></div>'
+        f'<div class="kpi {share_class(host["diskp"])}"><div class="l">{_("Server disk")}</div><div class="v">{esc(host["disk"])}</div><div class="x">{_("used")} {pct_txt(None if host["diskp"] is None else round(host["diskp"]))}</div></div>'
+        f'<div class="kpi {share_class(host["ramp"])}"><div class="l">{_("Server RAM")}</div><div class="v">{esc(host["ram"])}</div><div class="x">{_("used / total")}</div></div>'
         f'<div class="kpi"><div class="l">{_("Messages · total")}</div><div class="v">{s(k["MSGS"])}</div><div class="x">{s(k["SESS"])} {_("sessions with a model, all time")}</div></div>'
         f'<div class="kpi info"><div class="l">{_("Output / reasoning · 7d")}</div><div class="v">{fmt_tok(k["TOK7_OUT"] or 0)} / {fmt_tok(k["TOK7_REASON"] or 0)}</div><div class="x">{s(k["TOK7_CALLS"])} API calls</div></div>'
         f'<div class="kpi info"><div class="l">{_("Facts in memory")}</div><div class="v">{s(k["FACTS"])}</div><div class="x">holographic · SQLite</div></div>'
@@ -408,7 +431,9 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     chain = _safe("chain", gen_banner.state, {})
     gw = _safe("gateway", sysinfo.gateway_state, "")
     sha, commit = _safe("git", sysinfo.git_head, ("—", "—"))
-    disk, diskp = _safe("disk", sysinfo.disk, ("—", 0))
+    disk, diskp = _safe("disk", sysinfo.disk, ("—", None))
+    ram, ramp = _safe("ram", sysinfo.ram, ("—", None))
+    gwcls, gwdot = sysinfo.gateway_look(gw)
     every = _safe("cron-freq", lambda: sysinfo.cron_every_minutes("hermes-dashboard")
                   or sysinfo.cron_every_minutes("dashboard-gen"), 0)
     skills = _safe("skills", gen_connectors.our_skill_names, [])
@@ -425,13 +450,13 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             continue
         set_lang(lang)
         host = {
-            "dot": "var(--ok)" if gw == "active" else "var(--no)",
+            "dot": gwdot, "gwcls": gwcls,
             "gwt": _("running") if gw == "active" else gw,
             "up": _safe("uptime", sysinfo.uptime_text, "—"),
             "load": _safe("load", sysinfo.loadavg, "—"),
             "cores": _safe("cores", sysinfo.cores, 0),
             "disk": disk, "diskp": diskp,
-            "ram": _safe("ram", sysinfo.ram, "—"),
+            "ram": ram, "ramp": ramp,
             "now": _safe("now", sysinfo.now_label, "—"),
             "sync": _safe("sync", sysinfo.last_sync, "—"),
             "sync_at": _safe("sync-at", lambda: sysinfo.cron_hhmm("autosync"), ""),

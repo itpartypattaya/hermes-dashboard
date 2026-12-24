@@ -13,10 +13,13 @@ import json
 import re
 import sqlite3
 import subprocess
+import time
 from datetime import datetime, timezone
 
-from .common import connect_ro, esc, fallback, home, jobs_path, paid_label, tz, tz_label
+from .common import (connect_ro, duration, esc, fallback, home, jobs_path, paid_label, tz, tz_label,
+                     usage_from)
 from .config import current
+from .gen_cron import overdue
 from .i18n import _
 
 MAX_EVENTS = 8
@@ -54,6 +57,23 @@ def cron_events() -> list[dict]:
     return out
 
 
+def overdue_events() -> list[dict]:
+    """Jobs that should have run and did not, as one row: a stopped scheduler is one event, not twenty."""
+    try:
+        jobs = json.loads(jobs_path().read_text(encoding="utf-8")).get("jobs", [])
+    except (OSError, ValueError):
+        return []
+    late = sorted(((s, str(j.get("name") or j.get("id", "?"))) for j in jobs for s in [overdue(j)] if s is not None),
+                  reverse=True)
+    if not late:
+        return []
+    names = ", ".join(n for _s, n in late[:3]) + ("…" if len(late) > 3 else "")
+    msg = (_("Cron <b>{n}</b> is overdue by {t}").format(n=esc(names), t=duration(late[0][0])) if len(late) == 1 else
+           _("<b>{c}</b> cron jobs are overdue, the longest by {t} — is the scheduler running? {n}").format(
+               c=len(late), t=duration(late[0][0]), n=esc(names)))
+    return [ev(time.time(), "var(--no)", msg)]
+
+
 def fallback_events() -> list[dict]:
     out: list[dict] = []
     db = connect_ro()
@@ -62,7 +82,7 @@ def fallback_events() -> list[dict]:
     try:
         with db:
             rows = db.execute(
-                "SELECT started_at, billing_provider, model FROM sessions WHERE " + fallback() +
+                "SELECT started_at, billing_provider, model FROM " + usage_from(helpers=False) + " WHERE " + fallback() +
                 " AND started_at >= strftime('%s','now','-7 days') ORDER BY started_at DESC LIMIT 4"
             ).fetchall()
     except sqlite3.Error:
@@ -111,7 +131,7 @@ def deploy_event() -> list[dict]:
 
 
 def build() -> str:
-    events = cron_events() + fallback_events() + autosync_event() + deploy_event()
+    events = overdue_events() + cron_events() + fallback_events() + autosync_event() + deploy_event()
     if not events:
         return ""
     events.sort(key=lambda e: e["t"], reverse=True)

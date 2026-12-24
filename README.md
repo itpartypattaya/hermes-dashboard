@@ -66,8 +66,14 @@ These are the opinions of this dashboard — they are what its numbers mean.
   `cron`, `line` by default). A CLI run on a paid key is deliberate work, not an incident.
 * **Money is labelled by the layer it came from:** real $ from a billing export or a
   Cost API *only while its data still covers the window*, otherwise the core estimate
-  (`sessions.estimated_cost_usd`), otherwise tariff × tokens. A stale export is never
-  passed off as today, and missing data is never printed as "$0.00 spent".
+  (`estimated_cost_usd`), otherwise tariff × tokens. The age is counted when the page is
+  built, not taken from the cache, so a collector that stopped cannot keep old money fresh.
+* **Money follows the model that answered, not the one the chat started with.** Tokens,
+  cost and fallbacks come from `session_model_usage`, where Hermes books every call by its
+  provider; `sessions` alone hides a switch in the middle of a chat. Helper calls (titles,
+  pictures) are money too, but not a fallback.
+* **"ok" has to be recent.** A cron job or watchdog that is behind its own schedule is shown
+  as overdue, and a quota snapshot older than three hours is called an old snapshot.
 * **Log-derived metrics print the real window of the log**, not a round "30 days".
 * **No detector, no metric.** Something nobody measures is absent, not an eternal zero.
 * **No manual readings.** Balances typed in by hand rot on the page without anyone
@@ -109,7 +115,8 @@ the page builds, and stderr says why.
 
 | On the page | Source |
 |---|---|
-| tokens, cost, sessions, providers, chats | `state.db` → `sessions` |
+| tokens, cost, fallbacks by provider | `state.db` → `session_model_usage` (`sessions` for conversations it has no rows for) |
+| sessions, chats | `state.db` → `sessions` |
 | tool calls, memory-tool usage, OAuth connectors | `state.db` → `messages.tool_name` |
 | durable fact count | `memory_store.db` → `facts` |
 | memory map (when on) | the holographic plugin's `memory_map.py --json` over one store (+ the nightly review's files about that store) |
@@ -165,7 +172,8 @@ organised as:
   `CODEX_WEEKLY_INPUT_BUDGET` / `CODEX_SUB_USD_MO` fill in only while the config number
   is `0`; `HERMES_DASHBOARD_QUOTA_ALERT_PCT` is read by the quota collector's `--alert`
   mode. Saving rewrites only the values: comments, their order and unknown keys survive,
-  and a new variable can be appended from the form.
+  and a new variable can be appended from the form. Only plain numbers can be saved from the
+  browser, because the file is executed by whatever `source`s it.
 * **Five configuration sections** — identity; paths, language and timezone; providers and
   money; telemetry labels; automation and security. Every setting is its own field with a
   hint that explains the *consequence* of the value ("0 hides the bar", "a paid session
@@ -177,9 +185,12 @@ organised as:
 Safety: every POST needs the CSRF token minted at start-up and a same-host Origin;
 **only paths declared in the form schema are written**, so an unknown field name cannot
 inject a key; numbers are validated (a typo is rejected, not silently stored as `0`);
-`dashboard.json` and `budgets.env` are backed up before they are replaced; it never runs
-arbitrary shell — "rebuild" spawns one fixed command; uploads are size-capped and must
-look like a cost export.
+`dashboard.json` and `budgets.env` are backed up before they are replaced; "rebuild" spawns
+one fixed command; uploads are size-capped and must look like a cost export. **What the
+build executes, opens and writes is not up to the browser**: `paths.hermes_home`, `out_dir`,
+`venv_python`, `node`, `budgets_env` and `memory_map.plugin_dir`, `python`, `store` are shown
+read-only and change only in `dashboard.json` on the server. Whoever has the dashboard
+password can still change every other setting, including which tabs are built.
 
 ## Environment variables
 

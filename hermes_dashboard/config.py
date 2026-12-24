@@ -6,13 +6,14 @@ Unknown keys are ignored, missing keys fall back to defaults, so a minimal
 config is `{}` — the dashboard then still renders, just with generic labels
 and without the curated extras.
 
-Loading order: `HERMES_DASHBOARD_CONFIG` env → `--config` argument →
+Loading order: `--config` argument → `HERMES_DASHBOARD_CONFIG` env →
 `$HERMES_HOME/dashboard/dashboard.json` → defaults only.
 """
 from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -40,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
         "budgets_env": "dashboard/budgets.env",
         "config_descriptions": {},        # {"en": "dashboard/config-descriptions.en.json", "ru": ...}
         "history_csv": "cache/dashboard-history.csv",
+        "gateway_unit": "hermes-gateway",  # systemd unit behind the Gateway tile
         "settings_url": "settings/",      # link in the sidebar; "" hides it
     },
     "i18n": {"default": "en", "languages": ["en", "ru"]},
@@ -312,7 +314,8 @@ class Config:
                 errs.append(f"providers.paid[{i}].id is required")
             for k in ("in_per_m", "out_per_m"):
                 try:
-                    float(p.get(k, 0))
+                    if not math.isfinite(float(p.get(k, 0))):
+                        raise ValueError
                 except (TypeError, ValueError):
                     errs.append(f"providers.paid[{i}].{k} must be a number")
         for key, cast in (("providers.primary.subscription_usd_month", float),
@@ -325,8 +328,9 @@ class Config:
                           ("memory_map.timeout_s", float)):
             raw = self.get(key, 0)
             try:
-                cast(raw)
-            except (TypeError, ValueError):
+                if not math.isfinite(cast(raw)):
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
                 errs.append(f"{key} must be a number (got {raw!r})")
         try:
             off = int(self.get("timezone.offset_hours", 0))

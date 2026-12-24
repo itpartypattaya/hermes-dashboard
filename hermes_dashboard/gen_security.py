@@ -15,8 +15,9 @@ import re
 import subprocess
 from datetime import datetime, timedelta
 
-from .common import esc, home, jobs_path, kpi, sec, tz, yaml_get
+from .common import duration, esc, home, jobs_path, kpi, sec, tz, yaml_get
 from .config import current
+from .gen_cron import overdue
 from .i18n import _, lang
 
 
@@ -64,6 +65,9 @@ def watchdog_state(jid: str) -> tuple[str, str]:
     if not j.get("enabled", True):
         return _("disabled"), "—"
     st = j.get("last_status") or "—"
+    late = overdue(j)
+    if late is not None:
+        st = _("overdue by {t}").format(t=duration(late))
     try:
         tick = datetime.fromisoformat(j.get("last_run_at") or "").astimezone(tz()).strftime("%d.%m %H:%M")
     except (ValueError, TypeError):

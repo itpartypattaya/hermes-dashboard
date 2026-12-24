@@ -17,7 +17,9 @@ Security model:
   • every POST needs the CSRF token minted at start-up and a same-host Origin;
   • only paths declared in the schema are written — an unknown form field is
     ignored, so a stray name cannot inject a key into dashboard.json;
-  • it never runs arbitrary shell: "rebuild" spawns one fixed command;
+  • it never chooses what runs: "rebuild" spawns one fixed command, budgets.env
+    (which cron wrappers `source`) takes only plain numbers from here, and the
+    paths of what the build executes or opens (SERVER_ONLY) are read-only;
   • dashboard.json is validated and backed up before it is replaced;
   • uploads are capped (5 MB) and must look like a cost CSV.
 """
@@ -27,6 +29,7 @@ import argparse
 import email.parser
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -40,7 +43,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from . import render
-from .common import atomic_write, esc, read_json
+from .common import atomic_write, cost_age_days, esc, read_json
 from .config import LANG_CHARS, Config, child_environment, load_config, set_current
 from .i18n import _, set_lang
 from .settings_schema import BUDGET_HELP, SCHEMA
@@ -49,6 +52,14 @@ MAX_UPLOAD = 5 * 1024 * 1024
 from .collectors.anthropic_cost import CSV_SUFFIX as CSV_NAME   # one convention, one place
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_LINE_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
+
+# Settings that decide which program the build starts, which file it opens and where
+# it writes. The dashboard password is handed out to look at numbers; with these
+# editable from the browser it was also a shell on the server.
+SERVER_ONLY = ("paths.hermes_home", "paths.out_dir", "paths.venv_python", "paths.node", "paths.budgets_env",
+               "memory_map.plugin_dir", "memory_map.python", "memory_map.store")
+NUMBER_RE = re.compile(r"(-?\d+(\.\d+)?)?")
 
 
 # ── dotted-path helpers ─────────────────────────────────────────────────
@@ -79,9 +90,12 @@ def _num(s: str, kind: str):
     if s == "":
         return 0 if kind == "int" else 0.0
     try:
-        return int(float(s)) if kind == "int" else float(s)
+        value = float(s)
     except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
         raise ValueError(f"«{s}» is not a number")
+    return int(value) if kind == "int" else value
 
 
 def _csv_list(s: str) -> list[str]:
@@ -101,6 +115,8 @@ def apply_form(cfg: Config, data: dict, fields: dict[str, str]) -> list[str]:
     for section in SCHEMA:
         for card in section["cards"]:
             for f in card["fields"]:
+                if f["path"] in SERVER_ONLY:
+                    continue
                 try:
                     _apply_field(data, f, fields, langs)
                 except ValueError as e:
@@ -297,6 +313,10 @@ class State:
         return self._write_config(self.cfg_path(), data)
 
     def _write_config(self, p: Path, data: dict) -> str | None:
+        locked = [k for k in SERVER_ONLY if dig(data, k) != dig(self._on_disk(p), k)]
+        if locked:
+            return _("{keys}: changed only in the file on the server, not from the browser").format(
+                keys=", ".join(locked))
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.is_file():
             p.with_suffix(".json.bak").write_bytes(p.read_bytes())
@@ -304,6 +324,14 @@ class State:
         self.cfg = load_config(str(p))
         set_current(self.cfg)
         return None
+
+    @staticmethod
+    def _on_disk(p: Path) -> dict:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+        except ValueError:
+            data = {}
+        return data if isinstance(data, dict) else {}
 
     def save_budgets(self, fields: dict[str, str]) -> str | None:
         p = self.budgets_path()
@@ -316,14 +344,18 @@ class State:
             name = "budget." + ln["key"]
             if name in fields:
                 v = fields[name].strip()
-                if "\n" in v or "\r" in v:
-                    return f"{ln['key']}: a value cannot span lines"
+                if v != ln["value"] and not NUMBER_RE.fullmatch(v):
+                    return _("{key}: only a number can be saved from here; edit the file on the server for "
+                             "anything else").format(key=ln["key"])
                 values[ln["key"]] = v
         extra = []
         nk, nv = fields.get("budget.__newkey", "").strip(), fields.get("budget.__newval", "").strip()
         if nk:
             if not KEY_RE.match(nk):
                 return f"«{nk}» is not a valid variable name (A–Z, digits, underscore)"
+            if not NUMBER_RE.fullmatch(nv):
+                return _("{key}: only a number can be saved from here; edit the file on the server for "
+                         "anything else").format(key=nk)
             extra.append((nk, nv))
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.is_file():
@@ -379,11 +411,12 @@ def _fld(label: str, control: str, help_txt: str = "", unit: str = "", cls: str 
             f'<div class="fctl">{control}{u}</div>{h}</div>')
 
 
-def _input(name: str, value, kind: str = "text", placeholder: str = "") -> str:
+def _input(name: str, value, kind: str = "text", placeholder: str = "", locked: bool = False) -> str:
     t = "number" if kind in ("number", "int") else "text"
     step = ' step="any"' if kind == "number" else (' step="1"' if kind == "int" else "")
     ph = f' placeholder="{esc(placeholder)}"' if placeholder else ""
-    return (f'<input type="{t}"{step} name="{esc(name)}" value="{esc("" if value is None else value)}"{ph}>')
+    off = " disabled" if locked else ""
+    return (f'<input type="{t}"{step}{off} name="{esc(name)}" value="{esc("" if value is None else value)}"{ph}>')
 
 
 def _textarea(name: str, value: str, rows: int = 3) -> str:
@@ -439,7 +472,7 @@ def _rowset(path: str, present_key: str, grid: str, head: str, rows: str, tmpl: 
 
 def _objects(path: str, f: dict, cur, langs: list[str]) -> str:
     item = f["item"]
-    grid = ";".join(sub.get("width", "1fr") for sub in item)
+    grid = " ".join(sub.get("width", "1fr") for sub in item)
     head = "".join("<span>" + esc(_(sub["label"])) + "</span>" for sub in item) + "<span></span>"
     values = cur if isinstance(cur, list) else []
     rows = ""
@@ -477,6 +510,9 @@ def render_field(cfg: Config, data: dict, f: dict, langs: list[str]) -> str:
     cur = dig(data, path, cfg.get(path))
     label, help_txt, unit = _(f["label"]), _(f["help"]) if f.get("help") else "", f.get("unit", "")
     narrow = "narrow" if f.get("narrow") else ""
+    if path in SERVER_ONLY:
+        return _fld(label, _input(path, cur, "text", locked=True),
+                    f'{help_txt} <b>{_("Changed only in the file on the server.")}</b>'.strip(), unit, narrow)
     if kind in ("text",):
         return _fld(label, _input(path, cur, "text", f.get("placeholder", "")), help_txt, unit, narrow)
     if kind in ("number", "int"):
@@ -535,7 +571,7 @@ def build_page(state: State, lang: str, host: dict) -> str:
 
     flashes = ""
     for kind, text in state.pop_flash():
-        flashes += '<div class="flash ' + kind + '">' + text + "</div>"
+        flashes += '<div class="flash ' + kind + '">' + e(text) + "</div>"
 
     # ── status tiles ────────────────────────────────────────────────
     csvp = state.csv_path()
@@ -546,11 +582,11 @@ def build_page(state: State, lang: str, host: dict) -> str:
             cost_json = cfg.path_in_home(prov["cost_cache"])
             break
     cj = (read_json(cost_json) or {}) if cost_json else {}
-    age = cj.get("data_age_days")
+    age = cost_age_days(cj)
     fresh = cfg.get("providers.cost_fresh_days", 6)
     if not cj:
         cost_cls, cost_val, cost_sub = "warn", _("no data"), _("upload an export below")
-    elif isinstance(age, (int, float)) and age <= fresh:
+    elif age is not None and age <= fresh:
         cost_cls, cost_val = "ok", _("real $")
         cost_sub = _("data through {d} · {n} days old").format(d=cj.get("data_through", "—"), n=age)
     else:
@@ -608,7 +644,7 @@ def build_page(state: State, lang: str, host: dict) -> str:
     newkv = _input("budget.__newkey", "", "text", "NEW_KEY") + _input("budget.__newval", "", "text", "value")
     bfields += ('<div class="fld wide"><label>' + e(_("Add a variable")) + '</label><div class="fctl newkv">'
                 + newkv + '</div><div class="fhint">'
-                + e(_("Appended to the end of the file; the name must be A–Z, digits and underscores."))
+                + e(_("Appended to the end of the file: a name of A–Z, digits and underscores, and a number."))
                 + "</div></div>")
     budget_txt = _("A plain shell file of <code>KEY=value</code> lines, shared by the dashboard and by any alert "
                    "cron you run, so both speak the same numbers. These are <b>reference points, not limits</b>: "
@@ -782,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
         from . import sysinfo
         gw = sysinfo.gateway_state()
         sha, commit = sysinfo.git_head()
-        return {"dot": "var(--ok)" if gw == "active" else "var(--no)",
+        return {"dot": sysinfo.gateway_look(gw)[1],
                 "gwt": _("running") if gw == "active" else gw,
                 "sync": sysinfo.last_sync(), "sha": sha, "commit": commit}
 
@@ -876,9 +912,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 st.flash("bad", _("Unknown action."))
         self.send_response(303)
+        # Relative on purpose: behind the documented proxy this process sees "/" where the
+        # browser sees /dashboard/settings/, and an absolute path sent every save — with
+        # its error message — to the front page of the site.
         # The value is allowlisted above, then encoded as a query parameter.
         # Never interpolate request data into a response header.
-        self.send_header("Location", (urlparse(self.path).path or "/") + "?" + urlencode({"lang": lang}))
+        self.send_header("Location", "?" + urlencode({"lang": lang}))
         self.end_headers()
 
 
