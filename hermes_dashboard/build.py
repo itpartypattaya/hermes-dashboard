@@ -30,12 +30,14 @@ from .i18n import _, set_lang
 def collect_kpis(cfg: Config) -> dict:
     W7 = "started_at >= strftime('%s','now','-7 days')"
     calls, answers = usage_from(), usage_from(helpers=False)
+    # an incident happens when the paid model answers, however old the chat is
+    LATELY = W7.replace("started_at", "last_seen")
     q = {
         "SESS7": f"SELECT count(*) FROM sessions WHERE {active()} AND {W7}",
         "PASSIVE7": f"SELECT count(*) FROM sessions WHERE NOT ({active()}) AND {W7}",
         "CRON7": f"SELECT count(*) FROM sessions WHERE source='cron' AND {active()} AND {W7}",
-        "FALLBACK7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {fallback(cfg)} AND {W7}",
-        "PAIDCLI7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {deliberate_paid(cfg)} AND {W7}",
+        "FALLBACK7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {fallback(cfg)} AND {LATELY}",
+        "PAIDCLI7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {deliberate_paid(cfg)} AND {LATELY}",
         "TOK7_IN": f"SELECT coalesce(sum(input_tokens),0) FROM {calls} WHERE {W7}",
         "TOK7_OUT": f"SELECT coalesce(sum(output_tokens),0) FROM {calls} WHERE {W7}",
         "TOK7_REASON": f"SELECT coalesce(sum(reasoning_tokens),0) FROM {calls} WHERE {W7}",
@@ -72,10 +74,10 @@ def run_collectors(cfg: Config) -> None:
         # By file path, not -m: the core re-runs this process under its own
         # interpreter with -I, which ignores PYTHONPATH, so a module name stops
         # resolving there (see codex_quota's docstring).
-        jobs.append([py, str(Path(__file__).parent / "collectors" / "codex_quota.py"), "--write-cache"])
+        jobs.append(("codex_quota", [py, str(Path(__file__).parent / "collectors" / "codex_quota.py"), "--write-cache"]))
     if any(p.get("cost_cache") for p in cfg.get("providers.paid", [])):
-        jobs.append([sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"])
-    for cmd in jobs:
+        jobs.append(("anthropic_cost", [sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"]))
+    for name, cmd in jobs:
         # A missing venv python or a hung network call must not cost the whole
         # build: the page renders from the previous cache and stderr says why.
         try:
@@ -83,9 +85,9 @@ def run_collectors(cfg: Config) -> None:
             # a collector that got nothing exits 0 and leaves the old cache: its reason is
             # the only sign that the page is about to show old numbers
             if r.returncode != 0 or r.stderr.strip():
-                print(f"[collector] {cmd[-1]}: rc={r.returncode} {r.stderr.strip()[-300:]}", file=sys.stderr)
+                print(f"[collector] {name}: rc={r.returncode} {r.stderr.strip()[-300:]}", file=sys.stderr)
         except (OSError, subprocess.SubprocessError) as e:
-            print(f"[collector] {cmd[-1]}: not run ({e})", file=sys.stderr)
+            print(f"[collector] {name}: not run ({e})", file=sys.stderr)
 
 
 def _memory_dict(memch: int = 0, userch: int = 0, memlim: int = 0,

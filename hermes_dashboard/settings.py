@@ -58,8 +58,11 @@ ENV_LINE_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 # it writes. The dashboard password is handed out to look at numbers; with these
 # editable from the browser it was also a shell on the server.
 SERVER_ONLY = ("paths.hermes_home", "paths.out_dir", "paths.venv_python", "paths.node", "paths.budgets_env",
-               "memory_map.plugin_dir", "memory_map.python", "memory_map.store")
-NUMBER_RE = re.compile(r"(-?\d+(\.\d+)?)?")
+               "paths.history_csv", "paths.config_descriptions", "memory_map.plugin_dir", "memory_map.python",
+               "memory_map.store", "config_map.truth_ref", "security.log_files")
+NUMBER_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+# A number is enough to break the shell that sources budgets.env when it lands in one of these.
+RESERVED_RE = re.compile(r"PATH|HOME|IFS|ENV|SHELL|HERMES_HOME|(LD_|BASH|PYTHON).*")
 
 
 # ── dotted-path helpers ─────────────────────────────────────────────────
@@ -280,7 +283,9 @@ class State:
         for p in self.cfg.get("providers.paid", []):
             cache = p.get("cost_cache")
             if cache:
-                return self.cfg.home / "cache" / (str(p.get("id", "provider")) + "_" + CSV_NAME)
+                # the id is typed in the browser: a file name can be made of it, a path cannot
+                name = re.sub(r"[^A-Za-z0-9._-]", "_", str(p.get("id", "provider")))
+                return self.cfg.home / "cache" / (name + "_" + CSV_NAME)
         return self.cfg.home / "cache" / CSV_NAME
 
     # actions
@@ -344,14 +349,14 @@ class State:
             name = "budget." + ln["key"]
             if name in fields:
                 v = fields[name].strip()
-                if v != ln["value"] and not NUMBER_RE.fullmatch(v):
+                if v and v != ln["value"] and not NUMBER_RE.fullmatch(v):
                     return _("{key}: only a number can be saved from here; edit the file on the server for "
                              "anything else").format(key=ln["key"])
                 values[ln["key"]] = v
         extra = []
         nk, nv = fields.get("budget.__newkey", "").strip(), fields.get("budget.__newval", "").strip()
         if nk:
-            if not KEY_RE.match(nk):
+            if not KEY_RE.match(nk) or RESERVED_RE.fullmatch(nk):
                 return f"«{nk}» is not a valid variable name (A–Z, digits, underscore)"
             if not NUMBER_RE.fullmatch(nv):
                 return _("{key}: only a number can be saved from here; edit the file on the server for "

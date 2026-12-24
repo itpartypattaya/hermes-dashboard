@@ -63,6 +63,9 @@ def favicon_link(cfg: Config) -> str:
     if mime is None:
         return ""
     for p in cands:
+        # nothing outside the two documented places, whatever the setting says
+        if not any(root in p.resolve().parents for root in (cfg.home.resolve(), ASSETS.parent.resolve())):
+            continue
         try:
             raw = Path(p).read_bytes()
         except OSError:

@@ -71,7 +71,9 @@ These are the opinions of this dashboard — they are what its numbers mean.
 * **Money follows the model that answered, not the one the chat started with.** Tokens,
   cost and fallbacks come from `session_model_usage`, where Hermes books every call by its
   provider; `sessions` alone hides a switch in the middle of a chat. Helper calls (titles,
-  pictures) are money too, but not a fallback.
+  pictures) are money too, but not a fallback. Hermes keeps one running total per chat and
+  model, without days: a fallback counts when it last happened, while tokens and money count
+  on the day the chat first used that model.
 * **"ok" has to be recent.** A cron job or watchdog that is behind its own schedule is shown
   as overdue, and a quota snapshot older than three hours is called an old snapshot.
 * **Log-derived metrics print the real window of the log**, not a round "30 days".
@@ -173,7 +175,8 @@ organised as:
   is `0`; `HERMES_DASHBOARD_QUOTA_ALERT_PCT` is read by the quota collector's `--alert`
   mode. Saving rewrites only the values: comments, their order and unknown keys survive,
   and a new variable can be appended from the form. Only plain numbers can be saved from the
-  browser, because the file is executed by whatever `source`s it.
+  browser, and not into names the shell itself uses (`PATH`, `HOME`…), because the file is
+  executed by whatever `source`s it.
 * **Five configuration sections** — identity; paths, language and timezone; providers and
   money; telemetry labels; automation and security. Every setting is its own field with a
   hint that explains the *consequence* of the value ("0 hides the bar", "a paid session
@@ -187,10 +190,13 @@ Safety: every POST needs the CSRF token minted at start-up and a same-host Origi
 inject a key; numbers are validated (a typo is rejected, not silently stored as `0`);
 `dashboard.json` and `budgets.env` are backed up before they are replaced; "rebuild" spawns
 one fixed command; uploads are size-capped and must look like a cost export. **What the
-build executes, opens and writes is not up to the browser**: `paths.hermes_home`, `out_dir`,
-`venv_python`, `node`, `budgets_env` and `memory_map.plugin_dir`, `python`, `store` are shown
-read-only and change only in `dashboard.json` on the server. Whoever has the dashboard
-password can still change every other setting, including which tabs are built.
+programs the build runs and the files it writes are not up to the browser**:
+`paths.hermes_home`, `out_dir`, `venv_python`, `node`, `budgets_env`, `history_csv`,
+`config_descriptions`, `memory_map.plugin_dir`, `python`, `store`, `config_map.truth_ref` and
+`security.log_files` change only in `dashboard.json` on the server; the page shows them
+read-only or not at all. An uploaded export always lands in `cache/`, and the icon has to be
+an image inside the agent home or the engine. Whoever has the dashboard password can still
+change every other setting, including which tabs are built.
 
 ## Environment variables
 

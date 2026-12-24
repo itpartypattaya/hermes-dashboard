@@ -41,13 +41,13 @@ AGG_SQL = """
            coalesce(sum(CASE WHEN cost_usd IS NULL THEN input_tokens END),0)  unpriced_in,
            coalesce(sum(CASE WHEN cost_usd IS NULL THEN output_tokens END),0) unpriced_out
     FROM {source}
-    WHERE ({cond}) AND {active} AND started_at >= strftime('%s','now',?)
+    WHERE ({cond}) AND {active} AND {since} >= strftime('%s','now',?)
 """
 
 
-def agg_where(db, days: int, cond: str, helpers: bool = True) -> dict:
-    """Totals of the calls that match `cond`; see usage_from() for what a row is."""
-    return dict(db.execute(AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active()),
+def agg_where(db, days: int, cond: str, helpers: bool = True, since: str = "started_at") -> dict:
+    """Totals of the calls that match `cond`; see usage_from() for what a row is and for its two times."""
+    return dict(db.execute(AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active(), since=since),
                            (f"-{days} days",)).fetchone())
 
 
@@ -159,12 +159,12 @@ def quota_card() -> str:
         rem = float(w.get("remaining_percent", 0))
         reset = parse_ts(w.get("reset_at"))
         name = esc(_(str(w.get("label", ""))))
-        if reset is not None and reset <= now:
+        if reset is not None and reset <= now and (fetched is None or reset > fetched):
             bars += (f'<div class="ubar"><div class="ubh"><span>{name}</span><b>—</b></div>'
                      f'<div class="ubp">{esc(_("this window has reset since the snapshot; no new reading yet"))}</div></div>')
             continue
         sub = _("quota window")
-        if reset is not None:
+        if reset is not None and reset > now:
             sub = (_("resets {t}").format(t=datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"))
                    + " · " + _("in {t}").format(t=duration(reset - now)))
         bars += (
@@ -208,8 +208,13 @@ def _best_est(a: dict, in_rate: float, out_rate: float) -> tuple[float, str]:
     return float(a["core_usd"]) + rest, "mixed" if rest else "core"
 
 
-def paid_card(p: dict, a7: dict, a30: dict, answers30: dict, forced30: dict, cost_fresh_days: int) -> tuple[str, float]:
-    """One usage-billed provider. Returns (html, usd_30d used in totals)."""
+def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30: dict,
+              cost_fresh_days: int) -> tuple[str, float]:
+    """One usage-billed provider. Returns (html, usd_30d used in totals).
+
+    answers30 and forced30 are the chats it answered lately, a7 and a30 the usage that
+    began in the window, `side` the helper requests among a30.
+    """
     cfg = current()
     label = str(p.get("label") or p["id"])
     in_rate, out_rate = float(p.get("in_per_m", 0)), float(p.get("out_per_m", 0))
@@ -277,17 +282,16 @@ def paid_card(p: dict, a7: dict, a30: dict, answers30: dict, forced30: dict, cos
                   f'<div class="spark">{spk}</div>'
                   f'<div class="sparx"><span>{date_fmt(days[0])}</span><span>{date_fmt(days[-1])}</span></div>')
 
-    if a30["calls"] > 0:
+    if a30["calls"] or answers30["calls"]:
         forced = forced30["sess"]
         delib = answers30["sess"] - forced
         note = _("Fallback rank {r}.").format(r=p.get("rank", "?")) + " " + _("Over 30d: forced sessions — {f}").format(f=f"<b>{forced}</b>")
         if delib:
             note += ", " + _("deliberate, outside the interactive sources — {d} ({t} input)").format(
                 d=f"<b>{delib}</b>", t=fmt_tok(answers30["in_tok"] - forced30["in_tok"]))
-        side = a30["calls"] - answers30["calls"]
         if side:
             note += ", " + _("helper requests (pictures, titles, review) — {n}").format(n=f"<b>{side}</b>")
-        note += ". "
+        note += ". " + esc(_("Tokens and money of a long chat count on the day it first used this model.")) + " "
     else:
         note = _("Fallback rank {r}.").format(r=p.get("rank", "?")) + " " + _("Not triggered yet, no tokens.") + " "
 
@@ -326,9 +330,11 @@ def build() -> tuple[str, str]:
             if not p.get("id"):
                 continue
             c = provider_cond(p)
-            paid_data.append((p, agg_where(db, 7, c), agg_where(db, 30, c),
-                              agg_where(db, 30, c, helpers=False),
-                              agg_where(db, 30, forced_fallback_of(c, cfg), helpers=False)))
+            a30 = agg_where(db, 30, c)
+            paid_data.append((p, agg_where(db, 7, c), a30,
+                              a30["calls"] - agg_where(db, 30, c, helpers=False)["calls"],
+                              agg_where(db, 30, c, helpers=False, since="last_seen"),
+                              agg_where(db, 30, forced_fallback_of(c, cfg), helpers=False, since="last_seen")))
         free30 = agg_where(db, 30, free_cond(cfg))
         oauth = [(g.get("label", "?"), tool_count(db, 30, g.get("like", "%"), g.get("not_like")))
                  for g in cfg.get("usage.oauth_groups", [])]
@@ -400,8 +406,8 @@ def build() -> tuple[str, str]:
     paid_html = ""
     real_paid30 = 0.0
     paid_calls30 = 0
-    for p, a7, a30, answers30, forced30 in paid_data:
-        h, usd = paid_card(p, a7, a30, answers30, forced30, fresh_days)
+    for p, a7, a30, side, answers30, forced30 in paid_data:
+        h, usd = paid_card(p, a7, a30, side, answers30, forced30, fresh_days)
         paid_html += h
         real_paid30 += usd
         paid_calls30 += a30["calls"]

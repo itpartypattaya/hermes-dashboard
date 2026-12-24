@@ -351,9 +351,12 @@ def usage_from(helpers: bool = True) -> str:
     `sessions`, so both kinds add up.
 
     Columns keep the names of `sessions`, so paid(), fallback() and the rest apply as
-    they are; `started_at` is when the conversation first used this provider.
-    `helpers=False` leaves out side calls (titles, pictures, review): they cost money,
-    but a picture sent to a paid provider by configuration is not a fallback.
+    they are. Hermes adds every later call to the same row, so the row has two times:
+    `started_at`, when the conversation first used this provider — tokens and money are
+    counted there — and `last_seen`, which says whether it was used lately.
+    `helper` marks side calls (titles, pictures, review) and `helpers=False` leaves them
+    out: they cost money, but a picture sent to a paid provider by configuration is not
+    a fallback.
     """
     db = connect_ro()
     if db is None:
@@ -367,10 +370,13 @@ def usage_from(helpers: bool = True) -> str:
     def columns(t: str, cols: set) -> str:
         counts = [f"coalesce({t}.{c},0) {c}" if c in cols else f"0 {c}" for c in
                   ("api_call_count", "input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens")]
-        actual = f"WHEN coalesce({t}.actual_cost_usd,0) > 0 THEN {t}.actual_cost_usd " if "actual_cost_usd" in cols else ""
         # NULL = the core has no price for this row, which is not the same as $0
-        return ", ".join(counts + [f"CASE {actual}WHEN {t}.cost_status='estimated' "
-                                   f"THEN coalesce({t}.estimated_cost_usd,0) END cost_usd"])
+        prices = [f"WHEN coalesce({t}.actual_cost_usd,0) > 0 THEN {t}.actual_cost_usd"] if "actual_cost_usd" in cols else []
+        if {"cost_status", "estimated_cost_usd"} <= cols:
+            prices += [f"WHEN {t}.cost_status='estimated' THEN coalesce({t}.estimated_cost_usd,0)",
+                       # record_auxiliary_usage() stores the price of a helper call without a status
+                       f"WHEN {t}.cost_status IS NULL AND {t}.estimated_cost_usd > 0 THEN {t}.estimated_cost_usd"]
+        return ", ".join(counts + [f"CASE {' '.join(prices)} END cost_usd" if prices else "NULL cost_usd"])
 
     def when(expr: str, name: str) -> str:
         # strftime('%s') is TEXT. A plain column converts it before comparing; an expression
@@ -378,17 +384,19 @@ def usage_from(helpers: bool = True) -> str:
         return f"CAST({expr} AS REAL) {name}"
 
     old = (f"SELECT s.id, s.source, {when('s.started_at', 'started_at')}, {when('s.started_at', 'last_seen')}, "
-           f"s.billing_provider, s.model, "
+           f"s.billing_provider, s.model, 0 helper, "
            f"{columns('s', s_cols)} FROM sessions s")
     if not u_cols:
         return f"({old})"
     task = "u.task" if "task" in u_cols else "''"
     new = (f"SELECT s.id, s.source, {when('coalesce(u.first_seen, s.started_at)', 'started_at')}, "
            f"{when('coalesce(u.last_seen, u.first_seen, s.started_at)', 'last_seen')}, u.billing_provider, u.model, "
+           f"{task} <> '' helper, "
            f"{columns('u', u_cols)} FROM session_model_usage u JOIN sessions s ON s.id = u.session_id"
            + ("" if helpers else f" WHERE {task} = ''"))
+    # These two are also in the counters of `sessions`; the other helpers are only in the table.
     return (f"({new} UNION ALL {old} WHERE NOT EXISTS (SELECT 1 FROM session_model_usage u "
-            f"WHERE u.session_id = s.id AND {task} = ''))")
+            f"WHERE u.session_id = s.id AND {task} IN ('', 'voice_chat')))")
 
 
 # ── age of what is shown ──────────────────────────────────────────────

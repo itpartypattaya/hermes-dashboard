@@ -16,7 +16,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from .common import (connect_ro, duration, esc, fallback, home, jobs_path, paid_label, tz, tz_label,
+from .common import (connect_ro, duration, esc, fallback, home, jobs_path, paid_label, parse_ts, tz, tz_label,
                      usage_from)
 from .config import current
 from .gen_cron import overdue
@@ -39,12 +39,8 @@ def cron_events() -> list[dict]:
     for j in jobs:
         if not j.get("enabled", True):
             continue
-        st, ts = j.get("last_status"), j.get("last_run_at")
-        if not st or not ts:
-            continue
-        try:
-            epoch = datetime.fromisoformat(ts).timestamp()
-        except (ValueError, TypeError):
+        st, epoch = j.get("last_status"), parse_ts(j.get("last_run_at"))
+        if not st or epoch is None:
             continue
         name = j.get("name", j.get("id", "?"))
         if st != "ok":
@@ -82,16 +78,16 @@ def fallback_events() -> list[dict]:
     try:
         with db:
             rows = db.execute(
-                "SELECT started_at, billing_provider, model FROM " + usage_from(helpers=False) + " WHERE " + fallback() +
-                " AND started_at >= strftime('%s','now','-7 days') ORDER BY started_at DESC LIMIT 4"
+                "SELECT last_seen, billing_provider, model FROM " + usage_from(helpers=False) + " WHERE " + fallback() +
+                " AND last_seen >= strftime('%s','now','-7 days') ORDER BY last_seen DESC LIMIT 4"
             ).fetchall()
     except sqlite3.Error:
         return out
     finally:
         db.close()
     prim = current().get("providers.primary.label", "primary")
-    for started, prov, model in rows:
-        out.append(ev(float(started), "var(--part)",
+    for seen, prov, model in rows:
+        out.append(ev(float(seen), "var(--part)",
                       _("{p} was unavailable — a session went to the paid fallback <b>{f}</b>").format(
                           p=esc(prim), f=esc(paid_label(prov, model)))))
     return out

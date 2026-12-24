@@ -316,7 +316,7 @@ class Config:
                 try:
                     if not math.isfinite(float(p.get(k, 0))):
                         raise ValueError
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errs.append(f"providers.paid[{i}].{k} must be a number")
         for key, cast in (("providers.primary.subscription_usd_month", float),
                           ("providers.primary.weekly_input_budget", float),
@@ -338,7 +338,7 @@ class Config:
             # used to pass validation and then kill the build on the next run.
             if not -23 <= off <= 23:
                 errs.append("timezone.offset_hours must be between -23 and 23")
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             errs.append("timezone.offset_hours must be an integer")
         for key in ("usage.stt_log_regex", "security.tirith_regex"):
             pat = self.get(key, "")

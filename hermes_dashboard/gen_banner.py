@@ -10,11 +10,12 @@ Only status fields of auth.json are read; no secrets are printed.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from datetime import datetime
 
-from .common import (active, connect_ro, esc, home, is_paid_row, paid, paid_label, primary_id,
+from .common import (active, connect_ro, esc, home, is_paid_row, paid, paid_label, parse_ts, primary_id,
                      read_text_safe, src_in, tz, usage_from)
 from .config import current
 from .i18n import _
@@ -35,29 +36,30 @@ _REJECTED_CODES = {401, 403}
 _COOLDOWN_WITHOUT_RESET = 3600
 
 
-def _entry_problem(e: dict) -> tuple[str, str] | None:
+def _entry_problem(e: dict) -> tuple[str, str, float] | None:
+    """(kind, detail, when it ends) of one pool entry, None when it can serve."""
     status = str(e.get("last_status") or "").lower()
     if status in _REJECTED_STATUSES or e.get("last_error_code") in _REJECTED_CODES:
         reason = str(e.get("last_error_message") or e.get("last_error_reason") or "").strip()
-        return "rejected", reason[:160]
+        return "rejected", reason[:160], math.inf
     if status != "exhausted":
         return None
 
-    def number(key):
+    def when(key):      # the core reads both an epoch and an ISO string here
         try:
             return float(e.get(key))
         except (TypeError, ValueError):
-            return None
+            return parse_ts(e.get(key))
 
     # The core clears the mark on the next use, not at the reset, so a passed
     # reset means "can answer again", not "still out".
-    reset, since = number("last_error_reset_at"), number("last_status_at")
+    reset, since = when("last_error_reset_at"), when("last_status_at")
     if reset:
-        return (("cooldown", datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"))
+        return (("cooldown", datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"), reset)
                 if reset > time.time() else None)
     if since and since + _COOLDOWN_WITHOUT_RESET < time.time():
         return None
-    return "cooldown", ""       # no reset time is still a cooldown, not silence
+    return "cooldown", "", math.inf       # no reset time is still a cooldown, not silence
 
 
 def primary_credential_problem() -> tuple[str, str] | None:
@@ -67,7 +69,7 @@ def primary_credential_problem() -> tuple[str, str] | None:
     itself. The banner and the routing chain both ask here: two rules for the same
     question used to say "a paid model is answering" and "Codex answers now" on one page.
     Hermes rotates through the keys of the pool, so one usable key means healthy, and
-    a key that will come back outranks one that will not.
+    a key that will come back outranks one that will not; the soonest to come back counts.
     """
     try:
         d = json.loads(read_text_safe(home() / "auth.json", "null"))
@@ -79,7 +81,7 @@ def primary_credential_problem() -> tuple[str, str] | None:
     problems = [_entry_problem(e) for e in entries]
     if not problems or None in problems:
         return None
-    return min(problems, key=lambda p: p[0] != "cooldown")
+    return min(problems, key=lambda p: (p[0] != "cooldown", p[2]))[:2]
 
 
 def _latest_row(cols: str):

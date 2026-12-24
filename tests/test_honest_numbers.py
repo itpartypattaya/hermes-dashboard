@@ -130,11 +130,32 @@ class MoneyTests(HomeCase):
         """Pictures may be configured to go to a paid provider: that is spending, nobody fell back."""
         self.session("chat", calls=3, input_tokens=100)
         self.usage("chat", calls=3, input_tokens=100, cost_status="included")
-        self.usage("chat", "anthropic", "claude-sonnet-5", calls=2, task="vision", estimated_cost_usd=0.4,
-                   cost_status="estimated")
+        self.usage("chat", "anthropic", "claude-sonnet-5", calls=2, task="vision", estimated_cost_usd=0.4)
         self.assertEqual(build.collect_kpis(self.cfg)["FALLBACK7"], 0)
         self.assertIn("Paid fallback ≈$0.40", text(gen_usage.build()[1]))
         self.assertNotIn("Claude", text(gen_events.build()))
+
+    def test_a_helper_call_does_not_mark_a_cron_job_as_fallen_back(self):
+        self.session("cron_aaa_20261101_030000", "cron", calls=4, input_tokens=700)
+        self.usage("cron_aaa_20261101_030000", calls=4, input_tokens=700)
+        self.usage("cron_aaa_20261101_030000", "anthropic", "claude-sonnet-5", calls=1, input_tokens=200, task="vision")
+        self.assertRegex(text(gen_cron.job_telemetry_card()), r"nightly dream 1 900 900")
+
+    def test_voice_turns_are_counted_once(self):
+        """Unlike the other helpers, voice_chat is written both to the session and to the usage table."""
+        self.session("voice", calls=4, input_tokens=1000)
+        self.usage("voice", "gemini", "gemini-voice", calls=4, input_tokens=1000, task="voice_chat")
+        kpis = build.collect_kpis(self.cfg)
+        self.assertEqual((kpis["TOK7_IN"], kpis["TOK7_CALLS"]), (1000, 4))
+
+    def test_a_price_for_a_part_of_the_calls_is_completed_by_the_tariff(self):
+        self.use({"providers": {"paid": [{"id": "anthropic", "label": "Claude", "in_per_m": 3, "out_per_m": 15}]}})
+        for sid, cost in (("priced", {"estimated_cost_usd": 2.0, "cost_status": "estimated"}),
+                          ("unpriced", {"cost_status": "unknown"})):
+            self.session(sid, provider="anthropic", model="claude-sonnet-5")
+            self.usage(sid, "anthropic", "claude-sonnet-5", input_tokens=1_000_000, **cost)
+        page = text(gen_usage.build()[0])
+        self.assertIn("$5.00 core estimate + tariff", page)
 
     def test_chats_from_before_the_usage_table_still_count(self):
         self.session("old", provider="anthropic", model="claude-sonnet-5", ago=2 * DAY, calls=4,
@@ -150,6 +171,20 @@ class MoneyTests(HomeCase):
         self.sql(("UPDATE session_model_usage SET first_seen=?, last_seen=? WHERE billing_provider='anthropic'",
                   (self.now - HOUR, self.now - HOUR)))
         self.assertEqual(build.collect_kpis(self.cfg)["FALLBACK7"], 1)
+
+    def test_falling_back_again_in_the_same_chat_is_a_new_incident(self):
+        """Hermes keeps one row per chat and model: the second switch only moves last_seen."""
+        self._switched(ago=80 * DAY)                        # the first switch was 40 days ago
+        self.sql(("UPDATE session_model_usage SET last_seen=? WHERE billing_provider='anthropic'",
+                  (self.now - 600,)))
+        self.assertIn("last answer came from a paid model", text(gen_banner.build()))
+        self.assertEqual(build.collect_kpis(self.cfg)["FALLBACK7"], 1)
+        feed = text(gen_events.build())
+        self.assertIn("paid fallback Claude", feed)
+        self.assertIn(datetime.fromtimestamp(self.now - 600, timezone.utc).strftime("%d.%m %H:%M"), feed)
+        card = next(c for c in text(gen_usage.build()[0]).split("Paid fallback · ") if c.startswith("Claude"))
+        self.assertIn("forced sessions — 1", card)
+        self.assertNotIn("Not triggered yet", card)
 
     def test_who_answers_now_is_the_last_call_not_the_last_started_chat(self):
         self._switched(ago=3 * DAY)
@@ -220,6 +255,13 @@ class FreshnessTests(HomeCase):
         self.assertNotIn("100%", card)
         self.assertIn("has reset since", card)
 
+    def test_a_fresh_snapshot_keeps_its_remainder_whatever_reset_it_names(self):
+        """A reset that had already passed when the snapshot was taken is not news since the snapshot."""
+        card = self._quota(age_h=0.02, reset_in_h=-1, remaining=12.0)
+        self.assertIn("12% free", card)
+        self.assertNotIn("has reset since", card)
+        self.assertNotIn("in -", card)
+
     def _billing(self, days: int) -> dict:
         through = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
         cost = {"source": "admin_api", "usd_30d": 50.0, "usd_7d": 9.0, "data_through": through, "data_age_days": 1}
@@ -258,7 +300,26 @@ class FreshnessTests(HomeCase):
         feed = text(gen_events.build())
         self.assertNotIn("No incidents", feed)
         self.assertIn("scanner check", feed)
-        self.assertNotIn("All enabled jobs report", text(gen_cron.efficiency_card()))
+        card = text(gen_cron.efficiency_card())
+        self.assertNotIn("All enabled jobs report", card)
+        self.assertIn("Failing or overdue 1", card, "the counter above the list agrees with the list")
+
+    def test_a_job_that_failed_and_then_stopped_is_one_problem(self):
+        self.jobs({"id": "w", "name": "scanner check", "enabled": True, "last_status": "error", "last_error": "boom",
+                   "schedule": self.EVERY_15, "last_run_at": self.iso(DAY), "next_run_at": self.iso(DAY - 900)})
+        card = gen_cron.efficiency_card()
+        self.assertIn("Failing or overdue 1", text(card))
+        self.assertEqual(card.count("scanner check"), 1)
+        for part in ("error", "overdue by", "boom"):
+            self.assertIn(part, card)
+
+    def test_a_failure_stamped_in_utc_reaches_the_feed(self):
+        """Python before 3.11 does not read the trailing Z by itself."""
+        stamp = datetime.fromtimestamp(self.now - HOUR, timezone.utc)
+        tile = self._watchdog(last_status="error", schedule=self.EVERY_15, next_run_at=self.iso(-300),
+                              last_run_at=stamp.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertIn(stamp.strftime("%d.%m %H:%M"), tile.group(0))
+        self.assertIn("finished with status error", text(gen_events.build()))
 
     def test_a_watchdog_on_time_stays_green(self):
         tile = self._watchdog(schedule=self.EVERY_15, last_run_at=self.iso(600), next_run_at=self.iso(-300))
@@ -272,16 +333,26 @@ class FreshnessTests(HomeCase):
         weekdays = {"kind": "cron", "expr": "0 9 * * 1-5"}
         self.assertEqual(self._watchdog(schedule=weekdays, last_run_at=self.iso(3 * DAY)).group(1), "ok")
         self.assertEqual(self._watchdog(schedule=self.EVERY_15, last_run_at=self.iso(DAY)).group(1), "no")
+        by_name = {"kind": "cron", "expr": "0 9 * * MON-FRI"}
+        self.assertEqual(self._watchdog(schedule=by_name, last_run_at=self.iso(3 * DAY)).group(1), "ok")
+        self.assertEqual(self._watchdog(schedule=by_name, last_run_at=self.iso(12 * DAY)).group(1), "no")
+
+    def test_a_long_planned_rest_is_not_a_delay(self):
+        for expr, rest in (("0 9 1 1 *", 200 * DAY), ("0 9 1-5 * *", 26 * DAY), ("*/15 9-18 * * *", 15 * HOUR),
+                           ("*/15 9-18 * * 1-5", 3 * DAY)):
+            tile = self._watchdog(schedule={"kind": "cron", "expr": expr}, last_run_at=self.iso(rest))
+            self.assertEqual(tile.group(1), "ok", expr)
 
     def test_jobs_that_are_waiting_on_purpose_are_not_overdue(self):
         self.jobs({"id": "1", "name": "one-off", "enabled": True, "schedule": {"kind": "once"},
-                   "next_run_at": self.iso(-40 * DAY)},
+                   "next_run_at": self.iso(2 * DAY)},
                   {"id": "2", "name": "paused", "enabled": False, "schedule": self.EVERY_15, "last_status": "ok",
                    "last_run_at": self.iso(9 * DAY), "next_run_at": self.iso(9 * DAY)},
                   {"id": "3", "name": "on hold", "enabled": True, "schedule": self.EVERY_15, "last_status": "ok",
                    "last_run_at": self.iso(DAY), "next_run_at": self.iso(DAY),
                    "quota_hold_until": self.iso(-2 * DAY)})
-        self.assertNotIn("overdue", text(gen_events.build() + gen_cron.efficiency_card()))
+        self.assertNotIn("overdue", text(gen_events.build()))
+        self.assertIn("Failing or overdue 0", text(gen_cron.efficiency_card()))
 
     def test_a_stopped_scheduler_is_one_message_not_a_wall(self):
         self.jobs(*[{"id": str(i), "name": f"job {i}", "enabled": True, "schedule": self.EVERY_15, "last_status": "ok",
@@ -295,7 +366,7 @@ class FreshnessTests(HomeCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             build.run_collectors(self.cfg)
-        self.assertIn("quota", err.getvalue())
+        self.assertIn("[collector] codex_quota", err.getvalue(), "the log names the collector")
 
 
 HOST = {"dot": "var(--ok)", "gwt": "running", "sync": "-", "sha": "abc", "commit": "abc x"}
@@ -303,12 +374,13 @@ Usage = namedtuple("usage", "total used free")
 
 
 class StatusColourTests(HomeCase):
-    def _overview(self, disk_used=40, gateway="active", load="0.10 0.10 0.10", ram=(40, 100)):
+    def _overview(self, disk_used=40, gateway="active", load="0.10 0.10 0.10", ram=40.0):
         out = self.home / "public"
         gb = 1024 ** 3
         with mock.patch("shutil.disk_usage", return_value=Usage(105 * gb, disk_used * gb, (100 - disk_used) * gb)), \
                 mock.patch.object(sysinfo, "gateway_state", return_value=gateway), \
                 mock.patch.object(sysinfo, "loadavg", return_value=load), \
+                mock.patch.object(sysinfo, "ram", return_value=("x GB", ram)), \
                 mock.patch.object(sysinfo.os, "cpu_count", return_value=4), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.use({"i18n": {"languages": ["en"]}, "views": {"connectors": False, "config_map": False}})
@@ -322,6 +394,10 @@ class StatusColourTests(HomeCase):
     def test_a_full_disk_is_not_green(self):
         for used, cls in ((40, "ok"), (88, "warn"), (97, "no")):
             self.assertEqual(self.tile(self._overview(disk_used=used), "Server disk").group(1), cls, used)
+
+    def test_memory_running_out_is_not_green(self):
+        for share, cls in ((40.0, "ok"), (88.0, "warn"), (97.0, "no"), (None, "na")):
+            self.assertEqual(self.tile(self._overview(ram=share), "Server RAM").group(1), cls, share)
 
     def test_disk_share_is_the_one_df_shows(self):
         """Blocks reserved for root are not free for the agent: used / (used + available)."""
@@ -367,6 +443,17 @@ class RoutingTests(HomeCase):
                                     "last_error_reset_at": self.now + HOUR})
         self.assertIn("A paid model is answering", banner)
         self.assertEqual(self.answering(chain), ["Claude"])
+
+    def test_the_first_key_to_come_back_sets_the_recovery_time(self):
+        later, sooner = ({"last_status": "exhausted", "last_error_code": 429, "last_error_reset_at": self.now + h * HOUR}
+                         for h in (90, 2))
+        banner, _chain = self._pool(later, sooner)
+        self.assertIn(datetime.fromtimestamp(self.now + 2 * HOUR, timezone.utc).strftime("%d.%m %H:%M"), banner)
+
+    def test_times_written_as_text_are_understood(self):
+        """Hermes reads both epoch numbers and ISO strings in the pool; so do we."""
+        for old in ({"last_error_reset_at": self.iso(HOUR)}, {"last_status_at": self.iso(5 * HOUR)}):
+            self.assertEqual(self._pool({"last_status": "exhausted", "last_error_code": 429, **old})[0], "", old)
 
     def test_a_rejected_key_is_not_shown_as_answering(self):
         banner, chain = self._pool({"last_status": "dead", "last_error_code": 401})
@@ -446,9 +533,20 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding="utf-8"), "# mine\nWEEKLY=2.5\nNOTE=$(date)\nNEW=7\n",
                          "a line the owner wrote on the server is left as it is")
 
+    def test_a_new_budget_variable_cannot_break_the_shell_that_reads_it(self):
+        path = self.st.budgets_path()
+        for name in ("PATH", "HOME", "IFS", "LD_PRELOAD", "PYTHONHOME", "BASH_ENV", "HERMES_HOME"):
+            self.assertIsNotNone(self.st.save_budgets({"budget.__newkey": name, "budget.__newval": "0"}), name)
+        self.assertIsNotNone(self.st.save_budgets({"budget.__newkey": "NEW", "budget.__newval": ""}), "no value")
+        self.assertFalse(path.exists() and path.read_text(encoding="utf-8"))
+        self.assertIsNone(self.st.save_budgets({"budget.__newkey": "MY_ALERT_PCT", "budget.__newval": "15"}))
+
     SERVER_ONLY = {"paths.budgets_env": "plug/memory_map.py", "paths.venv_python": "/tmp/x", "paths.node": "/tmp/x",
                    "paths.hermes_home": "/tmp", "paths.out_dir": "/tmp", "memory_map.python": "/tmp/x",
-                   "memory_map.plugin_dir": "plug", "memory_map.store": "other.db"}
+                   "memory_map.plugin_dir": "plug", "memory_map.store": "other.db",
+                   # overwritten by the build; read by it; an option smuggled into `git log`; searched line by line
+                   "paths.history_csv": "auth.json", "paths.config_descriptions": {"en": "auth.json"},
+                   "config_map.truth_ref": "--output=auth.json", "security.log_files": [".env"]}
 
     def test_the_web_form_cannot_choose_what_the_server_runs(self):
         before = self.path.read_text(encoding="utf-8")
@@ -461,6 +559,26 @@ class SettingsPageTests(unittest.TestCase):
             self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), json.loads(before), dotted)
         self.assertNotRegex(self.page(), r'<input(?![^>]*disabled)[^>]*name="paths\.venv_python"',
                             "a field that cannot be saved must not look editable")
+
+    def test_an_upload_stays_in_the_cache_folder(self):
+        """The provider id is typed in the browser and becomes a part of the file name."""
+        outside = self.home / "outside"
+        for bad in ("../outside/x", str(outside / "x")):
+            self.assertIsNone(self.st.save_config_raw(json.dumps(
+                {"providers": {"paid": [{"id": bad, "label": "C", "cost_cache": "cache/c.json"}]}})))
+            self.assertIsNone(self.st.save_csv(b"usage_date_utc,cost_usd\n2026-01-01,1\n", "c.csv"))
+            self.assertFalse(outside.exists(), bad)
+        saved = list((self.home / "cache").glob("*cost_export.csv"))
+        self.assertTrue(saved, "still where the collector looks")
+
+    def test_an_icon_comes_from_the_agent_or_the_engine_only(self):
+        secret = self.home.parent / (self.home.name + "-private.png")
+        secret.write_bytes(b"\x89PNG")
+        self.addCleanup(secret.unlink)
+        render._FAVICON_CACHE.clear()
+        for path in (str(secret), "../" + secret.name):
+            self.assertEqual(render.favicon_link(config.Config({"agent": {"favicon": path}})), "", path)
+        self.assertIn("image/x-icon", render.favicon_link(config.Config({})), "the shipped icon still works")
 
     def test_a_path_set_on_the_server_survives_other_edits(self):
         self.start({"paths": {"venv_python": "/opt/py"}, "memory_map": {"plugin_dir": "plugins/holo"}})
@@ -489,6 +607,9 @@ class SettingsPageTests(unittest.TestCase):
         for field in ("providers.primary.subscription_usd_month", "providers.cost_fresh_days"):
             for value in ("1e999", "nan", "-inf"):
                 self.assertIsNotNone(self.st.save_settings({field: value}), (field, value))
+        for raw in ('{"timezone": {"offset_hours": 1e999}}',
+                    '{"providers": {"paid": [{"id": "a", "in_per_m": 1%s}]}}' % ("0" * 400)):
+            self.assertIn("must be", self.st.save_config_raw(raw) or "", "raw editor")
         self.assertEqual(self.path.read_text(encoding="utf-8"), before)
 
 

@@ -172,6 +172,10 @@ def weekly_ticks(expr: str) -> float:
     if len(parts) < 5:
         return 0.0
     mn, hr, dom, _mon, dow = parts[:5]
+    # Hermes takes names of weekdays too; Sunday closes a range (FRI-SUN) as 7
+    dow = re.sub(r"-SUN", "-7", dow, flags=re.IGNORECASE)
+    for i, name in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")):
+        dow = re.sub(name, str(i), dow, flags=re.IGNORECASE)
     per_day = _field_count(mn, 0, 59) * _field_count(hr, 0, 23)
     if dom != "*":
         return per_day * _field_count(dom, 1, 31) / 4.35
@@ -212,10 +216,18 @@ def overdue(job: dict, now: float | None = None) -> float | None:
     last, per_week = parse_ts(job.get("last_run_at")), schedule_weekly_ticks(sch)
     if last is None or not per_week:
         return None
-    # No stored next run: allow three average gaps, so a weekday job may rest over a weekend.
+    # No stored next run: allow three average gaps, and never less than the rest the schedule
+    # itself plans — the night of "every 15 min, 9 to 18", the weekend of a weekday job. Runs
+    # bound to a date have gaps too uneven for an average to say anything.
+    rest = 0
+    if sch.get("kind") == "cron":
+        _mn, hr, dom, mon, dow = str(sch.get("expr", "")).split()[:5]
+        if (dom, mon) != ("*", "*"):
+            return None
+        rest = 8 * 86400 if dow != "*" else 2 * 86400 if not re.fullmatch(r"\*(/\d+)?", hr) else 0
     gap = 7 * 86400 / per_week
     late = now - last
-    return late - gap if late > max(OVERDUE_GRACE_S, 3 * gap) else None
+    return late - gap if late > max(OVERDUE_GRACE_S, 3 * gap, rest) else None
 
 
 def cron_db_stats() -> tuple[int, int]:
@@ -247,20 +259,22 @@ def efficiency_card() -> str:
     failed = [j for j in enabled if j.get("last_status") and j.get("last_status") != "ok"]
     noop_week = sum(schedule_weekly_ticks(j.get("schedule") or {}) for j in script_only)
     once_queue = [j for j in enabled if (j.get("schedule") or {}).get("kind") == "once"]
+    late = {id(j): s for j in enabled for s in [overdue(j)] if s is not None}
+    broken = [j for j in enabled if j in failed or id(j) in late]
     sess7, tok7 = cron_db_stats()
     mrow = ('<div class="umrow">' + um(_("Jobs enabled"), len(enabled)) + um(_("Script-only · no LLM"), len(script_only))
-            + um(_("LLM jobs · with a model"), len(llm)) + um(_("Failing now"), len(failed)) + '</div>')
+            + um(_("LLM jobs · with a model"), len(llm)) + um(_("Failing or overdue"), len(broken)) + '</div>')
     mrow2 = ('<div class="umrow">' + um(_("≈ runs/week without LLM"), f"{noop_week:.0f}")
              + um(_("LLM cron sessions · 7d"), "—" if sess7 < 0 else str(sess7))
              + um(_("Cron input · 7d"), "—" if tok7 < 0 else fmt_tok(tok7)) + um(_("Jobs with precheck"), len(precheck)) + '</div>')
-    late = [(j, s) for j in enabled for s in [overdue(j)] if s is not None]
-    if failed or late:
-        items = "".join(
-            f'<li><b>{esc(j.get("name", ""))}</b> — {esc(j.get("last_status"))}'
-            f'{(" · " + esc(str(j.get("last_error"))[:100])) if j.get("last_error") else ""}</li>' for j in failed)
-        items += "".join(f'<li><b>{esc(j.get("name", ""))}</b> — {esc(_("overdue by {t}").format(t=duration(s)))}</li>'
-                         for j, s in late)
-        status_html = f'<div class="algo" style="margin-top:14px">⚠️ {_("Failing jobs")}:<ul style="margin-top:6px">{items}</ul></div>'
+    if broken:
+        items = ""
+        for j in broken:
+            what = [_("overdue by {t}").format(t=duration(late[id(j)]))] if id(j) in late else []
+            if j in failed:
+                what += [str(j.get("last_status"))] + ([str(j["last_error"])[:100]] if j.get("last_error") else [])
+            items += f'<li><b>{esc(j.get("name", ""))}</b> — {esc(" · ".join(what))}</li>'
+        status_html = f'<div class="algo" style="margin-top:14px">⚠️ {_("Failing or overdue jobs")}:<ul style="margin-top:6px">{items}</ul></div>'
     else:
         status_html = (f'<div class="algo" style="margin-top:14px">🟢 {_("All enabled jobs report <b>ok</b>.")} '
                        + _("Economy: <b>{n}</b> runs a week (watchdogs, reminders, context logs) are executed by scripts <b>without a single LLM call</b>; precheck jobs wake the model only when there is real work. Tokens are spent by {m} analytical jobs").format(n=f"{noop_week:.0f}", m=len(llm))
@@ -274,7 +288,7 @@ JOB_SQL = """
            coalesce(sum(input_tokens),0) inp,
            coalesce(sum(output_tokens),0) outr,
            coalesce(sum(cache_read_tokens),0) cache,
-           count(DISTINCT CASE WHEN {paid} THEN id END) paid
+           count(DISTINCT CASE WHEN NOT helper AND {paid} THEN id END) paid
     FROM (SELECT s.*, CASE
             -- before Hermes 0.22.1 the session id is `cron_<job id>_<timestamp>`; cut
             -- between the first and the second underscore instead of assuming a fixed id
