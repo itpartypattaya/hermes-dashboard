@@ -29,6 +29,7 @@
       "en": "dashboard/config-descriptions.en.json"
     },
     "history_csv": "cache/dashboard-history.csv",
+    "gateway_unit": "hermes-gateway",
     "settings_url": "settings/"
   },
   "i18n": {

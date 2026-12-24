@@ -11,8 +11,10 @@ import json
 import re
 import sqlite3
 import subprocess
+import time
 
-from .common import active, db_path, esc, fmt_tok, is_free_row, jobs_path, paid, primary_id, sec
+from .common import (active, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary_id,
+                     sec, usage_from)
 from .config import current
 from .i18n import _, lang
 
@@ -170,6 +172,10 @@ def weekly_ticks(expr: str) -> float:
     if len(parts) < 5:
         return 0.0
     mn, hr, dom, _mon, dow = parts[:5]
+    # Hermes takes names of weekdays too; Sunday closes a range (FRI-SUN) as 7
+    dow = re.sub(r"-SUN", "-7", dow, flags=re.IGNORECASE)
+    for i, name in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")):
+        dow = re.sub(name, str(i), dow, flags=re.IGNORECASE)
     per_day = _field_count(mn, 0, 59) * _field_count(hr, 0, 23)
     if dom != "*":
         return per_day * _field_count(dom, 1, 31) / 4.35
@@ -187,12 +193,49 @@ def schedule_weekly_ticks(sch: dict) -> float:
     return 0.0
 
 
+# Schedulers tick once a minute and the page is rebuilt every half hour or so: a
+# job an hour behind its own schedule did not just miss a tick.
+OVERDUE_GRACE_S = 3600
+
+
+def overdue(job: dict, now: float | None = None) -> float | None:
+    """Seconds an enabled recurring job is behind its schedule, or None when it is not.
+
+    `last_status: ok` says how the last run went, not that runs still happen: a
+    scheduler that stopped a week ago leaves every job "ok" for ever.
+    """
+    now = time.time() if now is None else now
+    sch = job.get("schedule") or {}
+    if not job.get("enabled", True) or sch.get("kind") not in ("cron", "interval"):
+        return None
+    if (parse_ts(job.get("quota_hold_until")) or 0) > now:
+        return None                       # held by Hermes until the quota is back
+    due = parse_ts(job.get("next_run_at"))
+    if due is not None:
+        return now - due if now - due > OVERDUE_GRACE_S else None
+    last, per_week = parse_ts(job.get("last_run_at")), schedule_weekly_ticks(sch)
+    if last is None or not per_week:
+        return None
+    # No stored next run: allow three average gaps, and never less than the rest the schedule
+    # itself plans — the night of "every 15 min, 9 to 18", the weekend of a weekday job. Runs
+    # bound to a date have gaps too uneven for an average to say anything.
+    rest = 0
+    if sch.get("kind") == "cron":
+        _mn, hr, dom, mon, dow = str(sch.get("expr", "")).split()[:5]
+        if (dom, mon) != ("*", "*"):
+            return None
+        rest = 8 * 86400 if dow != "*" else 2 * 86400 if not re.fullmatch(r"\*(/\d+)?", hr) else 0
+    gap = 7 * 86400 / per_week
+    late = now - last
+    return late - gap if late > max(OVERDUE_GRACE_S, 3 * gap, rest) else None
+
+
 def cron_db_stats() -> tuple[int, int]:
     if not db_path().is_file():
         return -1, -1
     try:
         with sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True) as db:
-            row = db.execute("SELECT count(*), coalesce(sum(input_tokens),0) FROM sessions "
+            row = db.execute("SELECT count(DISTINCT id), coalesce(sum(input_tokens),0) FROM " + usage_from() + " "
                              "WHERE source='cron' AND " + active() + " "
                              "AND started_at >= strftime('%s','now','-7 days')").fetchone()
             return int(row[0]), int(row[1])
@@ -216,17 +259,22 @@ def efficiency_card() -> str:
     failed = [j for j in enabled if j.get("last_status") and j.get("last_status") != "ok"]
     noop_week = sum(schedule_weekly_ticks(j.get("schedule") or {}) for j in script_only)
     once_queue = [j for j in enabled if (j.get("schedule") or {}).get("kind") == "once"]
+    late = {id(j): s for j in enabled for s in [overdue(j)] if s is not None}
+    broken = [j for j in enabled if j in failed or id(j) in late]
     sess7, tok7 = cron_db_stats()
     mrow = ('<div class="umrow">' + um(_("Jobs enabled"), len(enabled)) + um(_("Script-only · no LLM"), len(script_only))
-            + um(_("LLM jobs · with a model"), len(llm)) + um(_("Failing now"), len(failed)) + '</div>')
+            + um(_("LLM jobs · with a model"), len(llm)) + um(_("Failing or overdue"), len(broken)) + '</div>')
     mrow2 = ('<div class="umrow">' + um(_("≈ runs/week without LLM"), f"{noop_week:.0f}")
              + um(_("LLM cron sessions · 7d"), "—" if sess7 < 0 else str(sess7))
              + um(_("Cron input · 7d"), "—" if tok7 < 0 else fmt_tok(tok7)) + um(_("Jobs with precheck"), len(precheck)) + '</div>')
-    if failed:
-        items = "".join(
-            f'<li><b>{esc(j.get("name", ""))}</b> — {esc(j.get("last_status"))}'
-            f'{(" · " + esc(str(j.get("last_error"))[:100])) if j.get("last_error") else ""}</li>' for j in failed)
-        status_html = f'<div class="algo" style="margin-top:14px">⚠️ {_("Failing jobs")}:<ul style="margin-top:6px">{items}</ul></div>'
+    if broken:
+        items = ""
+        for j in broken:
+            what = [_("overdue by {t}").format(t=duration(late[id(j)]))] if id(j) in late else []
+            if j in failed:
+                what += [str(j.get("last_status"))] + ([str(j["last_error"])[:100]] if j.get("last_error") else [])
+            items += f'<li><b>{esc(j.get("name", ""))}</b> — {esc(" · ".join(what))}</li>'
+        status_html = f'<div class="algo" style="margin-top:14px">⚠️ {_("Failing or overdue jobs")}:<ul style="margin-top:6px">{items}</ul></div>'
     else:
         status_html = (f'<div class="algo" style="margin-top:14px">🟢 {_("All enabled jobs report <b>ok</b>.")} '
                        + _("Economy: <b>{n}</b> runs a week (watchdogs, reminders, context logs) are executed by scripts <b>without a single LLM call</b>; precheck jobs wake the model only when there is real work. Tokens are spent by {m} analytical jobs").format(n=f"{noop_week:.0f}", m=len(llm))
@@ -236,11 +284,11 @@ def efficiency_card() -> str:
 
 
 JOB_SQL = """
-    SELECT job, count(*) sess,
+    SELECT job, count(DISTINCT id) sess,
            coalesce(sum(input_tokens),0) inp,
-           coalesce(sum(output_tokens+reasoning_tokens),0) outr,
+           coalesce(sum(output_tokens),0) outr,
            coalesce(sum(cache_read_tokens),0) cache,
-           sum(CASE WHEN {paid} THEN 1 ELSE 0 END) paid
+           count(DISTINCT CASE WHEN NOT helper AND {paid} THEN id END) paid
     FROM (SELECT s.*, CASE
             -- before Hermes 0.22.1 the session id is `cron_<job id>_<timestamp>`; cut
             -- between the first and the second underscore instead of assuming a fixed id
@@ -248,7 +296,7 @@ JOB_SQL = """
             -- renders as «deleted job»
             WHEN s.id LIKE 'cron\\_%' ESCAPE '\\' THEN substr(s.id, 6, instr(substr(s.id, 6), '_') - 1)
             ELSE {admitted} END job
-          FROM sessions s
+          FROM {usage} s
           WHERE s.source='cron'
             -- a cron session that never called the model spent nothing: counting it
             -- here inflates «sess» and can mark an unbilled row as paid
@@ -280,7 +328,7 @@ def job_telemetry_card() -> str:
             # an older state.db has no admissions table: its sessions carry the job in their id
             admissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_admissions'"
                                     ).fetchone()
-            sql = JOB_SQL.format(paid=paid(), admitted=ADMITTED_JOB if admissions else "NULL")
+            sql = JOB_SQL.format(paid=paid(), usage=usage_from(), admitted=ADMITTED_JOB if admissions else "NULL")
             r30 = {r["job"]: dict(r) for r in db.execute(sql, ("-30 days",))}
             r7 = {r["job"]: dict(r) for r in db.execute(sql, ("-7 days",))}
     except sqlite3.Error:
@@ -304,7 +352,7 @@ def job_telemetry_card() -> str:
                  f'<td>{fmt_tok(sum(r["inp"] for r in rest))}</td><td>{fmt_tok(sum(r["outr"] for r in rest))}</td>'
                  f'<td class="muted">{fmt_tok(sum(r["cache"] for r in rest))}</td></tr>')
     head = (f'<tr><th>{_("Job")}</th><th>{_("Sessions · 30d")}</th><th>{_("Input · 7d")}</th>'
-            f'<th>{_("Input · 30d")}</th><th>{_("Out+reas · 30d")}</th><th>{_("Cache · 30d")}</th></tr>')
+            f'<th>{_("Input · 30d")}</th><th>{_("Output · 30d")}</th><th>{_("Cache · 30d")}</th></tr>')
     return ('<div class="card full" style="margin-top:15px"><div class="uhead"><h3>' + _("LLM job telemetry · who spends tokens") + '</h3>'
             f'<span class="pill p-avail">{_("state.db · by job id")}</span></div>'
             f'<table class="jtab">{head}{body}</table>'

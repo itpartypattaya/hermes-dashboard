@@ -64,6 +64,11 @@ def _atomic_json(target: Path, payload) -> None:
         raise
 
 
+def _say(why: str) -> None:
+    """Why the page keeps showing the previous snapshot. stderr: stdout belongs to --alert."""
+    print(f"[codex_quota] no new quota snapshot: {why}", file=sys.stderr)
+
+
 def _fetch_snapshot():
     """Live snapshot of Codex limits, or None (fail-open)."""
     sys.path.insert(0, str(HOME / "hermes-agent"))
@@ -79,12 +84,17 @@ def _fetch_snapshot():
             if exc.name != "hermes_bootstrap":
                 raise
         from agent.account_usage import fetch_account_usage
-    except Exception:
+    except Exception as e:  # noqa: BLE001 — fail-open, but not silent
+        _say(f"cannot use the Hermes core in {HOME / 'hermes-agent'} ({type(e).__name__})")
         return None
     try:
-        return fetch_account_usage(PROVIDER)
-    except Exception:
+        snap = fetch_account_usage(PROVIDER)
+    except Exception as e:  # noqa: BLE001 — the type only: a provider error can quote a key
+        _say(f"the provider did not answer ({type(e).__name__})")
         return None
+    if snap is None or not getattr(snap, "windows", None):
+        _say("the core returned no limits (no usable key, for example during a cooldown, or a failed request)")
+    return snap
 
 
 def _snapshot_to_dict(snap) -> dict | None:

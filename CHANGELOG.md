@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+**Money follows the model that answered.** Hermes names one provider per conversation on the `sessions` row, the
+one of its first call, so a chat that fell over to a paid model half way was counted as free. Tokens, cost,
+fallbacks, the event feed, the banner and the cron table now read `session_model_usage`, as the core's own
+analytics do; conversations it has no rows for still come from `sessions`. Helper calls (titles, pictures,
+review) are counted as money and are not a fallback. The core's price is kept for every row that has one, the
+tariff fills in only the rest, and sessions without a model call are no longer "deliberate" paid work. A fallback
+counts on the day it happened, even in a chat that fell back before; tokens and money of a long chat count on the
+day it first used the model, because Hermes keeps no split by day.
+
+**Reasoning is a part of the output.** It was added on top of it: "Processed", "Covered by subscription", the
+daily chart, tokens by chat and the cron table were too high by the reasoning tokens.
+
+**Old data says it is old.** The quota card prints the age of its snapshot, counts the time left from the reset
+itself and shows no remainder for a window that has reset since. Billing data ages when the page is built, not
+when the collector last ran. Cron jobs and watchdogs behind their schedule are overdue: red tile, one row in the
+feed, no "No incidents", and the counter of the cron card includes them. A collector that got nothing now tells the log why.
+
+**Tiles can be something other than green.** Gateway, load, disk and RAM have thresholds (disk and RAM 85/95%,
+load 1.0/2.0 per core) and no colour without a reading. The disk is the one the agent lives on, and its share is
+the one `df` prints.
+
+**The banner and the routing chain agree.** One rule decides whether the primary can answer: a reset that has
+passed is not an outage, a rejected key is not "answering now", one usable key of the pool is enough.
+
+**The settings page is no longer a shell.** `budgets.env` takes only numbers from the browser (cron wrappers
+`source` it) and no name the shell itself uses; the programs the build runs, the files it writes, the git ref of
+the Config view and the logs it searches change only on the server; an upload cannot leave `cache/`; the favicon
+has to be an image of the agent or the engine; error messages are escaped. *If you set any of those from the
+browser, edit `dashboard.json` on the server instead.* Also fixed: tables of providers, watchdogs and people were squeezed into two columns; saving behind the
+documented proxy left the page and lost the message; saving "Paths" blanked the gateway unit; `1e999` and `nan`
+passed as numbers.
+
 ## v0.8.2 — 2026-11-03
 
 **Per-job telemetry works again on Hermes 0.22.1+.** Since 0.22.1 Hermes runs an LLM cron job in a session

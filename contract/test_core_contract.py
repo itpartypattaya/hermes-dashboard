@@ -242,7 +242,7 @@ class CoreWrittenHome(unittest.TestCase):
         self.assertEqual(gen_cron.cron_db_stats(), (1, FRESH * self.cron_calls))
         card = gen_cron.efficiency_card()
         for label, value in (("Jobs enabled", 3), ("Script-only · no LLM", 2), ("LLM jobs · with a model", 1),
-                             ("Failing now", 1), ("LLM cron sessions · 7d", 1)):
+                             ("Failing or overdue", 1), ("LLM cron sessions · 7d", 1)):
             self.assertRegex(card, rf'<div class="uml">{re.escape(label)}</div><div class="umv">{value}</div>')
         self.assertRegex(card, rf"<b>broken watchdog</b> — error · [^<]*{FAIL_ERROR}")
 

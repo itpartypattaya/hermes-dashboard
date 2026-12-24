@@ -57,14 +57,21 @@ def favicon_link(cfg: Config) -> str:
         return _FAVICON_CACHE[rel]
     cands = [cfg.path_in_home(rel), ASSETS.parent / rel]
     out = ""
+    # The file is copied into every page, so it has to be a picture: pointed at
+    # `.env`, this setting used to publish the agent's keys to whoever reads them.
+    mime = _MIME.get(Path(rel).suffix.lower())
+    if mime is None:
+        return ""
     for p in cands:
+        # nothing outside the two documented places, whatever the setting says
+        if not any(root in p.resolve().parents for root in (cfg.home.resolve(), ASSETS.parent.resolve())):
+            continue
         try:
             raw = Path(p).read_bytes()
         except OSError:
             continue
         if len(raw) > 200_000:      # a huge icon on every page is a bug, not a design
             break
-        mime = _MIME.get(Path(p).suffix.lower(), "application/octet-stream")
         out = ('<link rel="icon" type="' + mime + '" href="data:' + mime + ";base64,"
                + base64.b64encode(raw).decode("ascii") + '">')
         break
@@ -183,6 +190,7 @@ def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, syn
         cls = ' class="cur"' if current_page == "connectors" else ""
         conn = link_prefix + page_name(lang, cfg, "connectors")
         nav += f'<a{cls} href="{conn}">{ICONS["map"]}{esc(_("Capability map"))}</a>'
+    pulse = "pip on" if gw_dot == "var(--ok)" else "pip"
     settings = cfg.get("paths.settings_url", "")
     if current_page == "settings":
         nav += f'<a class="cur" href="./">{ICONS["set"]}{esc(_("Settings"))}</a>'
@@ -195,11 +203,11 @@ def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, syn
         + lang_switch(cfg, lang, current_page, link_prefix)
         + f'<nav>{nav}</nav>'
         '<div class="foot">'
-        f'<span class="health"><span class="pip on" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></span>'
+        f'<span class="health"><span class="{pulse}" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></span>'
         f'<span class="health"><span class="pip info"></span><b>{esc(_("Sync"))} {esc(sync)}</b></span>'
         f'<span class="health" title="{esc(commit_full)}"><span class="pip off"></span><b>{esc(_("Commit"))} {esc(sha)}</b></span>'
         '</div>'
-        f'<div class="health" id="railHealth"><span class="pip on" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></div>'
+        f'<div class="health" id="railHealth"><span class="{pulse}" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></div>'
         '</aside>'
     )
 

@@ -265,6 +265,8 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lime);z-index:2}
 .kpi.ok::before{background:var(--lime)}.kpi.warn::before{background:var(--amber)}
 .kpi.info::before{background:var(--cyan)}.kpi.no::before{background:var(--red)}
+/* no reading: a plain tile is green, and green would claim health */
+.kpi.na::before{background:var(--flow-dim)}
 .kpi .l{position:relative;z-index:2;font-family:var(--f-num);font-size:8.5px;color:var(--ink3);font-weight:500;
   letter-spacing:.13em;text-transform:uppercase;display:flex;align-items:center;gap:6px}
 .kpi .v{position:relative;z-index:2;font-family:var(--f-dis);font-size:22px;font-weight:700;letter-spacing:-.055em;

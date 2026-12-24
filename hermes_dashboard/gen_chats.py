@@ -27,7 +27,7 @@ def build() -> str:
                 "SELECT coalesce(chat_id,'') cid, coalesce(chat_type,'') ctype, "
                 "coalesce(display_name,'') dn, coalesce(source,'') src, count(*) sess, "
                 "coalesce(sum(api_call_count),0) calls, "
-                "coalesce(sum(input_tokens+output_tokens+reasoning_tokens),0) tok "
+                "coalesce(sum(input_tokens+output_tokens),0) tok "
                 "FROM sessions WHERE source NOT IN ('cron','cli','subagent','tool','tui') AND " + active() +
                 " AND started_at>=strftime('%s','now','-30 days') "
                 "GROUP BY cid, ctype, dn, src ORDER BY calls DESC"
@@ -58,7 +58,7 @@ def build() -> str:
         f'<div class="card"><div class="uhead"><h3>{_("Requests by chat · 30 days")}</h3>'
         f'<span class="pill p-ok">{_("state.db · exact")}</span></div>'
         + bars
-        + f'<div class="cxpt" style="margin-top:13px">{_("Tokens · in+out+reasoning · top 4")}</div>'
+        + f'<div class="cxpt" style="margin-top:13px">{_("Tokens · in+out · top 4")}</div>'
         + metrics([(label(r), fmt_tok(r["tok"])) for r in top[:4]])
         + f'<div class="algo" style="margin-top:12px">'
         + _("Model requests from chats over 30 days, by chat ({c} requests in {s} sessions with a model call). Counted by chat_id in state.db; sessions without a single model call (watching groups) are excluded. People inside groups are not distinguished — a session belongs to a thread.").format(c=total_calls, s=total_sess)
