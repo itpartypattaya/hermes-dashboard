@@ -15,7 +15,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from .common import (connect_ro, duration, esc, fallback, home, paid_label, parse_ts, tz, tz_label,
+from .common import (connect_ro, duration, esc, fallback, home, paid_label, parse_ts, primary, reserves_stated, tz, tz_label,
                      usage_from)
 from .config import current
 from .gen_cron import failed_status, job_problems, overdue, read_jobs, strip_name, undelivered_text
@@ -70,18 +70,20 @@ def fallback_events() -> list[dict]:
     try:
         with db:
             rows = db.execute(
-                "SELECT last_seen, billing_provider, model FROM " + usage_from(helpers=False) + " WHERE " + fallback() +
+                "SELECT last_seen, billing_provider, model, base_url FROM " + usage_from(helpers=False) + " WHERE " + fallback() +
                 " AND last_seen >= strftime('%s','now','-7 days') ORDER BY last_seen DESC LIMIT 4"
             ).fetchall()
     except sqlite3.Error:
         return out
     finally:
         db.close()
-    prim = current().get("providers.primary.label", "primary")
-    for seen, prov, model in rows:
+    prim = primary()["label"]
+    # that a reserve is paid is said only by dashboard.json
+    said = (_("{p} was unavailable — a session went to the paid fallback <b>{f}</b>") if reserves_stated() else
+            _("{p} did not answer — a session went to the reserve model <b>{f}</b>"))
+    for seen, prov, model, url in rows:
         out.append(ev(float(seen), "var(--part)",
-                      _("{p} was unavailable — a session went to the paid fallback <b>{f}</b>").format(
-                          p=esc(prim), f=esc(paid_label(prov, model)))))
+                      said.format(p=esc(prim), f=esc(paid_label(prov, model, url=url)))))
     return out
 
 

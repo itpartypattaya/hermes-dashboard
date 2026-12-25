@@ -465,6 +465,11 @@ def _orow(cells: str) -> str:
     return '<div class="orow">' + cells + _delbtn() + '</div>'
 
 
+def _rc(label: str) -> str:
+    """Opens a cell. A phone has no heads above the columns, there the cell shows `label` itself (style.css)."""
+    return '<div class="rc" data-label="' + esc(label) + '">'
+
+
 def _rowset(path: str, present_key: str, grid: str, head: str, rows: str, tmpl: str,
             next_i: int, add_label: str) -> str:
     hidden = '<input type="hidden" name="' + esc(path) + "." + esc(present_key) + '.__present" value="1">'
@@ -485,27 +490,27 @@ def _objects(path: str, f: dict, cur, langs: list[str]) -> str:
         cells = ""
         for sub in item:
             name = path + "." + sub["key"] + "." + str(i)
-            cells += '<div class="rc">' + _sub_control(name, sub, (obj or {}).get(sub["key"]), langs) + "</div>"
+            cells += _rc(_(sub["label"])) + _sub_control(name, sub, (obj or {}).get(sub["key"]), langs) + "</div>"
         rows += _orow(cells)
     tmpl_cells = ""
     for sub in item:
-        tmpl_cells += ('<div class="rc">'
+        tmpl_cells += (_rc(_(sub["label"]))
                        + _sub_control(path + "." + sub["key"] + ".__I__", sub, "", langs) + "</div>")
     return _rowset(path, item[0]["key"], grid, head, rows, _orow(tmpl_cells), len(values),
                    _(f.get("add_label", "Add row")))
 
 
 def _map(path: str, f: dict, cur, _langs) -> str:
-    head = ("<span>" + esc(_(f.get("key_label", "Key"))) + "</span><span>"
-            + esc(_(f.get("val_label", "Value"))) + "</span><span></span>")
+    key_label, val_label = _(f.get("key_label", "Key")), _(f.get("val_label", "Value"))
+    head = "<span>" + esc(key_label) + "</span><span>" + esc(val_label) + "</span><span></span>"
     items = list(cur.items()) if isinstance(cur, dict) else []
     rows = ""
     for i, (k, v) in enumerate(items):
-        cells = ('<div class="rc">' + _input(path + ".__k." + str(i), k) + "</div>"
-                 + '<div class="rc">' + _input(path + ".__v." + str(i), v) + "</div>")
+        cells = (_rc(key_label) + _input(path + ".__k." + str(i), k) + "</div>"
+                 + _rc(val_label) + _input(path + ".__v." + str(i), v) + "</div>")
         rows += _orow(cells)
-    tmpl_cells = ('<div class="rc">' + _input(path + ".__k.__I__", "") + "</div>"
-                  + '<div class="rc">' + _input(path + ".__v.__I__", "") + "</div>")
+    tmpl_cells = (_rc(key_label) + _input(path + ".__k.__I__", "") + "</div>"
+                  + _rc(val_label) + _input(path + ".__v.__I__", "") + "</div>")
     return _rowset(path, "__k", "1fr 1.4fr", head, rows, _orow(tmpl_cells), len(items),
                    _(f.get("add_label", "Add row")))
 

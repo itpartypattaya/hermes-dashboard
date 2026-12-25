@@ -10,8 +10,7 @@ import time
 from datetime import datetime
 
 from . import gen_helpers, gen_usage
-from .common import active, esc, fmt_usd, is_free_row, num, primary_id, scalar, sql_str, tz, usage_from, yaml_get
-from .config import current
+from .common import active, esc, fmt_usd, is_free_row, num, primary, primary_id, scalar, sql_str, tz, usage_from, yaml_get
 from .gen_cron import read_jobs
 from .gen_skill_use import SMALL
 from .gen_tool_failures import WINDOW_DAYS, kind_label
@@ -60,7 +59,7 @@ def _helpers(rows: list[dict]) -> dict | None:
     part = sorted(tasks[task], key=lambda r: -r["usd"])
     return {"task": task, "usd": usd, "models": list(dict.fromkeys(r["model"] for r in part)),
             "setting": part[0]["setting"], "pinned": part[0]["pinned"], "more": len(costly) - 1,
-            "subscription": bool(primary_id()) and current().get("providers.primary.billing", "subscription") == "subscription"}
+            "subscription": primary()["billing"] == "subscription"}
 
 
 def _tools(rows: list[dict]) -> dict | None:
@@ -112,46 +111,52 @@ def _tool_action(kind: str) -> str:
             "timeout": _("Raise <code>terminal.timeout</code> or have long commands run in the background")}[kind]
 
 
-def _words(i: dict) -> tuple[str, str]:
-    """(what to do, why and how), ready HTML."""
+def _words(i: dict) -> tuple[str, str, str, str]:
+    """(the problem, its numbers, what to do, how), ready HTML."""
     if i["rule"] == "quota":
         window, reset = esc(_(i["window"])), _moment(i["reset"])
         why = (_("At its last pace the quota ({w}) should have run out by now; it resets on {r}.").format(w=window, r=reset)
                if i["runs_out"] <= time.time() else
                _("At this pace the quota ({w}) ends on {t}, and it resets on {r}.").format(w=window, t=_moment(i["runs_out"]), r=reset))
-        return (_("Move heavy scheduled jobs past the quota reset"),
-                why + " " + _("Scheduled jobs take {p}% of its tokens over 7 days (jobs: {n}). Another way is a model outside the subscription for all of them, <code>cron.model</code> with <code>cron.model_provider</code>, but that is paid separately.").format(
-                    p=i["share"], n=i["jobs"]))
+        return (_("The quota will not last until its reset"),
+                why + " " + _("Scheduled jobs take {p}% of its tokens over 7 days (jobs: {n}).").format(p=i["share"], n=i["jobs"]),
+                _("Move heavy scheduled jobs past the quota reset"),
+                _("Another way is a model outside the subscription for all of them, <code>cron.model</code> with <code>cron.model_provider</code>, but that is paid separately."))
     if i["rule"] == "helpers":
         why = _("{usd} in 30 days on {model}.").format(usd="≈" + fmt_usd(i["usd"]),
                                                        model=esc(", ".join(m or _("model not named") for m in i["models"])))
-        if i["task"] == "image_generation":
-            why += " " + _("The setting is <code>{s}</code>.").format(s=esc(i["setting"]))
-        else:
-            block = i["setting"].rpartition(".")[0]
-            why += " " + _("The settings are <code>{b}.provider</code> and <code>{b}.model</code>.").format(b=esc(block))
-            if i["pinned"] and i["subscription"]:
-                why += " " + _("If you clear them, the main model does it within the subscription, as long as it is able to.")
-            elif i["pinned"] is False:
-                why += " " + _("They are empty now, so the task goes to whichever model is available.")
         if i["more"]:
             why += " " + _("Other tasks above {usd}: {n}.").format(usd=fmt_usd(HELPER_USD), n=i["more"])
-        return _("Pick a cheaper model for the task “{task}”").format(task=esc(gen_helpers.task_words(i["task"])[0])), why
+        if i["task"] == "image_generation":
+            how = _("The setting is <code>{s}</code>.").format(s=esc(i["setting"]))
+        else:
+            block = i["setting"].rpartition(".")[0]
+            how = _("The settings are <code>{b}.provider</code> and <code>{b}.model</code>.").format(b=esc(block))
+            if i["pinned"] and i["subscription"]:
+                how += " " + _("If you clear them, the main model does it within the subscription, as long as it is able to.")
+            elif i["pinned"] is False:
+                how += " " + _("They are empty now, so the task goes to whichever model is available.")
+        task = esc(gen_helpers.task_words(i["task"])[0])
+        return (_("A background task costs money: “{task}”").format(task=task), why,
+                _("Pick a cheaper model for the task “{task}”").format(task=task), how)
     if i["rule"] == "tools":
         why = _("{tool}: “{kind}”. Calls that ended this way over {d} days: {n} of {m}.").format(
             tool=esc(gen_usage.pretty_tool(i["tool"])), kind=esc(kind_label(i["kind"])), d=WINDOW_DAYS, n=i["count"], m=i["calls"])
         if i["more"]:
             why += " " + _("Other failures you can fix: {n}.").format(n=i["more"])
-        return _tool_action(i["kind"]), why
+        return _("A tool keeps failing"), why, _tool_action(i["kind"]), ""
     if i["rule"] == "turns":
         since = " " + _("since {t}").format(t=_moment(i["since"])) if i["since"] is not None else ""
         now = " " + _("(now {n})").format(n=i["cap"]) if i["cap"] else ""
-        return (_("Raise the step limit or split big tasks"),
-                _("Answers cut off by the step limit{since}: {n} of {m}. The setting is <code>agent.max_turns</code>{now}; an answer with more steps costs more.").format(
-                    since=since, n=i["limit"], m=i["turns"], now=now))
-    return (_("Switch off the skills nobody opens"),
-            _("There are {n} of them out of {m}, and they take about {t} tokens of every request. Run <code>hermes skills config</code> on the server or list them in <code>skills.disabled</code>; nothing is deleted.").format(
-                n=i["unused"], m=i["total"], t=num(i["tokens"])))
+        return (_("Big tasks stop half way"),
+                _("Answers cut off by the step limit{since}: {n} of {m}.").format(since=since, n=i["limit"], m=i["turns"]),
+                _("Raise the step limit or split big tasks"),
+                _("The setting is <code>agent.max_turns</code>{now}; an answer with more steps costs more.").format(now=now))
+    return (_("The agent carries skills it does not open"),
+            _("There are {n} of them out of {m}, and they take about {t} tokens of every request.").format(
+                n=i["unused"], m=i["total"], t=num(i["tokens"])),
+            _("Switch off the skills nobody opens"),
+            _("Run <code>hermes skills config</code> on the server or list them in <code>skills.disabled</code>; nothing is deleted."))
 
 
 def _name(rule: str) -> str:
@@ -163,9 +168,10 @@ def card(data: dict) -> str:
     items, blind = data["items"], data["blind"]
     rows = ""
     for i in items[:SHOWN]:
-        action, why = _words(i)
+        problem, why, action, how = _words(i)
         rows += (f'<a class="att" href="#cost" data-go="cost" data-at="{CARDS[i["rule"]]}">'
-                 f'<span class="edot" style="background:var(--part)"></span><span class="att-t"><b>{action}.</b> {why}</span>'
+                 f'<span class="edot" style="background:var(--part)"></span><span class="att-t"><b>{problem}</b>'
+                 f'<span class="ev">{why}</span><span class="do"><em>{esc(_("Do"))}</em>{action}{"." if how else ""} {how}</span></span>'
                  f'<span class="att-go">{esc(_("details"))} →</span></a>')
     if len(items) > SHOWN:
         rows += ('<div class="att att-more">' + esc(_("…and {n} more").format(n=len(items) - SHOWN) + ": "

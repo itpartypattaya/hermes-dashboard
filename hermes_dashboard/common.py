@@ -12,18 +12,26 @@ Session classification (fragments for `WHERE` on `sessions`):
                model name, and "gemini + gpt-x" must not count as paid.
   fallback() — paid AND source in providers.fallback_sources: a *forced* fallback.
                CLI runs on a paid key are deliberate, not an incident.
+
+What dashboard.json leaves empty is taken from config.yaml and from what Hermes recorded:
+primary() and reserves() are the one place that knows both. dashboard.json wins.
 """
 from __future__ import annotations
 
+import functools
+import ipaddress
+import math
 import os
+import re
 import sqlite3
 import tempfile
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .config import Config, current
-from .i18n import _
+from .i18n import _, lang
 
 
 def read_text_safe(path: Path, default: str = "") -> str:
@@ -150,13 +158,365 @@ def _q(s: str) -> str:
 sql_str = _q
 
 
+def unlisted(cfg: Config | None = None) -> str:
+    """Answers of neither the main model's provider nor a reserve."""
+    return "coalesce((" + " OR ".join((primary_cond(cfg), paid(cfg), free_cond(cfg))) + "), 0) = 0"
+
+
 def active() -> str:
     return "coalesce(api_call_count,0) > 0"
 
 
+# ── which providers this installation has ────────────────────────────
+
+def _stamp() -> tuple:
+    """Changes with config.yaml and with every write to state.db (its change counter; in WAL mode the -wal file)."""
+    out = []
+    for name, start, size in (("config.yaml", 0, -1), ("state.db", 24, 4)):
+        try:
+            with (home() / name).open("rb") as fh:
+                fh.seek(start)
+                out.append(fh.read(size))
+        except OSError:
+            out.append(None)
+    for p in (db_path(), db_path().with_name("state.db-wal")):
+        try:
+            st = p.stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def recall(key: tuple, work, cfg: Config | None = None):
+    """`work()`, kept under `key` while the agent's files stay as they are. Every card of every language asks who the
+    main model is and what it used, and on a large state.db each answer is a scan of the whole usage."""
+    cfg, now = cfg or current(), _stamp()
+    if cfg.memo.get("stamp") != now:
+        cfg.memo = {"stamp": now}
+    if key not in cfg.memo:
+        answer = work()
+        cfg.memo[key] = answer          # by name: the work itself may have started the memory anew
+    return cfg.memo[key]
+
+
+def until_changed(fn):
+    @functools.wraps(fn)
+    def ask(cfg: Config | None = None):
+        cfg = cfg or current()
+        return recall((fn.__name__, lang()), lambda: fn(cfg), cfg)
+    return ask
+
+
+# Names config.yaml accepts and state.db never holds: Hermes records its own id (hermes_cli/auth.py, v1.1.1).
+_ALIASES = {"google": "gemini", "google-gemini": "gemini", "google-ai-studio": "gemini", "claude": "anthropic",
+            "claude-code": "anthropic", "chatgpt": "openai-codex", "chatgpt-codex": "openai-codex", "x-ai": "xai",
+            "x.ai": "xai", "grok": "xai", "glm": "zai", "z-ai": "zai", "z.ai": "zai", "zhipu": "zai", "kimi": "kimi-coding",
+            "moonshot": "kimi-coding", "kimi-for-coding": "kimi-coding", "kimi-cn": "kimi-coding-cn", "moonshot-cn": "kimi-coding-cn",
+            "step": "stepfun", "stepfun-coding-plan": "stepfun", "mini-max": "minimax", "minimax-china": "minimax-cn",
+            "minimax_cn": "minimax-cn", "minimax-portal": "minimax-oauth", "minimax-global": "minimax-oauth",
+            "minimax_oauth": "minimax-oauth", "dashscope": "alibaba", "aliyun": "alibaba", "alibaba-cloud": "alibaba",
+            "qwen-dashscope": "alibaba", "dashscope-cn": "alibaba-cn", "alibaba-cloud-cn": "alibaba-cn",
+            "alibaba_coding": "alibaba-coding-plan", "alibaba-coding": "alibaba-coding-plan",
+            "alibaba_coding_plan": "alibaba-coding-plan", "dashscope-coding": "alibaba-coding-plan",
+            "alibaba-coding-cn": "alibaba-coding-plan-cn", "dashscope-coding-cn": "alibaba-coding-plan-cn",
+            "dashscope-token-plan": "alibaba-token-plan", "dashscope-token-plan-cn": "alibaba-token-plan-cn",
+            "qwen": "qwen-oauth", "qwen-portal": "qwen-oauth", "qwen-cli": "qwen-oauth", "mimo": "xiaomi", "xiaomi-mimo": "xiaomi",
+            "tencent": "tencent-tokenhub", "tokenhub": "tencent-tokenhub", "tencent-cloud": "tencent-tokenhub",
+            "tencentmaas": "tencent-tokenhub", "tokenplan": "tencent-tokenplan", "tencent-lkeap": "tencent-tokenplan",
+            "deep-seek": "deepseek", "deepseek-chat": "deepseek",
+            "hf": "huggingface", "aws": "bedrock", "aws-bedrock": "bedrock",
+            "amazon-bedrock": "bedrock", "opencode": "opencode-zen", "zen": "opencode-zen", "lm-studio": "lmstudio",
+            "lm_studio": "lmstudio", "local": "custom", "ollama": "custom", "vllm": "custom", "llamacpp": "custom",
+            "llama.cpp": "custom", "llama-cpp": "custom", "openai": "custom"}
+_PROVIDER_NAMES = {"openai-codex": "Codex", "openai-api": "OpenAI", "openai": "OpenAI", "anthropic": "Anthropic",
+                   "openrouter": "OpenRouter", "gemini": "Gemini", "xai": "xAI", "xai-oauth": "xAI", "zai": "Z.AI",
+                   "deepseek": "DeepSeek", "kimi-coding": "Kimi", "kimi-coding-cn": "Kimi (China)", "minimax": "MiniMax",
+                   "minimax-cn": "MiniMax (China)", "minimax-oauth": "MiniMax", "alibaba": "Qwen Cloud", "alibaba-cn": "Qwen Cloud (China)",
+                   "alibaba-coding-plan": "Qwen Coding Plan", "alibaba-coding-plan-cn": "Qwen Coding Plan (China)",
+                   "alibaba-token-plan": "Qwen Token Plan", "alibaba-token-plan-cn": "Qwen Token Plan (China)", "qwen-oauth": "Qwen",
+                   "stepfun": "StepFun", "xiaomi": "Xiaomi MiMo", "tencent-tokenhub": "Tencent TokenHub",
+                   "tencent-tokenplan": "Tencent TokenPlan", "nous": "Nous Portal",
+                   "bedrock": "AWS Bedrock", "vertex": "Google Vertex AI", "lmstudio": "LM Studio", "ollama": "Ollama",
+                   "ollama-cloud": "Ollama Cloud", "vllm": "vLLM", "huggingface": "Hugging Face"}
+# Started by a person at the machine, by a program or by another session: a model other than the main one
+# was chosen there, nobody was switched to it. Everything else is a messenger or a scheduled job.
+OWN_SOURCES = ("cli", "oneshot", "tui", "desktop", "gui", "acp", "local", "api", "api_server", "webhook", "tool", "subagent",
+               "batch", "curator", "kanban")
+
+
+# Addresses that serve a prepaid plan and nothing else: the same provider bills by tokens at another one. The core
+# sees no difference in money (hermes_cli/auth_zai_kimi.py, plugins/model-providers); LIKE patterns of SQL.
+PLAN_URLS = ("https://api.z.ai/api/coding/%", "https://open.bigmodel.cn/api/coding/%", "https://api.kimi.com/coding%",
+             "https://api.stepfun.%/step_plan/%", "https://coding%.dashscope.aliyuncs.com/%", "https://token-plan%.aliyuncs.com/%",
+             "https://api.lkeap.cloud.tencent.com/plan/%", "https://%.volces.com/api/plan%")
+
+
+def amount(raw) -> float:
+    """A price or a budget written by hand; what is not a positive number is none (the build log names it, Config.validate)."""
+    try:
+        n = float(raw or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if 0 < n < math.inf else 0
+
+
+def _host(url) -> str:
+    """Lower case, without the port; "" for an address with a typo."""
+    try:
+        return urlsplit(str(url or "")).hostname or ""
+    except ValueError:
+        return ""
+
+
+def _at_host(col: str, host: str) -> str:
+    """SQL twin of _host(col) == host."""
+    host = host.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return "(" + " OR ".join(f"{col} LIKE {_q('%://' + host + end)} ESCAPE '\\'" for end in ("", "/%", ":%")) + ")"
+
+
+def on_plan(url) -> bool:
+    return any(re.fullmatch(re.escape(p).replace("%", ".*"), str(url or ""), re.I) for p in PLAN_URLS)
+
+
+def prices(cfg: Config | None = None) -> list[dict]:
+    """providers.prices in dollars: {"id", "plan": a subscription, "usd_month", "in_per_m", "out_per_m"}.
+
+    An amount in yuan needs providers.cny_per_usd; without it "usd_month" is None and the tariff is 0, i.e. not known.
+    """
+    cfg = cfg or current()
+    out = []
+    # the tariff may stand in `paid`, next to the label and the rank
+    tariffs = {p.get("id") for p in cfg.get("providers.paid") if amount(p.get("in_per_m")) or amount(p.get("out_per_m"))}
+    for p in cfg.get("providers.prices"):
+        if not p.get("id"):
+            continue
+        rate = {"USD": 1, "CNY": amount(cfg.get("providers.cny_per_usd"))}.get(p.get("currency") or "USD", 0)
+        month, i, o = (amount(p.get(k)) for k in ("per_month", "in_per_m", "out_per_m"))
+        # an endpoint of one's own is named by its host, and people paste the whole address
+        name = str(p["id"]).strip()
+        out.append({"id": _host(name if "://" in name else "//" + name) or name, "plan": month > 0, "usd_month": month / rate if rate > 0 else None,
+                    "in_per_m": i / rate if rate > 0 else 0, "out_per_m": o / rate if rate > 0 else 0, "both": month > 0 and bool(i or o or p["id"] in tariffs)})
+    return out
+
+
+def price_of(pid: str, url: str = "", cfg: Config | None = None) -> dict | None:
+    """What the owner has said about the price of this provider; an endpoint of his own is named by its host."""
+    names = (pid, _host(url)) if pid == "custom" else (pid,)
+    return next((p for p in prices(cfg) if p["id"] in names), None)
+
+
+def _plan_cond(t: str, has_url: bool) -> str:
+    """SQL: this call was covered by a subscription the core does not know about."""
+    conds = [f"{t}.billing_base_url LIKE {_q(p)}" for p in PLAN_URLS] if has_url else []
+    for p in prices():
+        # with a tariff next to the monthly price the address tells which of the two a call belongs to
+        if p["plan"] and not p["both"]:
+            conds.append(f"{t}.billing_provider = {_q(p['id'])}")
+            if has_url:
+                conds.append(f"{t}.billing_provider = 'custom' AND {_at_host(t + '.billing_base_url', p['id'])}")
+    return "".join(f" OR {c}" for c in conds)
+
+
+def own_server(url) -> int:
+    """1 for a model served from this machine or its own network, where nobody bills per token."""
+    host = _host(url)
+    if not host or not str(url).lower().startswith(("http://", "https://")):
+        return 0
+    try:
+        return int(not ipaddress.ip_address(host).is_global)
+    except ValueError:
+        return int("." not in host or host.endswith((".local", ".localhost", ".lan", ".internal")))
+
+
+def _endpoint(name: str) -> str:
+    """base_url of a provider the owner described himself in config.yaml, "" when it is not one of those."""
+    name = name.partition(":")[2] if name.lower().startswith("custom:") else name
+    return yaml_get(f"providers.{name}.base_url") or next(
+        (m.get("base_url", "") for m in yaml_maps("custom_providers") if m.get("name", "").lower() == name.lower()), "")
+
+
+def recorded_id(name: str) -> str:
+    """sessions.billing_provider for a provider named in config.yaml: all own endpoints are "custom" there."""
+    low = name.strip().lower()
+    if low.startswith("custom:"):
+        return "custom"
+    if _endpoint(name) and not scalar("SELECT 1 FROM sessions WHERE billing_provider = ? LIMIT 1", (low,)):
+        return "custom"
+    return _ALIASES.get(low, low)
+
+
+def provider_name(name: str, url: str = "") -> str:
+    """A provider by its name in config.yaml or its id in state.db, as people call it. `url`: the address that
+    answered, for Hermes writes every endpoint the owner described himself as "custom"."""
+    low = name.strip().lower()
+    if low == "custom":
+        return _("Own server") if own_server(url) else _host(url) or _("Own address")
+    return _PROVIDER_NAMES.get(low) or _PROVIDER_NAMES.get(_ALIASES.get(low, "")) or name.partition(":")[2] or name
+
+
+def _model_key(model) -> str:
+    """config.yaml says claude-opus-4.6, the call and the record say claude-opus-4-6."""
+    return str(model or "").lower().replace(".", "-")
+
+
+def _model_keys(models) -> list:
+    """Each model as written and without the vendor Hermes cuts off for a direct API."""
+    return sorted({k for m in models for k in (_model_key(m), _model_key(m).rpartition("/")[2])})
+
+
+def _models_cond(models) -> str:
+    return "replace(lower(coalesce(model,'')),'.','-') IN (" + ",".join(_q(k) for k in _model_keys(models)) + ")"
+
+
+def _config_provider() -> str:
+    name = yaml_get("model.provider") or yaml_get("model.default.provider")
+    return "" if name.lower() == "auto" else name
+
+
+@until_changed
+def primary_id(cfg: Config | None = None) -> str:
+    """billing_provider of the main model, "" when neither settings file nor the records name it."""
+    stated = str((cfg or current()).get("providers.primary.id") or "")
+    if stated:
+        return stated
+    if _config_provider():
+        return recorded_id(_config_provider())
+    # "auto": Hermes chose by the keys it found; the records say who really answers with this model
+    model = primary_model()
+    return str(scalar(f"SELECT billing_provider FROM {usage_from(helpers=False)} WHERE {_models_cond([model])} AND {active()} "
+                      "ORDER BY last_seen DESC LIMIT 1", default="") if model else "")
+
+
+@until_changed
+def primary(cfg: Config | None = None) -> dict:
+    """providers.primary with what dashboard.json does not say filled in.
+
+    billing: subscription | usage | free | local (a server of one's own) | "" = nothing says how it is paid.
+    """
+    cfg = cfg or current()
+    stated = cfg.get("providers.primary", {})
+    pid = primary_id(cfg)
+    name = "" if stated.get("id") else _config_provider()
+    url = yaml_get("model.base_url") or _endpoint(_config_provider())
+    billing = str(stated.get("billing") or _recorded_billing(cfg, pid, url))
+    price, own = price_of(pid, url, cfg) or {}, {k: amount(stated.get(k)) for k in (
+        "subscription_usd_month", "weekly_input_budget", "ref_in_per_m", "ref_out_per_m")}
+    # budgets.env (the build loads it) fills a zero, so that an alert cron and the page share one number; it is about Codex
+    env = {k: amount(os.environ.get(name)) if pid == "openai-codex" else 0 for k, name in (
+        ("subscription_usd_month", "CODEX_SUB_USD_MO"), ("weekly_input_budget", "CODEX_WEEKLY_INPUT_BUDGET"))}
+    own["weekly_input_budget"] = own["weekly_input_budget"] or env["weekly_input_budget"]
+    if billing == "subscription":
+        own["subscription_usd_month"] = own["subscription_usd_month"] or price.get("usd_month") or env["subscription_usd_month"]
+    elif not (own["ref_in_per_m"] or own["ref_out_per_m"]):
+        own.update(ref_in_per_m=price.get("in_per_m", 0), ref_out_per_m=price.get("out_per_m", 0))
+    return {**stated, **own, "id": pid, "label": str(stated.get("label") or provider_name(name or pid, url) or _("Main model")),
+            "billing": billing, "billing_stated": bool(stated.get("billing")), "url": url}
+
+
+def _recorded_billing(cfg: Config, pid: str, url: str) -> str:
+    if pid == "openai-codex":
+        return "subscription"       # the core books every call of this route so (agent/usage_pricing.py)
+    if not pid:
+        return ""
+    price = price_of(pid, url, cfg)
+    tariff = (amount(cfg.get("providers.primary.ref_in_per_m")) or amount(cfg.get("providers.primary.ref_out_per_m"))
+              or price and (price["in_per_m"] or price["out_per_m"]))
+    found = rows(f"SELECT count(*) n, sum(cost_usd > 0 AND NOT included) paid, sum(included) included, sum(own_server(base_url)) own, "
+                 f"sum(cost_usd = 0 AND NOT included) zero FROM {usage_from()} WHERE {primary_cond(cfg)} AND {active()} "
+                 "AND started_at >= strftime('%s','now','-30 days')")
+    r = dict(found[0]) if found else {"n": 0}
+    if not r["n"]:
+        if on_plan(url) or price and price["plan"]:
+            return "subscription"
+        if tariff:
+            return "usage"
+        if own_server(url) or (pid == "lmstudio" and not url):
+            return "local"
+        return "free" if primary_model().endswith(":free") else ""
+    if r["paid"] or tariff and r["included"] < r["n"]:
+        return "usage"
+    return next((kind for kind, key in (("subscription", "included"), ("local", "own"), ("free", "zero")) if r[key] == r["n"]), "")
+
+
+def _seen_on_plan(pid: str) -> bool:
+    """Hermes finds the address of a coding plan by itself and writes it only into its records."""
+    return bool(scalar(f"SELECT count(*) = sum(included) FROM {usage_from()} WHERE billing_provider = ? AND {active()} "
+                       "AND started_at >= strftime('%s','now','-30 days')", (pid,), 0))
+
+
+def reserves_stated(cfg: Config | None = None) -> bool:
+    cfg = cfg or current()
+    return bool(cfg.get("providers.paid") or cfg.get("providers.free"))
+
+
+@until_changed
+def reserves(cfg: Config | None = None) -> tuple[list, list]:
+    """(paid, free): the entries of dashboard.json, or else the fallback chain of config.yaml in the same shape.
+
+    An entry made from config.yaml has "billing" (usage, subscription, free or local) and stands for every
+    model of its provider; "models" narrows it where the provider serves the main model or another entry too,
+    "host" where that other one is a different endpoint of one's own: the records call them all "custom".
+    """
+    cfg = cfg or current()
+    if reserves_stated(cfg):
+        return [{**p, "in_per_m": amount(p.get("in_per_m")), "out_per_m": amount(p.get("out_per_m"))}
+                for p in cfg.get("providers.paid")], cfg.get("providers.free")
+    main, entries = primary_id(cfg), {}
+    main_host = _main_host(main)
+    for m in yaml_maps("fallback_providers") + yaml_maps("fallback_model"):
+        name, model = m.get("provider", ""), m.get("model", "")
+        if not name or not model:                       # the core drops such an entry too
+            continue
+        pid = recorded_id(name)
+        url = m.get("base_url") or _endpoint(name)
+        host = _host(url) if pid == "custom" else ""
+        if (pid, host) == (main, main_host) and _model_key(model) in _model_keys([primary_model()]):
+            continue
+        price = price_of(pid, url, cfg)
+        billing = ("subscription" if pid == "openai-codex" or on_plan(url) or price and price["plan"] and not price["both"]
+                   or not url and _seen_on_plan(pid) else "free" if model.endswith(":free") else
+                   "local" if own_server(url) else "usage")
+        e = entries.setdefault((pid, host, billing), {"id": pid, "billing": billing, "rank": len(entries) + 1, "name": name, "url": url, "all": [],
+                                                 **({k: price[k] for k in ("in_per_m", "out_per_m")} if price and billing == "usage" else {})})
+        if model not in e["all"]:
+            e["all"].append(model)
+    routes = [(main, main_host)] + [key[:2] for key in entries]
+    for (pid, host, _billing), e in entries.items():
+        e["provider"] = provider_name(e.pop("name"), e.pop("url"))
+        e["label"] = e["provider"] + " " + ", ".join(m.rpartition("/")[2] for m in e["all"])
+        models = e.pop("all")
+        if host and [r[0] for r in routes].count(pid) > 1:
+            e["host"] = host
+        if routes.count((pid, host)) > 1:
+            e["models"] = models
+    return ([e for e in entries.values() if e["billing"] == "usage"], [e for e in entries.values() if e["billing"] != "usage"])
+
+
+def _main_host(pid: str) -> str:
+    """The main model's endpoint of one's own; "" for a provider that has an id, and where config.yaml has no address."""
+    return _host(yaml_get("model.base_url") or _endpoint(_config_provider())) if pid == "custom" else ""
+
+
+def primary_cond(cfg: Config | None = None) -> str:
+    """WHERE fragment for the main model's provider, without the reserve models it serves as well."""
+    cfg = cfg or current()
+    pid = primary_id(cfg)
+    if not pid:
+        return "(0)"
+    shared = [provider_cond(e) for part in reserves(cfg) for e in part if e["id"] == pid and (e.get("models") or e.get("host"))]
+    host = _main_host(pid)
+    own = f"billing_provider={_q(pid)}" + (f" AND {_at_host('base_url', host)}" if host else "")
+    return "(" + " AND NOT ".join([own] + shared) + ")"
+
+
 def provider_cond(p: dict) -> str:
-    """WHERE fragment for one providers.paid entry."""
+    """WHERE fragment for one paid entry of reserves()."""
     parts = [f"billing_provider={_q(p['id'])}"]
+    if p.get("models"):
+        parts.append(_models_cond(p["models"]))
+    if p.get("host"):
+        parts.append(_at_host("base_url", p["host"]))
     if p.get("model_like"):
         parts.append(f"coalesce(model,'') LIKE {_q(p['model_like'])}")
     for m in p.get("exclude_models") or []:
@@ -166,55 +526,48 @@ def provider_cond(p: dict) -> str:
 
 def paid(cfg: Config | None = None) -> str:
     cfg = cfg or current()
-    conds = [provider_cond(p) for p in cfg.get("providers.paid", []) if p.get("id")]
+    conds = [provider_cond(p) for p in reserves(cfg)[0] if p.get("id")]
     return "(" + " OR ".join(conds) + ")" if conds else "(0)"
 
 
 def free_cond(cfg: Config | None = None) -> str:
     cfg = cfg or current()
     conds = []
-    for f in cfg.get("providers.free", []):
+    for f in reserves(cfg)[1]:
         if not f.get("id"):
             continue
-        c = f"billing_provider={_q(f['id'])}"
+        c = provider_cond({k: f.get(k) for k in ("id", "models", "host")})
         if f.get("model"):
-            c += f" AND coalesce(model,'')={_q(f['model'])}"
-        conds.append("(" + c + ")")
+            c = f"({c} AND coalesce(model,'')={_q(f['model'])})"
+        conds.append(c)
     return "(" + " OR ".join(conds) + ")" if conds else "(0)"
 
 
-def fallback(cfg: Config | None = None) -> str:
-    """A *forced* fallback: paid, actually called, from an interactive source."""
-    cfg = cfg or current()
-    srcs = cfg.get("providers.fallback_sources", []) or []
-    if not srcs:
-        return "(" + paid(cfg) + " AND " + active() + ")"
-    return ("(" + paid(cfg) + " AND " + active()
-            + " AND source IN (" + ",".join(_q(s) for s in srcs) + "))")
-
-
-def deliberate_paid(cfg: Config | None = None) -> str:
-    """Paid work that nobody was forced into — a run started outside the
-    interactive sources. Complementary to fallback(), not its NOT()."""
-    cfg = cfg or current()
-    srcs = cfg.get("providers.fallback_sources", []) or []
-    c = "(" + paid(cfg) + " AND " + active()
-    if srcs:
-        c += " AND coalesce(source,'') NOT IN (" + ",".join(_q(s) for s in srcs) + ")"
-    return c + ")"
-
-
 def src_in(cfg: Config | None = None) -> str:
-    """`source IN (…)` over providers.fallback_sources — quoted once, here.
-
-    Three call sites used to spell this out, each with its own quoting: one
-    forgot to escape at all, one re-implemented _q() inline.
-    """
+    """The sources where a paid answer means the main model was down: providers.fallback_sources, quoted once, here.
+    Not listed = every messenger and scheduled job, whatever the installation has."""
     cfg = cfg or current()
-    srcs = cfg.get("providers.fallback_sources", []) or []
-    if not srcs:
-        return "1"
-    return "source IN (" + ",".join(_q(s) for s in srcs) + ")"
+    srcs = cfg.get("providers.fallback_sources") or []
+    named = f"IN ({','.join(_q(s) for s in srcs)})" if srcs else f"NOT IN ({','.join(_q(s) for s in OWN_SOURCES)})"
+    return f"(coalesce(source,'') {named}{_not_a_choice()})"
+
+
+def _not_a_choice() -> str:
+    """SQL: leaves out the jobs whose model the owner has chosen, one by one or for all of them in `cron.model_provider`.
+    Hermes does not lend the reserve chain to a job with a model of its own (cron/scheduler.py, _job_fallback_chain)."""
+    jobs = (read_json(jobs_path()) or {}).get("jobs") or []
+    ids = [str(j.get("id")) for j in jobs if any(j.get(k) for k in ("provider", "model", "base_url"))]
+    chosen = []
+    for job in ids:
+        start = f"cron_{job}_"
+        chosen.append(f"substr(id, 1, {len(start)}) = {_q(start)}")
+    if ids and scalar("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_admissions'"):
+        # since Hermes 0.22.1 the session is local-<hash>, and only its admission names the job
+        chosen.append("id IN (SELECT target_session_id FROM session_admissions WHERE principal_id = 'cron-owner' AND "
+                      "substr(request_id, 6, instr(substr(request_id, 6), ':') - 1) IN (" + ",".join(map(_q, ids)) + "))")
+    if yaml_get("cron.model_provider"):
+        chosen.append(f"billing_provider = {_q(recorded_id(yaml_get('cron.model_provider')))}")
+    return f" AND NOT (source = 'cron' AND ({' OR '.join(chosen)}))" if chosen else ""
 
 
 def forced_fallback_of(cond: str, cfg: Config | None = None) -> str:
@@ -224,22 +577,40 @@ def forced_fallback_of(cond: str, cfg: Config | None = None) -> str:
     per-provider card needs it for one. Sharing this keeps the activity rule
     and the quoting in one place — the hand-rolled version had neither.
     """
-    cfg = cfg or current()
-    if not (cfg.get("providers.fallback_sources", []) or []):
-        return "(" + cond + " AND " + active() + ")"
     return "(" + cond + " AND " + active() + " AND " + src_in(cfg) + ")"
 
 
-def is_free_row(prov: str, model: str = "", cfg: Config | None = None) -> bool:
+def switched(cfg: Config | None = None) -> str:
+    """Answers that say the main model was down. dashboard.json exempts its free keys; the chain of config.yaml
+    is taken as a whole, for there any reserve answers only when the main model does not."""
+    return paid(cfg) if reserves_stated(cfg) else f"({paid(cfg)} OR {free_cond(cfg)})"
+
+
+def fallback(cfg: Config | None = None) -> str:
+    """A *forced* fallback: paid, actually called, from an interactive source."""
+    return forced_fallback_of(switched(cfg), cfg)
+
+
+def deliberate_paid(cfg: Config | None = None) -> str:
+    """Paid work that nobody was forced into — a run started outside the
+    interactive sources. Complementary to fallback(), not its NOT()."""
+    return "(" + paid(cfg) + " AND " + active() + " AND NOT " + src_in(cfg) + ")"
+
+
+def _of_entry(entry: dict, model: str, url: str) -> bool:
+    return ((not entry.get("models") or _model_key(model) in _model_keys(entry["models"]))
+            and (not entry.get("host") or _host(url) == entry["host"]))
+
+
+def is_free_row(prov: str, model: str = "", cfg: Config | None = None, url: str = "") -> bool:
     """Python twin of free_cond(): an entry without `model` covers every model.
 
     The cron billing tiers used a set of (id, model) pairs instead, so a free
     provider declared without a model matched only a job whose model was
     literally absent — and every real job landed in the paid tier.
     """
-    cfg = cfg or current()
-    for f in cfg.get("providers.free", []):
-        if prov != f.get("id"):
+    for f in reserves(cfg)[1]:
+        if prov != f.get("id") or not _of_entry(f, model, url):
             continue
         if f.get("model") and (model or "") != f.get("model"):
             continue
@@ -254,15 +625,12 @@ def primary_model() -> str:
     `model.default or $MODEL_MAIN`, so with only the env var set the two views
     named different models on the same page.
     """
-    import os
-    return yaml_get("model.default", "") or os.environ.get("MODEL_MAIN", "")
+    # the spellings the core reads (hermes_cli/runtime_provider.py, _get_model_config)
+    return next(filter(None, map(yaml_get, ("model.default", "model.default.model", "model.model", "model"))),
+                "") or os.environ.get("MODEL_MAIN", "")
 
 
-def primary_id(cfg: Config | None = None) -> str:
-    return str((cfg or current()).get("providers.primary.id", ""))
-
-
-def is_paid_row(prov: str, model: str, cfg: Config | None = None) -> bool:
+def is_paid_row(prov: str, model: str, cfg: Config | None = None, url: str = "") -> bool:
     """Python twin of paid() for single rows (banner, chain state).
 
     Must reach the same verdict as the SQL, or the routing banner and the cost
@@ -278,8 +646,8 @@ def is_paid_row(prov: str, model: str, cfg: Config | None = None) -> bool:
     import fnmatch
     cfg = cfg or current()
     model = model or ""
-    for p in cfg.get("providers.paid", []):
-        if prov != p.get("id"):
+    for p in reserves(cfg)[0]:
+        if prov != p.get("id") or not _of_entry(p, model, url):
             continue
         ml = p.get("model_like")
         if ml and not fnmatch.fnmatchcase(model.lower(), str(ml).replace("%", "*").lower()):
@@ -290,7 +658,7 @@ def is_paid_row(prov: str, model: str, cfg: Config | None = None) -> bool:
     return False
 
 
-def paid_label(prov: str, model: str = "", cfg: Config | None = None) -> str:
+def paid_label(prov: str, model: str = "", cfg: Config | None = None, url: str = "") -> str:
     """Label of the paid provider this row belongs to.
 
     Matches on model as well as id, like paid() and is_paid_row(): one id can
@@ -298,11 +666,12 @@ def paid_label(prov: str, model: str = "", cfg: Config | None = None) -> str:
     paid provider's label on a free session.
     """
     cfg = cfg or current()
-    for p in cfg.get("providers.paid", []):
-        if prov == p.get("id") and is_paid_row(prov, model, cfg):
+    paid_entries, free_entries = reserves(cfg)
+    for p in paid_entries:
+        if prov == p.get("id") and _of_entry(p, model, url) and is_paid_row(prov, model, cfg, url):
             return str(p.get("label") or prov)
-    for p in cfg.get("providers.free", []):
-        if prov == p.get("id") and (not p.get("model") or p.get("model") == model):
+    for p in free_entries:
+        if prov == p.get("id") and _of_entry(p, model, url) and (not p.get("model") or p.get("model") == model):
             return str(p.get("label") or prov)
     return model or prov
 
@@ -313,8 +682,12 @@ def connect_ro():
     p = db_path()
     if not p.is_file():
         return None
-    db = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        db = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    except sqlite3.Error:               # no permission: for the page the same as no file
+        return None
     db.row_factory = sqlite3.Row
+    db.create_function("own_server", 1, own_server)
     return db
 
 
@@ -361,7 +734,8 @@ def usage_from(helpers: bool = True) -> str:
     counted there — and `last_seen`, which says whether it was used lately.
     `task` names a side call (titles, pictures, review), `helper` marks it, and `helpers=False` leaves them
     out: they cost money, but a picture sent to a paid provider by configuration is not
-    a fallback.
+    a fallback. `cost_usd` is what the core priced the row at, NULL when it has no price; `included`
+    marks a row covered by a subscription: by the core's word, by the address or by providers.prices; `base_url` is the address that answered.
     """
     db = connect_ro()
     if db is None:
@@ -369,6 +743,8 @@ def usage_from(helpers: bool = True) -> str:
     try:
         s_cols = {r[1] for r in db.execute("PRAGMA table_info(sessions)")}
         u_cols = {r[1] for r in db.execute("PRAGMA table_info(session_model_usage)")}
+    except sqlite3.Error:               # cut short or locked: the query itself will fail where it is caught
+        return "sessions"
     finally:
         db.close()
 
@@ -378,10 +754,19 @@ def usage_from(helpers: bool = True) -> str:
         # NULL = the core has no price for this row, which is not the same as $0
         prices = [f"WHEN coalesce({t}.actual_cost_usd,0) > 0 THEN {t}.actual_cost_usd"] if "actual_cost_usd" in cols else []
         if {"cost_status", "estimated_cost_usd"} <= cols:
-            prices += [f"WHEN {t}.cost_status='estimated' THEN coalesce({t}.estimated_cost_usd,0)",
-                       # record_auxiliary_usage() stores the price of a helper call without a status
-                       f"WHEN {t}.cost_status IS NULL AND {t}.estimated_cost_usd > 0 THEN {t}.estimated_cost_usd"]
-        return ", ".join(counts + [f"CASE {' '.join(prices)} END cost_usd" if prices else "NULL cost_usd"])
+            # "actual": the price a provider plugin reported itself, stored in the same column
+            prices += [f"WHEN {t}.cost_status IN ('estimated','actual') THEN coalesce({t}.estimated_cost_usd,0)",
+                       # no status: the price of a helper call (record_auxiliary_usage); "unknown": the status is that of
+                       # the last call, the money is of all of them
+                       f"WHEN {t}.estimated_cost_usd > 0 THEN {t}.estimated_cost_usd"]
+        included = f"{t}.billing_provider = 'openai-codex'" + (f" OR {t}.cost_status = 'included'" if "cost_status" in cols else "")
+        included += _plan_cond(t, "billing_base_url" in cols)
+        return ", ".join(counts + [f"CASE {' '.join(prices)} END cost_usd" if prices else "NULL cost_usd",
+                                   f"coalesce({included}, 0) included",
+                                   f"coalesce({t}.billing_base_url,'') base_url" if "billing_base_url" in cols else "'' base_url",
+                                   # endpoints of one's own share the id "custom": this column tells them apart
+                                   f"CASE WHEN {t}.billing_provider = 'custom' THEN coalesce({t}.billing_base_url,'') ELSE '' END endpoint"
+                                   if "billing_base_url" in cols else "'' endpoint"])
 
     def when(expr: str, name: str) -> str:
         # strftime('%s') is TEXT. A plain column converts it before comparing; an expression
@@ -547,18 +932,17 @@ def yaml_get(path: str, default: str = "") -> str:
     lines = read_text_safe(home() / "config.yaml").splitlines()
     if not lines:
         return default
-    keys = path.split(".")
-    depth = 0
-    want_indent = 0
+    keys, depth = path.split("."), 0
+    want: int | None = 0        # the column of the keys on this level; None = the first line below the parent shows it
+    parent = -1
     for line in lines:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         indent = len(line) - len(line.lstrip(" "))
-        if indent < want_indent:
-            if depth:
-                return default
-            continue
-        if indent != want_indent:
+        if indent <= parent:
+            return default
+        want = indent if want is None else want
+        if indent != want:
             continue
         key, sep, val = line.strip().partition(":")
         if not sep or key != keys[depth]:
@@ -566,9 +950,59 @@ def yaml_get(path: str, default: str = "") -> str:
         val = val.split(" #", 1)[0].strip().strip("'\"")
         if depth == len(keys) - 1:
             return val or default
-        depth += 1
-        want_indent = indent + 2
+        depth, parent, want = depth + 1, indent, None
     return default
+
+
+_YAML_PAIR = re.compile(r"""\s*(["']?)([\w.-]+)\1\s*:\s*("[^"]*"|'[^']*'|[^,{}\[\]]*)""")
+
+
+def _yaml_flat(text: str) -> dict:
+    """`a: b` or `{a: b, c: d}` of plain values."""
+    return {m[2]: re.sub(r"\s+#.*", "", m[3]).strip().strip("'\"") for m in _YAML_PAIR.finditer(text)}
+
+
+def yaml_maps(key: str) -> list[dict]:
+    """The mappings under a top-level key of config.yaml: a list of them or a lone one, in block or flow style.
+
+    Values are plain strings; what is nested inside an entry is skipped. Hermes itself writes the list
+    without an indent, people write it with one.
+    """
+    out: list[dict] = []
+    inside, level = False, None         # level: the column of the entry's own keys
+    lines = iter(read_text_safe(home() / "config.yaml").splitlines())
+    for line in lines:
+        body = line.strip()
+        if not body or body.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0 and not (inside and body.startswith("-")):
+            name, _colon, rest = body.partition(":")
+            inside, level = name.strip("'\"") == key, None
+            rest = rest.split(" #", 1)[0].strip()
+            if inside and rest:
+                while rest.count("[") > rest.count("]"):        # the brackets may close some lines below
+                    more = next(lines, None)
+                    if more is None:
+                        break
+                    rest += " " + more.split(" #", 1)[0]
+                return [_yaml_flat(m) for m in re.findall(r"\{[^{}]*\}", rest)]
+            continue
+        if not inside:
+            continue
+        item = body.startswith("-") and (level is None or indent < level)
+        if item:
+            body = body[1:].lstrip()
+            body = "" if body.startswith("#") else body
+            level = len(line.rstrip()) - len(body) if body else None
+            out.append({})
+        elif level is None:
+            level = indent
+            out.append({})
+        elif indent != level or body.startswith("-"):       # a value of its own inside the entry
+            continue
+        out[-1].update(_yaml_flat(body if body.startswith("{") else body.partition(" #")[0]))
+    return [m for m in out if m]
 
 
 def env_key_names() -> set[str]:

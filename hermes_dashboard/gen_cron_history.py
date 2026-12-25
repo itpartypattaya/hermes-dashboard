@@ -12,16 +12,18 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .common import esc, home, metrics, parse_ts, tz
 from .gen_cron import read_jobs, strip_name
 from .gen_memory_map import pl
 from .i18n import _
+from .strip import day_strip
 
 LEDGER_LIMIT = 1000          # MAX_TERMINAL_EXECUTIONS in the core's cron/executions.py
 INCIDENT_DAYS = 30
 ROWS = 8
+STRIP_DAYS = 7
 
 _MISSED_RE = re.compile(r"missed ×(\d+)")
 # This gap was made up for by one later run (cron/missed_runs.py); the other kinds never ran.
@@ -86,6 +88,46 @@ def _state(state: str) -> str:
     return f'<span class="pill {cls}">{esc(text)}</span>'
 
 
+def _strips(runs: list[dict], name, now: float) -> str:
+    """The last days job by job: the ones with trouble first, then the busiest.
+
+    A day before the first run of the ledger is unknown, not quiet: Hermes has already dropped its runs."""
+    today = datetime.fromtimestamp(now, tz()).date()
+    dates = [today - timedelta(days=back) for back in range(STRIP_DAYS - 1, -1, -1)]
+    known_from = datetime.fromtimestamp(runs[0]["at"], tz()).date()
+    per: dict[str, dict] = {}
+    for r in runs:
+        # a missed run is written down when the scheduler wakes up, not when it was due
+        day = datetime.fromtimestamp(r.get("due") or r["at"], tz()).date()
+        if day < dates[0] or r["status"] not in ("completed", "failed", "unknown", "missed") or r.get("caught_up"):
+            continue
+        cell = per.setdefault(r["job"], {}).setdefault(day, [0, 0])
+        n = r.get("count", 1)
+        cell[0] += n
+        cell[1] += n if r["status"] != "completed" or r["delivery"] == "failed" else 0
+    rows = []
+    for jid, days in per.items():
+        total, bad = (sum(c[k] for c in days.values()) for k in (0, 1))
+        rows.append((-bad / total, -total, jid, days, total, bad))
+    if not rows:
+        return ""
+    out, words, amber = "", _("runs {n}, with trouble {b}"), ' style="color:var(--amber)"'
+    for _share, _busy, jid, days, total, bad in sorted(rows)[:ROWS]:
+        cells = [None if day < known_from else
+                 {"n": days.get(day, (0, 0))[0], "bad": days.get(day, (0, 0))[1],
+                  "title": f'{day.strftime("%d.%m")}: ' + (words.format(n=days[day][0], b=days[day][1]) if day in days else _("no runs"))}
+                 for day in dates]
+        # never 100% beside a failure, never 0% beside a success
+        pct = 100 if not bad else 0 if bad == total else min(99, max(1, round((total - bad) * 100 / total)))
+        out += (f'<tr><td>{name(jid)}</td><td style="text-align:left">{day_strip(cells, words.format(n=total, b=bad))}</td>'
+                f'<td>{total}</td><td><b{amber if bad else ""}>{pct}%</b></td></tr>')
+    if len(rows) > ROWS:
+        out += f'<tr><td class="muted" colspan="4">{_("…and {n} more").format(n=len(rows) - ROWS)}</td></tr>'
+    return (f'<div class="tw" style="margin-top:14px"><table class="jtab"><tr><th>{_("Job")}</th>'
+            f'<th style="text-align:left">{_("By day")}</th><th>{_("Runs")}</th>'
+            f'<th>{_("In order")}</th></tr>{out}</table></div>')
+
+
 def card(ledger: dict | None, now: float | None = None, skipped=()) -> str:
     """`skipped` (never_ran): a run the gateway refused is only there, the ledger has no row for it."""
     now = time.time() if now is None else now
@@ -130,6 +172,7 @@ def card(ledger: dict | None, now: float | None = None, skipped=()) -> str:
     out = (head + f'<span class="pill p-avail">{esc(period)}</span></div>'
            + metrics([(_("Completed"), total["done"]), (_("Failed or cut short"), total["failed"] + total["cut"]),
                       (_("Never ran"), total["skipped"]), (_("Not delivered"), total["lost"])]))
+    out += _strips(runs, name, now)
     if per:
         rows = sorted(per.items(), key=lambda kv: -kv[1]["last"])
         out += f'<div class="cxpt" style="margin-top:16px">{_("Jobs with trouble in this period")}</div>'

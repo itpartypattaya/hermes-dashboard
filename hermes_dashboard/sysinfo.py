@@ -90,7 +90,7 @@ def disk() -> tuple[str, float | None]:
     except OSError:
         return "—", None
     gb = 1024 ** 3
-    return f"{u.used/gb:.0f}G / {u.total/gb:.0f}G", (u.used * 100 / (u.used + u.free) if u.used + u.free else None)
+    return _("{free} GB\nfree of {total}").format(free=f"{u.free/gb:.0f}", total=f"{u.total/gb:.0f}"), (u.used * 100 / (u.used + u.free) if u.used + u.free else None)
 
 
 def ram() -> tuple[str, float | None]:
@@ -100,8 +100,9 @@ def ram() -> tuple[str, float | None]:
             k, _s, v = line.partition(":")
             info[k] = int(v.split()[0])
         total = info["MemTotal"] / 1024 / 1024
-        used = (info["MemTotal"] - info.get("MemAvailable", 0)) / 1024 / 1024
-        return f"{used:.1f} / {total:.1f} GB", used * 100 / total
+        free = info.get("MemAvailable", 0) / 1024 / 1024
+        return (_("{free} GB\nfree of {total}").format(free=f"{free:.1f}", total=f"{total:.1f}"),
+                (total - free) * 100 / total)
     except (OSError, KeyError, ValueError, IndexError, ZeroDivisionError):
         return "—", None
 

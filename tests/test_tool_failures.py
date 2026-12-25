@@ -400,6 +400,7 @@ class CouldNotCheck(ToolCase):
 class ThePage(ToolCase):
     def row(self, **kw):
         return {"tool": "terminal", "kind": "file_not_found", "code": None, "count": 25, "days": 6,
+                "by_day": [("24.12", 5), ("25.12", 20)],
                 "first": self.now - 7 * DAY, "last": self.now, "calls": 50, "loud": True, **kw}
 
     def test_line(self):

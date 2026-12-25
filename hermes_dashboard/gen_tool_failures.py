@@ -21,12 +21,13 @@ import json
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import gen_usage
 from .common import connect_ro, esc, tz
 from .gen_memory_map import pl
 from .i18n import _
+from .strip import day_strip
 
 DAY = 86400
 WINDOW_DAYS = 14
@@ -237,14 +238,18 @@ def collect(now: float | None = None) -> list[dict] | None:
         if failure:
             groups.setdefault((tool,) + failure, []).append(ts)
     out = []
+    # the window opens in the middle of a day, so it touches one date more than it has days
+    today = datetime.fromtimestamp(now, tz()).date()
+    dates = [today - timedelta(days=back) for back in range(WINDOW_DAYS, -1, -1)]
     for (tool, kind, code), times in groups.items():
-        days = len({datetime.fromtimestamp(t, tz()).date() for t in times})
+        on = [datetime.fromtimestamp(t, tz()).date() for t in times]
+        days = len(set(on))
         if len(times) < MIN_COUNT or days < MIN_DAYS:
             continue
         broken = ((kind in ENVIRONMENT and len(times) >= LOUD_COUNT)
                   or (kind not in OF_THE_REQUEST and len(times) * 2 >= total[tool]))
         out.append({"tool": tool, "kind": kind, "code": code, "count": len(times), "days": days,
-                    "first": min(times), "last": max(times), "calls": total[tool],
+                    "by_day": [(day.strftime("%d.%m"), on.count(day)) for day in dates], "first": min(times), "last": max(times), "calls": total[tool],
                     "loud": broken and now - max(times) < LOUD_DAYS * DAY})
     return sorted(out, key=lambda r: (-r["count"], -r["last"], r["tool"]))
 
@@ -259,6 +264,13 @@ def line(row: dict) -> str:
     return (f'<b>{esc(gen_usage.pretty_tool(row["tool"]))}</b>: {esc(kind_label(row["kind"], row["code"]))} — '
             + esc(pl(row["count"], _("{n} time|{n} times"))) + " "
             + esc(pl((last - first).days + 1, _("in {n} day|in {n} days"))))
+
+
+def _by_day(row: dict) -> str:
+    """Whether it is over or still going on, at a glance."""
+    on = pl(row["days"], _("on {n} day|on {n} days"))
+    return (day_strip([{"n": n, "bad": n, "title": f"{day}: {n}"} for day, n in row["by_day"]], on)
+            + f' <span class="pill {"p-part" if row["loud"] else "p-avail"}">{esc(on)}</span>')
 
 
 def _share(count: int, calls: int) -> str:
@@ -279,13 +291,14 @@ def card(rows: list[dict] | None) -> str:
             f'<tr><td title="{esc(r["tool"])}">{esc(gen_usage.pretty_tool(r["tool"]))}</td>'
             f'<td style="text-align:left">{esc(kind_label(r["kind"], r["code"]))}</td>'
             f'<td><b>{r["count"]}</b></td><td>{esc(_share(r["count"], r["calls"]))}</td>'
-            f'<td class="muted">{datetime.fromtimestamp(r["last"], tz()).strftime("%d.%m %H:%M")}</td></tr>'
+            f'<td class="muted">{datetime.fromtimestamp(r["last"], tz()).strftime("%d.%m %H:%M")}</td>'
+            f'<td style="white-space:nowrap">{_by_day(r)}</td></tr>'
             for r in rows[:TOP_N])
         if len(rows) > TOP_N:
-            body += f'<tr><td class="muted" colspan="5">{esc(_("…{n} more").format(n=len(rows) - TOP_N))}</td></tr>'
+            body += f'<tr><td class="muted" colspan="6">{esc(_("…{n} more").format(n=len(rows) - TOP_N))}</td></tr>'
         body = (f'<div class="tw"><table class="jtab"><tr><th>{esc(_("Tool"))}</th>'
                 f'<th style="text-align:left">{esc(_("What goes wrong"))}</th><th>{esc(_("Times"))}</th>'
-                f'<th>{esc(_("Share of its calls"))}</th><th>{esc(_("Last seen"))}</th></tr>{body}</table></div>')
+                f'<th>{esc(_("Share of its calls"))}</th><th>{esc(_("Last seen"))}</th><th>{esc(_("By day"))}</th></tr>{body}</table></div>')
     return (head + f'<span class="pill p-avail">{esc(_("14 days"))}</span></div>{body}'
             '<div class="algo" style="margin-top:12px">'
             + esc(_("A repeat is the same tool failing in the same way at least {n} times on at least {d} different days. This is a lower bound: the outcome of a result that was shortened or moved to a file is no longer in the database. The texts of the errors are not shown on purpose: they can hold paths and private data.").format(n=MIN_COUNT, d=MIN_DAYS))

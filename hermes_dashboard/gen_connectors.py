@@ -19,10 +19,10 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
-from .common import env_key_names, esc, home, jobs_path, read_text_safe
+from .common import primary, env_key_names, esc, home, jobs_path, read_text_safe
 from .config import Config, current
 from .i18n import _, set_lang
-from . import render, sysinfo
+from . import gen_memory, render, sysinfo
 
 GMAIL_OK_LEVELS = {"full", "write", "readwrite", "send", "compose", "modify", "organize"}
 SVC_TITLE = {"gmail": "Gmail", "drive": "Google Drive", "docs": "Google Docs",
@@ -205,7 +205,9 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
     prov, mdl = m.get("provider", ""), _short_model(m.get("default", ""))
     cards.append({"nm": f"{PROV_NAME.get(prov, prov)} {mdl}".strip(), "sv": f"{prov} · " + _("primary"), "status": "ok",
                   "ds": _desc(cfg, "engine:primary", lang, _("The model for dialogue, analysis, memory and analytical cron."))})
-    for i, fb in enumerate(y.get("fallback_model") or y.get("fallback_providers") or [], 1):
+    chain = [e for key in ("fallback_providers", "fallback_model") for e in
+             (y.get(key) if isinstance(y.get(key), list) else [y.get(key)]) if isinstance(e, dict)]
+    for i, fb in enumerate(chain, 1):
         p, md = fb.get("provider", ""), _short_model(fb.get("model", fb.get("default", "")))
         cards.append({"nm": f"{PROV_NAME.get(p, p)} {md}".strip(), "sv": f"{p} · " + _("reserve {n}").format(n=i), "status": "ok",
                       "ds": _("Reserve #{i} in the switch-over chain when the previous model fails.").format(i=i)})
@@ -213,7 +215,7 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
     if v.get("provider"):
         native = v["provider"] == prov
         cards.append({"nm": f"{PROV_NAME.get(v['provider'], v['provider'])} {_short_model(v.get('model', ''))}".strip(),
-                      "sv": _("Vision / OCR") + (" · " + _("native, in the subscription") if native else ""), "status": "ok",
+                      "sv": _("Vision / OCR") + (" · " + (_("native, in the subscription") if primary(cfg)["billing"] == "subscription" else _("the main model")) if native else ""), "status": "ok",
                       "ds": _desc(cfg, "engine:vision", lang, _("Recognition of photos, video and documents; the primary model analyses the result."))})
     stt = y.get("stt") or {}
     sttp = stt.get("provider", "")
@@ -227,9 +229,14 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
         voice = (tts.get(ttsp) or {}).get("voice") or (tts.get(ttsp) or {}).get("voice_id") or ""
         cards.append({"nm": f"{PROV_NAME.get(ttsp, ttsp)} {voice}".strip(), "sv": "TTS", "status": "ok",
                       "ds": _desc(cfg, "engine:tts", lang, _("Voice replies."))})
-    mem = y.get("memory") or {}
-    cards.append({"nm": _("Memory") + f" · {mem.get('provider', 'default')}", "sv": "SQLite + FTS5", "status": "ok",
-                  "ds": _desc(cfg, "engine:memory", lang, _("Durable facts (trust/retrieval) + MEMORY.md; FTS5 search; consolidation — dreaming."))})
+    ext = gen_memory.provider()
+    nightly = " " + _("At night dreaming goes over them.") if gen_memory.has_dreaming() else ""
+    cards.append({"nm": _("Memory") + (f" · {gen_memory.provider_name(ext)}" if ext else ""),
+                  "sv": "SQLite · MEMORY.md" if ext == "holographic" else "MEMORY.md · USER.md", "status": "ok",
+                  "ds": _desc(cfg, "engine:memory", lang, (
+                      _("Separate facts with their history, recalled before an answer, and short notes in every conversation.") if ext == "holographic" else
+                      _("Facts are kept by the provider; short notes in MEMORY.md and USER.md are in every conversation.") if ext else
+                      _("Short notes in MEMORY.md and USER.md; the agent has them in every conversation.")) + nightly)})
     return cards
 
 
@@ -331,7 +338,7 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
                      "how": _("shipped with the engine; not tailored to this agent.")}] if bundled else []
     asof = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     name = cfg.get("agent.name", "Hermes")
-    o = [render.head(cfg, f'{name} — {_("capability map")}', lang),
+    o = [render.head(cfg, f'{name} — {_("capability map")}', lang, base="connectors"),
          render.rail(cfg, lang, "", host["dot"], host["gwt"], host["sync"], host["sha"], host["commit"], current_page="connectors"),
          '<main class="work"><div class="pad">',
          f'<div class="vh"><div class="kick">connectors.html · {_("generated from the config")}</div>'
@@ -343,7 +350,7 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
          kpi(len(skills), _("custom skills"), "", ("p-ok", "OK")),
          kpi(len(bundled), _("bundled packs"), "info", ("p-avail", _("IN ENGINE"))),
          kpi(n_avail, _("engine can, disabled"), "info", ("p-avail", _("AVAIL."))),
-         kpi(n_no, _("missing / candidates"), "warn", ("p-no", "+")),
+         kpi(n_no, _("missing / candidates"), "warn" if n_no else "", ("p-no", "+")),
          kpi(crons, _("cron jobs"), "", ("p-ok", _("ACTIVE"))),
          '</div></div>',
          f'<div class="controls"><input id="q" placeholder="{esc(_("Search by name / service / description…"))}">'

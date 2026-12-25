@@ -41,6 +41,14 @@ PAID_FIELDS = [
     {"key": "rank", "kind": "int", "label": "rank", "width": ".5fr"},
 ]
 
+PRICE_FIELDS = [
+    {"key": "id", "kind": "text", "label": "billing_provider", "primary": True, "width": "1.2fr", "placeholder": "kimi-coding"},
+    {"key": "currency", "kind": "select", "label": "Currency", "width": ".7fr", "options": [("USD", "$"), ("CNY", "¥")]},
+    {"key": "per_month", "kind": "number", "label": "Subscription, per month", "width": "1fr"},
+    {"key": "in_per_m", "kind": "number", "label": "1M in", "width": ".7fr"},
+    {"key": "out_per_m", "kind": "number", "label": "1M out", "width": ".7fr"},
+]
+
 FREE_FIELDS = [
     {"key": "id", "kind": "text", "label": "billing_provider", "primary": True, "width": "1fr"},
     {"key": "model", "kind": "text", "label": "model", "width": "1.2fr"},
@@ -156,35 +164,56 @@ SCHEMA = [
         "note": "what counts as paid, at which tariff, and when a fallback is an incident",
         "cards": [
             {"title": "Primary provider", "intro":
-                "The provider that answers by default. On a subscription its tokens are not billed per call, "
-                "so its volume is shown against a reference budget rather than a bill.",
+                "The provider that answers by default. What is empty here is taken from config.yaml and from what Hermes "
+                "recorded about each call. On a subscription the tokens are not billed per call, so the volume is "
+                "shown against a reference budget rather than a bill.",
              "fields": [
                  {"path": "providers.primary.id", "kind": "text", "label": "billing_provider in state.db",
-                  "help": "Exact value of sessions.billing_provider for the primary model."},
+                  "help": "Exact value of sessions.billing_provider for the primary model. Empty: the provider of config.yaml."},
                  {"path": "providers.primary.label", "kind": "text", "label": "Shown as"},
                  {"path": "providers.primary.billing", "kind": "select", "label": "Billing type",
-                  "options": [("subscription", "subscription — fixed price"), ("usage", "usage — per token")]},
+                  "options": [("", "by the records of Hermes"), ("subscription", "subscription — fixed price"),
+                              ("usage", "usage — per token"), ("free", "free — a free key or your own server")],
+                  "help": "Hermes knows by itself only about a Codex subscription. Any other subscription and a free "
+                          "key look like ordinary paid use to it: choose here."},
                  {"path": "providers.primary.subscription_usd_month", "kind": "number", "label": "Subscription price",
                   "unit": "$/month", "help": "Fixed monthly cost. Added as-is to the 30-day total on the Cost view."},
                  {"path": "providers.primary.weekly_input_budget", "kind": "int", "label": "Weekly input reference",
                   "unit": "tokens", "help": "Only the scale for the progress bar (25000000 = 25M). "
                                             "Not a hard limit — 0 hides the bar."},
                  {"path": "providers.primary.ref_in_per_m", "kind": "number", "label": "Market reference, input",
-                  "unit": "$/1M", "help": "Tariff of a comparable pay-per-token model. Used only to answer "
-                                          "«what would this traffic have cost». 0 hides the estimate."},
+                  "unit": "$/1M", "help": "On a subscription: the tariff of a comparable pay-per-token model, only to answer "
+                                          "«what would this traffic have cost»; 0 hides the estimate. Paid by usage: the "
+                                          "tariff of the model itself, for what Hermes has no price for."},
                  {"path": "providers.primary.ref_out_per_m", "kind": "number", "label": "Market reference, output",
                   "unit": "$/1M"},
                  {"path": "providers.primary.quota_cache", "kind": "text", "label": "Quota cache file",
                   "help": "JSON written by the quota collector; empty means no live-quota card."},
+                 {"path": "providers.primary.cost_cache", "kind": "text", "label": "Billing cache",
+                  "help": "Paid by usage: the file with the real bill, for example cache/anthropic_cost.json. The collector "
+                          "that writes it exists for Anthropic only; for others the page stays on the estimate."},
              ]},
             {"title": "Paid providers", "intro":
-                "Usage-billed providers — real money. One row per provider; the order is the fallback chain. "
+                "Usage-billed providers — real money. One row per provider; the order is the fallback chain. Empty: the "
+                "chain is taken from fallback_providers of config.yaml and priced by Hermes. A list here replaces it, so "
+                "name every reserve. "
                 "«model LIKE» and «except models» narrow the match when one provider id serves both a paid and a "
                 "free tier. «billing cache» is where an uploaded export lands: while its data covers the window, "
                 "the card shows real $ instead of an estimate.",
              "fields": [
                  {"path": "providers.paid", "kind": "objects", "label": "Providers", "item": PAID_FIELDS,
                   "add_label": "Add provider"},
+             ]},
+            {"title": "Prices Hermes does not know", "intro":
+                "For a provider Hermes has no price for, and for subscriptions other than Codex: GLM, Kimi, MiniMax, "
+                "Qwen, StepFun and so on. Fill in the monthly price of a subscription or the tariff per million tokens; "
+                "both, if you use both. For an endpoint of your own put its host instead of the name, for example "
+                "api.siliconflow.cn. The reserve chain of config.yaml stays as it is.",
+             "fields": [
+                 {"path": "providers.prices", "kind": "objects", "label": "Prices", "item": PRICE_FIELDS,
+                  "add_label": "Add price"},
+                 {"path": "providers.cny_per_usd", "kind": "number", "label": "Yuan in one dollar", "narrow": True,
+                  "help": "Only for prices in ¥: the page counts in dollars. 0: prices in ¥ are treated as unknown."},
              ]},
             {"title": "Free tiers", "intro":
                 "Free keys: never counted as money and never as an incident.",
@@ -195,7 +224,8 @@ SCHEMA = [
             {"title": "What counts as a forced fallback", "fields": [
                 {"path": "providers.fallback_sources", "kind": "csv", "label": "Interactive sources",
                  "help": "sessions.source values where the primary model answers by default (telegram, cron, line). "
-                         "A paid session from these is an incident; a CLI run on a paid key is deliberate and is not."},
+                         "A paid session from these is an incident; a CLI run on a paid key is deliberate and is not. "
+                         "Empty: every messenger and scheduled job."},
                 {"path": "providers.cost_fresh_days", "kind": "int", "label": "Billing export is fresh for",
                  "unit": "days", "help": "While the export's newest day is within this many days, its numbers are used. "
                                          "Older than that, it drops out and the page falls back to an estimate."},
@@ -271,8 +301,7 @@ SCHEMA = [
                 {"path": "memory.backup_branch", "kind": "text", "label": "Backup branch",
                  "help": "Mentioned in the Memory view caption; empty hides the mention."},
                 {"path": "memory.memory_char_limit_default", "kind": "int", "label": "Rules limit fallback",
-                 "unit": "chars", "help": "Used only when config.yaml declares no limit. 0 = show «—» instead of a "
-                                          "made-up percentage."},
+                 "unit": "chars", "help": "Used only when config.yaml declares no limit. 0 = the standard limit of Hermes."},
                 {"path": "memory.user_char_limit_default", "kind": "int", "label": "Profile limit fallback",
                  "unit": "chars"},
             ]},

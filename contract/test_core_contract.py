@@ -33,7 +33,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hermes_dashboard import common, config, gen_cron, gen_cron_history, gen_models  # noqa: E402
-from hermes_dashboard import gen_helpers, gen_tool_failures, gen_turns, gen_usage, i18n  # noqa: E402
+from hermes_dashboard import (gen_helpers, gen_memory, gen_prompt, gen_rules, gen_tool_failures, gen_turns,  # noqa: E402
+                              gen_usage, i18n)
 from hermes_dashboard import build as dashboard_build  # noqa: E402
 
 # Per model call: 1200 prompt tokens of which 1000 came from the prompt cache, 30 completion tokens.
@@ -41,6 +42,7 @@ PROMPT, CACHED, COMPLETION = 1200, 1000, 30
 FRESH = PROMPT - CACHED
 FAIL_ERROR = "disk check failed"
 MEMORY_TEXT = "The user prefers tea."
+PERSONA = "Contract persona: calm and brief."
 
 
 class StubModel(BaseHTTPRequestHandler):
@@ -153,6 +155,7 @@ class CoreWrittenHome(unittest.TestCase):
         cls.home = home = Path(tempfile.mkdtemp(prefix="dashboard-contract-"))
         (home / "scripts").mkdir()
         (home / "scripts" / "hello.py").write_text('print("all good")\n', encoding="utf-8")
+        (home / "SOUL.md").write_text(PERSONA, encoding="utf-8")
         (home / "scripts" / "fail.py").write_text(
             f'import sys\nprint("{FAIL_ERROR}", file=sys.stderr)\nsys.exit(3)\n', encoding="utf-8")
         for key, value in (("model.provider", "custom"), ("model.default", "stub-model"),
@@ -209,6 +212,19 @@ class CoreWrittenHome(unittest.TestCase):
         stored = (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8")
         self.assertIn(MEMORY_TEXT, stored)
         self.assertEqual(memory["MEMCH"], len(stored))
+
+    def test_the_parts_of_a_real_prompt_are_told_apart(self):
+        """The marks between the parts are the core's own words; when they change, everything becomes "other"."""
+        prompt = gen_prompt.collect()["cron"]
+        self.assertEqual(prompt["parts"]["persona"]["chars"], len(PERSONA))
+        self.assertIn("hermes", prompt["parts"])
+        self.assertIsNotNone(prompt["tools"]["tokens"], "the core keeps the tool descriptions it sends")
+        self.assertFalse(gen_rules.unchecked(gen_rules.collect()), "the rules could be compared")
+
+    def test_the_limits_of_the_notes_are_the_ones_the_core_uses(self):
+        from hermes_cli.config import DEFAULT_CONFIG
+        for key, value in gen_memory.CORE_LIMITS.items():
+            self.assertEqual(DEFAULT_CONFIG["memory"][key], value)
 
     def test_times_are_epoch_seconds(self):
         # Every window ("7 days", "30 days", the daily chart) compares these with strftime('%s', …): a text
