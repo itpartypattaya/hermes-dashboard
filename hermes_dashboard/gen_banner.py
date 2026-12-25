@@ -86,7 +86,7 @@ def primary_credential_problem() -> tuple[str, str] | None:
     return min(problems, key=lambda p: (p[0] != "cooldown", p[2]))[:2]
 
 
-def _latest_row(cols: str):
+def _latest_row(cols: str, hours: int = 6):
     db = connect_ro()
     if db is None:
         return None
@@ -94,7 +94,7 @@ def _latest_row(cols: str):
         with db:
             return db.execute(
                 f"SELECT {cols} FROM {usage_from(helpers=False)} WHERE {_src_in()} "
-                "AND last_seen >= strftime('%s','now','-6 hours') ORDER BY last_seen DESC LIMIT 1"
+                "AND last_seen >= strftime('%s','now',?) ORDER BY last_seen DESC LIMIT 1", (f"-{hours} hours",)
             ).fetchone()
     except sqlite3.Error:
         return None
@@ -115,12 +115,24 @@ def _reserve_first() -> dict | None:
         paid_entries or free_entries)[0]
 
 
+def _last_reserve():
+    """The reserve that gave the last answer of the week, None when the main model gave it: the first one in the chain can
+    be out of money, and then every answer comes from the second."""
+    row = _latest_row("billing_provider, model, base_url", 7 * 24)
+    if row is None:
+        return None
+    route = (row["billing_provider"] or "", row["model"] or "")
+    return row if is_paid_row(*route, url=row["base_url"]) or is_free_row(*route, url=row["base_url"]) else None
+
+
 def build() -> str:
     prim = esc(primary()["label"])
     first, problem = _reserve_first(), primary_credential_problem()
+    last = _last_reserve() if problem else None
     # only dashboard.json says that a reserve is paid; the chain of config.yaml says no more than that it is one
-    billed = reserves_stated() and bool(reserves()[0])
-    name = esc((first or {}).get("label") or (first or {}).get("id") or _("paid fallback"))
+    billed = reserves_stated() and bool(is_paid_row(last["billing_provider"], last["model"], url=last["base_url"]) if last else reserves()[0])
+    name = esc(paid_label(last["billing_provider"], last["model"], url=last["base_url"]) if last else
+               (first or {}).get("label") or (first or {}).get("id") or _("paid fallback"))
     if problem is not None:
         kind, detail = problem
         if kind == "rejected":
@@ -135,7 +147,7 @@ def build() -> str:
             if billed:
                 return _wrap(_("⚠️ <b>A paid model is answering.</b> {p} is unavailable (quota/limit) — answers go through the paid fallback ({f}).").format(p=prim, f=name) + why)
             text = _("⚠️ <b>{p} is unavailable</b> (quota/limit).").format(p=prim)
-        return _wrap(text + " " + (_("Meanwhile the reserve model answers ({f}).").format(f=name) if first else
+        return _wrap(text + " " + (_("Meanwhile the reserve model answers ({f}).").format(f=name) if first or last else
                                    _("No reserve model is set, so meanwhile nobody answers.")) + why)
     latest = latest_paid_session()
     if latest:
@@ -156,10 +168,13 @@ def state() -> dict:
 
     active: 'primary' | <paid provider id> | 'free' | 'other' (outside the chain, named in "other") | '' (nobody can);
     entry: the label of the reserve that answered, for several may share an id;
+    when: 'now' | 'last' (hours ago, and the main model is still down) | 'next' (nobody has answered since it went down);
     primary: ok | cooldown | rejected
     """
     problem = primary_credential_problem()
-    row = _latest_row("billing_provider, model, base_url")
+    row, when = _latest_row("billing_provider, model, base_url"), "now"
+    if row is None and problem:
+        row, when = _last_reserve(), "last"
     pid = primary_id()
     active_key, other, entry = "primary" if pid else "", "", ""
     prov, model = (row["billing_provider"] or "", row["model"] or "") if row else ("", "")
@@ -170,11 +185,11 @@ def state() -> dict:
         elif prov != pid:
             active_key, other = "other", f'{provider_name(prov, url)} {model}'.strip()
     if problem and active_key == "primary":
-        first = _reserve_first()
+        first, when = _reserve_first(), "next"
         active_key = "" if first is None else first["id"] if first in reserves()[0] else "free"
     kind, detail = problem or ("ok", "")
     return {"active": active_key, "primary": kind, "reset": detail if kind == "cooldown" else "", "other": other,
-            "entry": entry}
+            "entry": entry, "when": when}
 
 
 def _price(billing: str, per_m: float) -> str:
@@ -189,10 +204,12 @@ def chain_card(cfg: Config, state: dict) -> str:
     prim, stated = primary(cfg), reserves_stated(cfg)
     paid_entries, free_entries = reserves(cfg)
 
+    said = {"last": _("answered last"), "next": _("next in line")}.get(state.get("when"), _("answering now"))
+
     def node(key, rank, name, desc, price, extra=""):
         cls, pip, note = "lnk", "pip off", ""
         if key == state.get("active") and state.get("entry") in (None, "", name):
-            cls, pip, note = "lnk act", "pip on", f' · <b>{_("answering now")}</b>'
+            cls, pip, note = "lnk act", "pip on", f' · <b>{said}</b>'
         if key == "primary" and state.get("primary") == "rejected":
             pip = "pip bad"
             note = f' · <b>{_("credential rejected — sign in again")}</b>'

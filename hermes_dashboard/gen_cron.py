@@ -47,9 +47,17 @@ def strip_name(name: str) -> str:
 
 def dow_label(dow: str) -> str:
     dow = (dow or "*").strip()
-    m = {"*": _("daily"), "1-5": _("weekdays"), "0,6": _("Sat, Sun"), "6,0": _("Sat, Sun"),
-         "0": _("Sun"), "1": _("Mon"), "2": _("Tue"), "3": _("Wed"), "4": _("Thu"), "5": _("Fri"), "6": _("Sat")}
-    return m.get(dow, dow)
+    if dow == "*":
+        return _("daily")
+    if not re.fullmatch(r"[0-7](-[0-7])?(,[0-7](-[0-7])?)*", dow):
+        return dow
+    days = set()
+    for first, _sep, last in (part.partition("-") for part in dow.split(",")):
+        days |= {d % 7 for d in range(int(first), int(last or first) + 1)}      # 0 and 7 are both Sunday
+    if days == {1, 2, 3, 4, 5}:
+        return _("weekdays")
+    names = [_("Sun"), _("Mon"), _("Tue"), _("Wed"), _("Thu"), _("Fri"), _("Sat")]
+    return ", ".join(names[d] for d in sorted(days, key=lambda d: (d - 1) % 7)) if days else dow
 
 
 def sched_label(dom: str, mon: str, dow: str) -> str:
@@ -80,14 +88,21 @@ def freq_label(expr: str) -> str:
     parts = (expr or "").split()
     if len(parts) < 5:
         return expr
-    mn, hr = parts[0], parts[1]
+    mn, hr, dom, mon, dow = parts[:5]
+    exact = re.fullmatch(r"\d{1,2}", mn)
+    if exact and re.fullmatch(r"\d{1,2}(,\d{1,2})+", hr):
+        return f"{sched_label(dom, mon, dow)} " + ", ".join(f"{int(h):02d}:{int(mn):02d}" for h in hr.split(","))
+    if (dom, mon, dow) != ("*", "*", "*"):
+        return expr                       # "every 15 min" for a job of the weekdays would be half the truth
     m = re.fullmatch(r"\*/(\d+)", mn)
     if m and hr == "*":
         return _("every {n} min").format(n=m.group(1))
     if mn == "*" and hr == "*":
         return _("every minute")
+    if exact and hr == "*":
+        return _("every hour at :{m}").format(m=f"{int(mn):02d}")
     hm = re.fullmatch(r"\*/(\d+)", hr)
-    if hm and re.fullmatch(r"\d{1,2}", mn):
+    if hm and exact:
         return _("every {n} h").format(n=hm.group(1))
     return expr
 

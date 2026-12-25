@@ -245,7 +245,7 @@ def view_memory(cfg: Config, k: dict, m: dict, deltas: dict, host: dict) -> str:
     tiles += _file_tile("MEMORY.md", rules_on, "memory.memory_enabled", m, "MEM", f' · {m["MEMENT"]} §')
     tiles += _file_tile("USER.md", profile_on, "memory.user_profile_enabled", m, "USER")
     if bounded:
-        tiles += _plain_tile(_("Memory calls · 30d"), s(k.get("MEMCALLS")), f'{_("memory tool")} · {_("read+write")}')
+        tiles += _plain_tile(_("Memory calls · 30d"), s(k.get("MEMCALLS")), f'{_("memory tools")} · {_("read+write")}')
     tiles += _plain_tile(_("Transcripts"), s(k.get("MSGS")), f'state.db · {_("short-term memory")}')
     layers = 1 + bool(bounded) + bool(external) + references
     return (

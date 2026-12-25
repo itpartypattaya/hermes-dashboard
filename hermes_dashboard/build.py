@@ -50,7 +50,7 @@ def collect_kpis(cfg: Config) -> dict:
         "TOK7_CRON": f"SELECT coalesce(sum(input_tokens),0) FROM {calls} WHERE source='cron' AND {W7}",
         "MSGS": "SELECT count(*) FROM messages",
         "SESS": f"SELECT count(*) FROM sessions WHERE {active()}",
-        "MEMCALLS": "SELECT count(*) FROM messages WHERE tool_name='memory' AND timestamp >= strftime('%s','now','-30 days')",
+        "MEMCALLS": "SELECT count(*) FROM messages WHERE tool_name IN ('memory','fact_store','fact_feedback') AND timestamp >= strftime('%s','now','-30 days')",
     }
     out = {k: scalar(sql, default=None) for k, sql in q.items()}
     out["FACTS"] = facts_total(cfg)

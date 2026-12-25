@@ -370,7 +370,6 @@
   "STT log pattern": "Шаблон распознавания речи в логе",
   "STT · speech · log {s}": "Распознавание речи · лог {s}",
   "Sat": "сб",
-  "Sat, Sun": "сб,вс",
   "Save budget file": "Сохранить файл бюджета",
   "Save raw JSON": "Сохранить JSON как есть",
   "Save this section": "Сохранить раздел",
@@ -1125,7 +1124,6 @@
   "in {n} day|in {n} days": "за {n} день|за {n} дня|за {n} дней",
   "it was due {t}, and Hermes has already removed it": "должна была сработать {t}, Hermes её уже удалил",
   "the latest was due {t}; Hermes has already removed them": "последняя должна была сработать {t}; Hermes их уже удалил",
-  "memory tool": "инструмент памяти",
   "model not named": "модель не указана",
   "not described in the settings": "нет в настройках",
   "model or provider": "сбой модели или провайдера",
@@ -1684,5 +1682,12 @@
   "It is not known which model is the main one.": "Неизвестно, какая модель основная.",
   "To count them, set their price in providers.prices.": "Чтобы их посчитать, задай цену в providers.prices.",
   "Other subscriptions": "Другие подписки",
-  "{date} {year}": "{date} {year}"
+  "{date} {year}": "{date} {year}",
+  "every hour at :{m}": "каждый час в :{m}",
+  "memory tools": "инструменты памяти",
+  "Your own Chrome": "Твой Chrome",
+  "The agent works in a browser you gave it: it opens pages, clicks, types and takes screenshots.": "Агент работает в браузере, который ты ему дал: открывает страницы, нажимает, печатает и делает снимки экрана.",
+  "The key is there, but the agent uses your own Chrome.": "Ключ есть, но агент пользуется твоим Chrome.",
+  "answered last": "отвечал последним",
+  "next in line": "ответит следующим"
 }

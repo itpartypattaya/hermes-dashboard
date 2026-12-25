@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**What the page claims is what the agent does.** Found by checking a live page against its agent, line by line.
+
+- While the main model is down, the banner and the chain name the reserve that gave the last answer, not the first one in
+  the list: that one can be out of money. "Answering now" is said only of the last hours; otherwise it is "answered last" or
+  "next in line".
+- The capability map showed working plugins as switched off: the memory plugin Hermes turns on with `memory.provider`, and
+  plugins inside a category (`image_gen/...`, `stt/...`). Descriptions are also read from `plugin.json`.
+- A browser of your own (`browser.cdp_url`) has its card, and Browserbase is no longer called the one in use next to it.
+- "Memory calls" counts the tools of Holographic too, not only the built-in one.
+- Schedules are told in words: "every hour at :17", "daily 03:55, 09:55", "Mon, Thu 22:00". A job of the weekdays was called
+  just "every 15 min"; what cannot be said whole stays as cron writes it.
+
 ## v0.11.0 — 2026-12-26
 
 **Is the memory working.** Two new cards in the Memory view. Holographic: what was learnt, changed, merged and forgotten
