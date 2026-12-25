@@ -24,10 +24,12 @@ DEFAULTS: dict[str, Any] = {
         "name": "Hermes",
         "glyph": "◆",
         "host_label": "hermes agent",
-        "tagline": {"en": "System dashboard · Hermes Agent", "ru": "Системный дашборд · Hermes Agent"},
+        "tagline": {"en": "System dashboard · Hermes Agent", "ru": "Системный дашборд · Hermes Agent",
+                    "zh": "系统仪表盘 · Hermes Agent"},
         "description": {
             "en": "Live server status, security, models and their usage, memory and automation.",
             "ru": "Живой статус сервера, безопасность, модели и их использование, память и автоматика.",
+            "zh": "服务器实时状态、安全、模型及其用量、记忆与自动化。",
         },
         "people": [],                     # [{"label": "Alice", "handle": "@alice"}]
         "favicon": "assets/favicon.ico",   # data: URI in every page; "" = no icon
@@ -44,7 +46,7 @@ DEFAULTS: dict[str, Any] = {
         "gateway_unit": "hermes-gateway",  # systemd unit behind the Gateway tile
         "settings_url": "settings/",      # link in the sidebar; "" hides it
     },
-    "i18n": {"default": "en", "languages": ["en", "ru"]},
+    "i18n": {"default": "en", "languages": ["en", "ru", "zh"]},
     "timezone": {"name": "UTC", "offset_hours": 0, "label": "UTC"},
     # No provider is assumed: the engine cannot know which billing_provider values
     # your installation writes, and a wrong guess would silently label real money as
@@ -99,22 +101,22 @@ DEFAULTS: dict[str, Any] = {
         "watchdogs": [],                   # [{"id": "...", "label": "Tirith watchdog", "schedule": "every 15 min"}]
         "name_strip_prefixes": [],         # e.g. ["Agent:", "Family:"] — owner prefixes cut from job names
         "categories": [                    # first keyword match wins; key → CSS colour class
-            {"key": "dream", "keywords": ["dream", "сон"], "class": "cy", "legend": {"en": "memory consolidation", "ru": "консолидация памяти"}},
-            {"key": "report", "keywords": ["report", "digest", "отчёт", "обзор", "дайджест"], "class": "am", "legend": {"en": "analytics & reports", "ru": "аналитика и отчёты"}},
+            {"key": "dream", "keywords": ["dream", "сон"], "class": "cy", "legend": {"en": "memory consolidation", "ru": "консолидация памяти", "zh": "记忆整理"}},
+            {"key": "report", "keywords": ["report", "digest", "отчёт", "обзор", "дайджест"], "class": "am", "legend": {"en": "analytics & reports", "ru": "аналитика и отчёты", "zh": "分析与报告"}},
         ],
-        "default_category": {"class": "lime", "legend": {"en": "reminders & other", "ru": "напоминания и прочее"}},
-        "system_category": {"class": "n", "legend": {"en": "system", "ru": "система"}},
+        "default_category": {"class": "lime", "legend": {"en": "reminders & other", "ru": "напоминания и прочее", "zh": "提醒及其他"}},
+        "system_category": {"class": "n", "legend": {"en": "system", "ru": "система", "zh": "系统"}},
         # system crontab lines to plot: substring of the command → label
         "system_jobs": [
-            {"match": "git-autosync", "label": {"en": "Config autosync", "ru": "Автосинк GitHub"}},
-            {"match": "hermes-dashboard", "label": {"en": "Dashboard regeneration", "ru": "Регенерация дашборда"}},
+            {"match": "git-autosync", "label": {"en": "Config autosync", "ru": "Автосинк GitHub", "zh": "配置自动同步"}},
+            {"match": "hermes-dashboard", "label": {"en": "Dashboard regeneration", "ru": "Регенерация дашборда", "zh": "重建仪表盘"}},
         ],
     },
     "security": {
         "shield_file": "",                 # e.g. "SHIELD.md" — its git date is shown
-        "shield_bullets": {"en": [], "ru": []},
+        "shield_bullets": {"en": [], "ru": [], "zh": []},
         "evals_path": "",                  # e.g. "evals/prompt-injection/evals.json"
-        "evals_bullets": {"en": [], "ru": []},
+        "evals_bullets": {"en": [], "ru": [], "zh": []},
         "log_files": ["logs/gateway.log", "logs/gateway.log.1", "logs/agent.log",
                       "logs/agent.log.1", "logs/errors.log", "logs/errors.log.1"],
         "tirith_regex": r"tirith\s+(?:path\s+resolved\s+to\s+None|spawn\s+failed|timed\s+out\s+after|returned\s+unexpected\s+exit\s+code)|tirith.*scanning\s+disabled",

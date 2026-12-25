@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from . import render
 from .common import atomic_write, cost_age_days, esc, read_json
 from .config import LANG_CHARS, Config, child_environment, load_config, set_current
-from .i18n import _, set_lang
+from .i18n import _, name as lang_name, set_lang
 from .settings_schema import BUDGET_HELP, SCHEMA
 
 MAX_UPLOAD = 5 * 1024 * 1024
@@ -410,7 +410,7 @@ def _age_txt(p: Path) -> str:
 # ── form widgets (design-system markup) ─────────────────────────────────
 
 def _fld(label: str, control: str, help_txt: str = "", unit: str = "", cls: str = "") -> str:
-    u = f'<span class="funit">{esc(unit)}</span>' if unit else ""
+    u = f'<span class="funit">{esc(_(unit))}</span>' if unit else ""
     h = f'<div class="fhint">{help_txt}</div>' if help_txt else ""
     return (f'<div class="fld {cls}"><label>{esc(label)}</label>'
             f'<div class="fctl">{control}{u}</div>{h}</div>')
@@ -447,7 +447,7 @@ def _sub_control(name: str, sub: dict, value, langs: list[str]) -> str:
         cur = value if isinstance(value, dict) else ({langs[0]: value} if value else {})
         out = ""
         for l in langs:
-            out += '<span class="minilang">' + esc(l) + "</span>" + _input(name + "." + l, cur.get(l, ""))
+            out += '<span class="minilang">' + esc(lang_name(l)) + "</span>" + _input(name + "." + l, cur.get(l, ""))
         return out
     if kind == "select":
         return _select(name, value, sub["options"])
@@ -535,14 +535,14 @@ def render_field(cfg: Config, data: dict, f: dict, langs: list[str]) -> str:
         for l in langs:
             box = (_textarea(path + "." + l, cur.get(l, ""), 3) if f.get("textarea")
                    else _input(path + "." + l, cur.get(l, "")))
-            ctl += '<div class="langrow"><span class="minilang">' + esc(l) + "</span>" + box + "</div>"
+            ctl += '<div class="langrow"><span class="minilang">' + esc(lang_name(l)) + "</span>" + box + "</div>"
         return _fld(label, ctl, help_txt)
     if kind == "i18n_lines":
         cur = cur if isinstance(cur, dict) else {}
         ctl = ""
         for l in langs:
             box = _textarea(path + "." + l, "\n".join(cur.get(l, []) or []), 4)
-            ctl += '<div class="langrow"><span class="minilang">' + esc(l) + "</span>" + box + "</div>"
+            ctl += '<div class="langrow"><span class="minilang">' + esc(lang_name(l)) + "</span>" + box + "</div>"
         return _fld(label, ctl, help_txt or _("One item per line."))
     if kind in ("objects", "map"):
         hint = '<div class="fhint">' + help_txt + "</div>" if help_txt else ""

@@ -131,12 +131,12 @@ def items(d: dict) -> list[dict]:
     if waiting:
         p = d["pending"]
         parts = [f'{gen_approvals.label(k)}: <b>{p[k]["count"]}</b>' for k in gen_approvals.KINDS if p[k]["count"]]
-        add(AMBER, _("Waiting for your approval") + ". " + " · ".join(parts), "mem", "approvals", _("approvals"),
+        add(AMBER, _("Waiting for your approval. {what}").format(what=" · ".join(parts)), "mem", "approvals", _("approvals"),
             max(p[k]["age"] for k in gen_approvals.KINDS if p[k]["count"]))
     loud = [r for r in d["tools"] or [] if r["loud"]]
     if loud:
         more = " · " + _("and {n} more").format(n=len(loud) - 1) if len(loud) > 1 else ""
-        add(AMBER, _("A tool keeps failing") + ". " + gen_tool_failures.line(loud[0]) + more, "cost", "toolfail",
+        add(AMBER, _("A tool keeps failing. {what}").format(what=gen_tool_failures.line(loud[0]) + more), "cost", "toolfail",
             _("tool failures"), d["now"] - loud[0]["last"])
     return sorted(out, key=lambda i: i["color"] != RED)       # stable: the order above holds within a colour
 

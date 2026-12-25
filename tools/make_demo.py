@@ -263,7 +263,7 @@ DASHBOARD_JSON = {
               "config_repo_label": "demo data — nothing here is real",
               "people": [{"label": "Owner", "handle": "@owner"}, {"label": "Partner", "handle": "@partner"}]},
     "paths": {"settings_url": "", "venv_python": "", "history_csv": "cache/dashboard-history.csv"},
-    "i18n": {"default": "en", "languages": ["en", "ru"]},
+    "i18n": {"default": "en", "languages": ["en", "ru", "zh"]},
     "timezone": {"name": "Europe/Berlin", "offset_hours": 2, "label": "CEST"},
     "providers": {
         "primary": {"id": "openai-codex", "label": "Codex", "billing": "subscription",
@@ -576,7 +576,7 @@ def main(argv=None) -> int:
                         "--config", str(home / "dashboard" / "dashboard.json"), "--out", str(out)],
                        env=env, text=True)
     if r.returncode == 0:
-        print("demo pages in %s (index.html, index.ru.html, connectors.html)" % out)
+        print("demo pages in %s (index.html, index.ru.html, index.zh.html, connectors.html)" % out)
     return r.returncode
 
 

@@ -49,9 +49,12 @@
   --paid-border:rgba(255,169,60,.4); --paid-grad:rgba(255,169,60,.07);
   --spk-peak:#b8761f;
 
-  --f-dis:"Unbounded",sans-serif;
-  --f-body:"Onest",sans-serif;
-  --f-num:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  /* the web fonts have no Chinese characters: those come from the system. The named fonts stand before the
+     generic one, which for monospace is a thin serif on Windows */
+  --f-cjk:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC";
+  --f-dis:"Unbounded",var(--f-cjk),sans-serif;
+  --f-body:"Onest",var(--f-cjk),sans-serif;
+  --f-num:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,var(--f-cjk),monospace;
 }
 [data-theme=light]{
   color-scheme:light;
@@ -845,11 +848,13 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
    LANGUAGE SWITCH (rail)
    ============================================================ */
 .langsw{display:flex;gap:4px;margin:2px 12px 8px}
-.langsw a{flex:1;text-align:center;font:600 11px/1 "JetBrains Mono",monospace;letter-spacing:.06em;
+.langsw a{flex:1;text-align:center;font:600 11px/1 "JetBrains Mono",var(--f-cjk),monospace;letter-spacing:.06em;
   color:var(--ink3);padding:6px 0;border:1px solid var(--line);border-radius:8px;text-decoration:none;
   transition:background .2s,color .2s}
 .langsw a.on{color:var(--brand-d);border-color:var(--brand);background:var(--brand-bg)}
 .langsw a:hover{color:var(--ink)}
+/* in the header of a phone a button is as wide as its word: 中文 must not break into two lines */
+@media(max-width:1023px){.rail .langsw{margin:0 2px}.rail .langsw a{flex:0 0 auto;padding:7px 8px;white-space:nowrap}}
 @media print{.langsw{display:none}}
 
 /* ============================================================
@@ -935,3 +940,10 @@ details summary{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;tex
   .rowset .orow{border-top:1px solid var(--edge2);padding-top:8px}
   .rowdel{justify-self:end}
 }
+
+/* ============================================================
+   CHINESE (html lang="zh-CN"): spacing and capitals are tools of the Latin alphabet. Tracking pulls the
+   characters apart or squeezes them, and a character has too many strokes for 8–11 px.
+   ============================================================ */
+:lang(zh) body *{letter-spacing:0!important}
+:lang(zh) .dg :is(.kd,.ms,.lb,.lbc,.lba,.lbd){font-size:11px}

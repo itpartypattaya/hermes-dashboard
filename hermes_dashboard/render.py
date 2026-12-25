@@ -2,7 +2,7 @@
 
 Everything the old bash heredoc did, but in Python: no `$`/backtick traps,
 strings go through i18n, and the page is assembled from generator sections.
-Two languages = two static files (index.html for the default language,
+Every language is a static file of its own (index.html for the default language,
 index.<lang>.html for the others) plus a small script that remembers the
 choice in localStorage and redirects on first load.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .common import esc
 from .config import Config
-from .i18n import _
+from .i18n import HTML_LANG, _, name as lang_name
 
 ASSETS = Path(__file__).parent.parent / "assets"
 FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
@@ -151,7 +151,7 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
                     'pg={' + pages + '};if(hl&&hl!==cur&&pg[hl]&&!location.hash.match(/nolang/)){'
                     'location.replace(pg[hl]+location.hash)}}catch(e){}</script>')
     return (
-        f'<!doctype html><html lang="{esc(lang)}"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="robots" content="noindex, nofollow">'
         f'<title>{esc(title)}</title>' + favicon_link(cfg)
@@ -170,7 +170,7 @@ def lang_switch(cfg: Config, lang: str, base: str = "index", link_prefix: str = 
     for l in langs:
         on = " on" if l == lang else ""
         href = f"?lang={l}" if base == "settings" else link_prefix + page_name(l, cfg, base)
-        items += f'<a class="lsw{on}" data-lang="{esc(l)}" href="{esc(href)}">{esc(l.upper())}</a>'
+        items += f'<a class="lsw{on}" data-lang="{esc(l)}" href="{esc(href)}">{esc(lang_name(l))}</a>'
     return f'<div class="langsw">{items}</div>'
 
 

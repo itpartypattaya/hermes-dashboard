@@ -55,7 +55,7 @@ def build(out: Path) -> None:
 
 
 def main(argv=None) -> int:
-    langs = list(argv if argv is not None else sys.argv[1:]) or ["en", "ru"]
+    langs = list(argv if argv is not None else sys.argv[1:]) or ["en", "ru", "zh"]
     from PIL import Image
     from playwright.sync_api import sync_playwright
 
