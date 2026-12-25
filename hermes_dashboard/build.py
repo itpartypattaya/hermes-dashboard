@@ -15,15 +15,19 @@ import subprocess
 import sys
 import tempfile  # noqa: F401 — tests patch it here
 import time
+from collections import defaultdict
 from pathlib import Path
 
 from . import (gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
-               gen_events, gen_helpers, gen_memory_map, gen_models, gen_security, gen_skill_use, gen_tool_failures,
-               gen_turns, gen_usage, history, quota_history, render, sysinfo)
+               gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
+               gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, quota_history, render, sysinfo)
 from .common import (active, atomic_write, deliberate_paid, esc, fallback, fmt_tok, home,
-                     primary_model, read_text_safe, scalar, usage_from, yaml_get)
+                     primary, primary_id, read_text_safe, recorded_id, scalar, usage_from, yaml_get)
+from .gen_banner import chain_card, fallback_words
+from .gen_memory import (MEMORY_UNKNOWN, facts_tile, facts_total, holo_store, _memory_dict, facts_caption, memory_facts, pct_txt, s,  # noqa: F401
+                         view_memory)
 from .config import Config, child_environment, load_budgets_env, load_config, set_current
-from .i18n import _, set_lang
+from .i18n import _, punctuate, set_lang
 
 
 # ── data that does not depend on the language ─────────────────────────
@@ -49,17 +53,7 @@ def collect_kpis(cfg: Config) -> dict:
         "MEMCALLS": "SELECT count(*) FROM messages WHERE tool_name='memory' AND timestamp >= strftime('%s','now','-30 days')",
     }
     out = {k: scalar(sql, default=None) for k, sql in q.items()}
-    # facts in the memory store
-    facts = None
-    mem_db = home() / "memory_store.db"
-    if mem_db.is_file():
-        import sqlite3
-        try:
-            with sqlite3.connect(f"file:{mem_db}?mode=ro", uri=True) as db:
-                facts = db.execute("SELECT count(*) FROM facts").fetchone()[0]
-        except sqlite3.Error:
-            facts = None
-    out["FACTS"] = facts
+    out["FACTS"] = facts_total(cfg)
     return out
 
 
@@ -68,7 +62,8 @@ def run_collectors(cfg: Config) -> None:
     py = cfg.venv_python or sys.executable
     env = child_environment(cfg.home, {
         "HERMES_DASHBOARD_TZ_OFFSET_H": str(cfg.get("timezone.offset_hours", 0)),
-        "HERMES_DASHBOARD_PROVIDER": str(cfg.get("providers.primary.id", "openai-codex")),
+        "HERMES_DASHBOARD_PROVIDER": primary_id(cfg),
+        "HERMES_DASHBOARD_QUOTA_CACHE": str(cfg.get("providers.primary.quota_cache") or ""),
         "PYTHONPATH": str(Path(__file__).parent.parent)})
     jobs = []
     if cfg.get("providers.primary.quota_cache"):
@@ -76,7 +71,7 @@ def run_collectors(cfg: Config) -> None:
         # interpreter with -I, which ignores PYTHONPATH, so a module name stops
         # resolving there (see codex_quota's docstring).
         jobs.append(("codex_quota", [py, str(Path(__file__).parent / "collectors" / "codex_quota.py"), "--write-cache"]))
-    if any(p.get("cost_cache") for p in cfg.get("providers.paid", [])):
+    if any(p.get("cost_cache") for p in [cfg.get("providers.primary")] + cfg.get("providers.paid", [])):
         jobs.append(("anthropic_cost", [sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"]))
     for name, cmd in jobs:
         # A missing venv python or a hung network call must not cost the whole
@@ -89,48 +84,6 @@ def run_collectors(cfg: Config) -> None:
                 print(f"[collector] {name}: rc={r.returncode} {r.stderr.strip()[-300:]}", file=sys.stderr)
         except (OSError, subprocess.SubprocessError) as e:
             print(f"[collector] {name}: not run ({e})", file=sys.stderr)
-
-
-def _memory_dict(memch: int = 0, userch: int = 0, memlim: int = 0,
-                 userlim: int = 0, ment: int = 0) -> dict:
-    """The one place that says what memory_facts() returns.
-
-    A second literal spelling the same keys (the fallback used when the probe
-    fails) drifts the moment a key is added: the view indexes these directly,
-    so a missing one turns a failed probe into a failed page.
-    """
-    return {"MEMCH": memch, "USERCH": userch, "MEMLIM": memlim, "USERLIM": userlim,
-            "MEMENT": ment,
-            # no declared limit → no percentage; a made-up denominator would be a lie
-            "MEMPCT": memch * 100 // memlim if memlim else None,
-            "USERPCT": userch * 100 // userlim if userlim else None}
-
-
-MEMORY_UNKNOWN = _memory_dict()
-
-
-def memory_facts(cfg: Config) -> dict:
-    def chars(rel: str) -> int:
-        return len(read_text_safe(home() / rel))
-
-    def limit(key: str, dflt: int) -> int:
-        try:
-            return int(yaml_get(f"memory.{key}", "") or dflt)
-        except ValueError:
-            return dflt
-
-    memch = chars(cfg.get("memory.memory_file", "memories/MEMORY.md"))
-    userch = chars(cfg.get("memory.user_file", "memories/USER.md"))
-    memlim = limit("memory_char_limit", cfg.number("memory.memory_char_limit_default", 2600, int))
-    userlim = limit("user_char_limit", cfg.number("memory.user_char_limit_default", 1700, int))
-    ment = read_text_safe(home() / cfg.get("memory.memory_file", "memories/MEMORY.md")).count("§")
-    return _memory_dict(memch, userch, memlim, userlim, ment)
-
-
-def cls_pct(p) -> str:
-    if p is None:
-        return ""
-    return "no" if p >= 97 else ("warn" if p >= 85 else "ok")
 
 
 def share_class(pct) -> str:
@@ -149,82 +102,39 @@ def load_class(load: str, cores) -> str:
     return "no" if per_core >= 2 else ("warn" if per_core >= 1 else "ok")
 
 
-def pct_txt(p) -> str:
-    return "—" if p is None else f"{p}%"
+def load_word(cls: str) -> str:
+    return {"ok": _("calm"), "warn": _("busy"), "no": _("overloaded")}.get(cls, "—")
 
 
-def limit_txt(cur: int, lim: int) -> str:
-    return f"{cur} / {lim} " + _("chars") if lim else f"{cur} " + _("chars") + " · " + _("no limit declared")
+def room(text: str) -> str:
+    """"49 GB" large, "free of 80" small: sysinfo puts them on two lines."""
+    left, _nl, rest = text.partition("\n")
+    return esc(left) + (f" <small>{esc(rest)}</small>" if rest else "")
 
 
-def facts_caption(total, recall) -> str:
-    """The store keeps what search has stopped finding; the memory map counts only the rest. One tile
-    says both, or the two numbers on one page look like a mistake."""
-    if not total:
-        return "holographic · SQLite"
-    if recall is None or recall > total:
-        return _("all that is stored; search may not find a part of it")
-    if recall == total:
-        return _("the agent can recall all of them")
-    return _("stored; the agent can recall {n}").format(n=recall)
-
-
-def s(v, dash="—"):
-    return dash if v is None else str(v)
+def room_word(share) -> str:
+    """"used 91% · running out": the number and what it means."""
+    if share is None:
+        return "—"
+    note = {"warn": _("running out"), "no": _("almost none left")}.get(share_class(share))
+    return _("used") + f" {round(share)}%" + (f" · <b>{note}</b>" if note else "")
 
 
 # ── views ─────────────────────────────────────────────────────────────
 
-def chain_card(cfg: Config, state: dict) -> str:
-    """Routing policy: primary → paid fallbacks → free tiers, with the live active step."""
-    prim = cfg.get("providers.primary", {})
-    model_main = primary_model()
-
-    def node(key, rank, name, desc, price, extra=""):
-        cls, pip, note = "lnk", "pip off", ""
-        if key == state.get("active"):
-            cls, pip, note = "lnk act", "pip on", f' · <b>{_("answering now")}</b>'
-        if key == "primary" and state.get("primary") == "rejected":
-            pip = "pip bad"
-            note = f' · <b>{_("credential rejected — sign in again")}</b>'
-        if key == "primary" and state.get("primary") == "cooldown":
-            pip = "pip bad"
-            note = (f' · <b>{_("unavailable until {t}").format(t=esc(state.get("reset")))}</b>' if state.get("reset")
-                    else f' · <b>{_("unavailable")}</b>')
-        if extra:
-            cls += " " + extra
-        return (f'<div class="{cls}"><span class="{pip}"></span><div class="w"><div class="r">{esc(rank)}</div>'
-                f'<div class="n">{esc(name)}</div><div class="d">{esc(desc)}{note}</div></div><div class="c">{esc(price)}</div></div>')
-
-    sub = float(prim.get("subscription_usd_month", 0) or 0)
-    nodes = node("primary", _("primary · decisions"), f'{prim.get("label", "")} {model_main}'.strip(),
-                 _("analysis, memory, reasoning cron"), f"${sub:.0f}/" + _("mo") if sub else _("usage"))
-    for i, p in enumerate(cfg.get("providers.paid", []), 1):
-        nodes += node(p["id"], _("reserve {n} · paid").format(n=i), str(p.get("label", p["id"])),
-                      _("usage-billed API"), f"${float(p.get('in_per_m', 0)):.2f}/1M", "pay")
-    for f in cfg.get("providers.free", []):
-        nodes += node("free", _("reserve · free"), str(f.get("label", f.get("id"))), _("free key · last resort"), "$0")
-    chain = " → ".join([str(p.get("label", p["id"])) for p in cfg.get("providers.paid", [])]
-                       + [str(f.get("label", f.get("id"))) for f in cfg.get("providers.free", [])])
-    algo = _("<b>{p}</b> answers by default. When it is unavailable (429/529/503/connection) the request walks the chain: <b>{c}</b> — a stepwise degradation by cost and quality, the user is never left without an answer. Simple reminders run as <b>script-only cron</b> without an inference call.").format(
-        p=esc(prim.get("label", "primary")), c=esc(chain) or "—")
-    return (f'<div class="sec"><div class="sec-h"><h2>{_("Models and routing")}</h2><span class="ln"></span>'
-            f'<span class="note">{_("primary — decisions · on failure — the fallback chain")}</span></div>'
-            f'<div class="card full"><h3>{_("Routing and fallback policy")}</h3><div class="chainv">{nodes}</div>'
-            f'<div class="algo">{algo}</div></div></div>')
+def tok(n) -> str:
+    """Tokens; "—" when there is no state.db to count them in, which is not a zero."""
+    return "—" if n is None else fmt_tok(n)
 
 
 def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> str:
     people = "".join(f'<span>{esc(p.get("label", ""))} · <b>{esc(p.get("handle", ""))}</b></span>'
                      for p in cfg.get("agent.people", []))
     fam = f'<div class="fam">{people}</div>' if people else ""
-    fb = k.get("FALLBACK7")
-    fbclass = "warn" if (fb or 0) > 0 else "ok"
-    fb_sub = _("forced switches to a paid provider")
-    if (k.get("PAIDCLI7") or 0) > 0:
-        fb_sub = _("forced · plus {n} deliberate paid runs outside the interactive sources").format(n=k["PAIDCLI7"])
+    fbclass, fb, fb_sub = fallback_words(k.get("FALLBACK7"), k.get("PAIDCLI7"), cfg)
     dot = host["dot"]
     pulse = "pip on" if host["gwcls"] == "ok" else "pip"
+    load = load_class(host["load"], host["cores"])
     return (
         f'<section class="view on" id="v-over">'
         f'<div class="vh"><div class="kick">{esc(cfg.text(cfg.get("agent.tagline"), lang))}</div>'
@@ -234,15 +144,15 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
         + '<div class="kpis prime" id="tiles">'
         f'<div class="kpi {host["gwcls"]}"><div class="l"><span class="{pulse}" style="background:{dot}"></span>Gateway</div><div class="v">{esc(host["gwt"])}</div><div class="x">{_("uptime")} {esc(host["up"])}</div></div>'
         f'<div class="kpi"><div class="l">{_("Sessions · 7 days")}</div><div class="v">{s(k["SESS7"])}</div><div class="x">{_("with a model call")} · cron: {s(k["CRON7"])} · {_("no answer")}: {s(k["PASSIVE7"])} {deltas.get("sess7", "")}</div></div>'
-        f'<div class="kpi {fbclass}"><div class="l">{_("Fallback · 7 days")}</div><div class="v">{s(fb)}</div><div class="x">{esc(fb_sub)} {deltas.get("fallback7", "")}</div></div>'
-        f'<div class="kpi info"><div class="l">{_("Input · 7 days")}</div><div class="v">{fmt_tok(k["TOK7_IN"] or 0)}</div><div class="x">cron: {fmt_tok(k["TOK7_CRON"] or 0)} {deltas.get("input7d", "")}</div></div>'
+        f'<div class="kpi {fbclass}"><div class="l">{_("Fallback · 7 days")}</div><div class="v">{esc(fb)}</div><div class="x">{esc(fb_sub)} {deltas.get("fallback7", "")}</div></div>'
+        f'<div class="kpi info"><div class="l">{_("Input · 7 days")}</div><div class="v">{tok(k["TOK7_IN"])}</div><div class="x">cron: {tok(k["TOK7_CRON"])} {deltas.get("input7d", "")}</div></div>'
         '</div><div class="kpis sub">'
-        f'<div class="kpi {load_class(host["load"], host["cores"])}"><div class="l">{_("Load 1/5/15")}</div><div class="v">{esc(host["load"])}</div><div class="x">{_("processor · cores: {n}").format(n=esc(host["cores"]))}</div></div>'
-        f'<div class="kpi {share_class(host["diskp"])}"><div class="l">{_("Server disk")}</div><div class="v">{esc(host["disk"])}</div><div class="x">{_("used")} {pct_txt(None if host["diskp"] is None else round(host["diskp"]))}</div></div>'
-        f'<div class="kpi {share_class(host["ramp"])}"><div class="l">{_("Server RAM")}</div><div class="v">{esc(host["ram"])}</div><div class="x">{_("used / total")}</div></div>'
+        f'<div class="kpi {load}"><div class="l">{_("Load 1/5/15")}</div><div class="v">{load_word(load)}</div><div class="x">{esc(host["load"])} · {_("processor cores: {n}").format(n=esc(host["cores"]))}</div></div>'
+        f'<div class="kpi {share_class(host["diskp"])}"><div class="l">{_("Server disk")}</div><div class="v">{room(host["disk"])}</div><div class="x">{room_word(host["diskp"])}</div></div>'
+        f'<div class="kpi {share_class(host["ramp"])}"><div class="l">{_("Server RAM")}</div><div class="v">{room(host["ram"])}</div><div class="x">{room_word(host["ramp"])}</div></div>'
         f'<div class="kpi"><div class="l">{_("Messages · total")}</div><div class="v">{s(k["MSGS"])}</div><div class="x">{s(k["SESS"])} {_("sessions with a model, all time")}</div></div>'
-        f'<div class="kpi info"><div class="l">{_("Output / reasoning · 7d")}</div><div class="v">{fmt_tok(k["TOK7_OUT"] or 0)} / {fmt_tok(k["TOK7_REASON"] or 0)}</div><div class="x">{_("model requests: {n}").format(n=s(k["TOK7_CALLS"]))}</div></div>'
-        f'<div class="kpi info"><div class="l">{_("Facts in memory")}</div><div class="v">{s(k["FACTS"])}</div><div class="x">{esc(facts_caption(k["FACTS"], host["recall"]))}</div></div>'
+        f'<div class="kpi info"><div class="l">{_("Output / reasoning · 7d")}</div><div class="v">{tok(k["TOK7_OUT"])} / {tok(k["TOK7_REASON"])}</div><div class="x">{_("model requests: {n}").format(n=s(k["TOK7_CALLS"]))}</div></div>'
+        + facts_tile(cfg, k["FACTS"], host["recall"], host["m"]) +
         f'<div class="kpi"><div class="l">{_("Custom skills")}</div><div class="v">{host["skilln"]}</div><div class="x">{_("skills of this agent")}</div></div>'
         '</div>'
         + chain_card(cfg, host["chain"])
@@ -254,81 +164,16 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
 
 def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", cards: str = "", advice: str = "") -> str:
     """`advice` opens the tab, `models` stands under the provider cards it adds up to, `cards` close it."""
-    prim = cfg.get("providers.primary", {})
+    quota = cfg.get("providers.primary.quota_cache")
     return (
         '<section class="view" id="v-cost">'
         f'<div class="vh"><div class="kick">{_("Money and limits")}</div><h1>{_("Cost")}</h1>'
-        f'<p>{_("The {p} subscription is fixed; anything above it is paid fallback, and it should stay near zero.").format(p=esc(prim.get("label", "primary")))}</p>'
-        f'<div class="meta">{_("tariffs from")} <b>dashboard.json</b> · {_("live quota from")} <b>{esc(prim.get("quota_cache", "—"))}</b></div></div>'
+        f'<p>{gen_usage.intro()}</p>'
+        f'<div class="meta">{gen_usage.prices_from()}' + (f' · {_("live quota from")} <b>{esc(quota)}</b>' if quota else "") + '</div></div>'
         + (f'<div class="sec">{advice}</div>' if advice else "")
         + (usage or f'<div class="sec"><div class="card"><div style="color:var(--ink3);font-size:13px">{_("Usage data unavailable (state.db).")}</div></div></div>')
         + models + analytics + (f'<div class="sec">{cards}</div>' if cards else "")
         + f'<div class="printonly">{_("system dashboard")} · {_("Cost")}</div></section>'
-    )
-
-
-def view_memory(cfg: Config, k: dict, m: dict, deltas: dict, host: dict) -> str:
-    facts = s(k["FACTS"])
-    # only with the tab on: off, this view is byte-for-byte what it was
-    map_link = (f'<div class="sec"><a class="chip" href="#mmap">{_("What exactly the agent remembers — the memory map")} →</a></div>'
-                if cfg.get("views.memory_map", False) else "")
-    growth = deltas.get("facts") or f'<span style="color:var(--ink3);font-size:13px">{_("history is accumulating")}</span>'
-    backup = cfg.get("memory.backup_branch", "")
-    meta = f'{_("limits from")} <b>config.yaml</b>' + (f' · {_("backup to branch")} <b>{esc(backup)}</b> {_("daily at")} {esc(host["sync_at"])}' if backup else "")
-    return (
-        '<section class="view" id="v-mem">'
-        f'<div class="vh"><div class="kick">{_("Four layers")}</div><h1>{_("Memory")}</h1>'
-        f'<p>{_("Two of the four layers are bounded: they have a hard character ceiling, and when it is close the nightly consolidation must compress, not append.")}</p>'
-        f'<div class="meta">{meta}</div></div>'
-        '<div class="kpis">'
-        f'<div class="kpi info"><div class="l">Holographic</div><div class="v">{facts}</div><div class="x">{esc(facts_caption(k["FACTS"], host.get("recall")))}</div></div>'
-        f'<div class="kpi info"><div class="l">{_("Fact growth")}</div><div class="v" style="font-size:17px">{growth}</div><div class="x">{_("holographic dynamics · 7d")}</div></div>'
-        f'<div class="kpi {cls_pct(m["MEMPCT"])}"><div class="l">MEMORY.md</div><div class="v">{pct_txt(m["MEMPCT"])}</div><div class="x">{limit_txt(m["MEMCH"], m["MEMLIM"])} · {m["MEMENT"]} §</div></div>'
-        f'<div class="kpi {cls_pct(m["USERPCT"])}"><div class="l">USER.md</div><div class="v">{pct_txt(m["USERPCT"])}</div><div class="x">{limit_txt(m["USERCH"], m["USERLIM"])}</div></div>'
-        f'<div class="kpi"><div class="l">{_("Memory calls · 30d")}</div><div class="v">{s(k["MEMCALLS"])}</div><div class="x">{_("memory tool")} · {_("read+write")}</div></div>'
-        f'<div class="kpi"><div class="l">{_("Transcripts")}</div><div class="v">{s(k["MSGS"])}</div><div class="x">state.db · {_("short-term memory")}</div></div>'
-        '</div>' + map_link + host.get("approvals", "")
-        + memory_flow_svg(facts, s(k["MSGS"]), pct_txt(m["MEMPCT"]))
-        + f'<div class="printonly">{_("system dashboard")} · {_("Memory")}</div></section>'
-    )
-
-
-def memory_flow_svg(facts: str, msgs: str, mempct: str) -> str:
-    return (
-        f'<div class="blk" style="margin-top:16px"><h2><em>◆</em> {_("Memory flow")} <span>{_("conversation → facts → consolidation")}</span></h2><div class="body">'
-        '<div class="dg">'
-        f'<svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{esc(_("Memory pipeline: input, accumulation, nightly consolidation, durable"))}">'
-        '<defs>'
-        '<marker id="m-lime" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-lime" d="M0 0L10 5L0 10z"/></marker>'
-        '<marker id="m-cy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-cy" d="M0 0L10 5L0 10z"/></marker>'
-        '<marker id="m-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-dim" d="M0 0L10 5L0 10z"/></marker>'
-        '</defs>'
-        '<line x1="223" y1="44" x2="223" y2="236" stroke="var(--line2)" stroke-dasharray="3 5"/>'
-        '<line x1="453" y1="44" x2="453" y2="236" stroke="var(--line2)" stroke-dasharray="3 5"/>'
-        '<line x1="683" y1="44" x2="683" y2="236" stroke="var(--line2)" stroke-dasharray="3 5"/>'
-        f'<g class="kd" text-anchor="middle"><text x="104" y="28">1 · {esc(_("INPUT"))}</text><text x="334" y="28">2 · {esc(_("ACCUMULATION — AUTOMATIC"))}</text><text x="564" y="28">3 · {esc(_("NIGHT"))}</text><text x="795" y="28">4 · {esc(_("DURABLE"))}</text></g>'
-        f'<g class="node-in" style="animation-delay:.05s"><rect class="nd" x="16" y="100" width="176" height="76" rx="11"/><text class="kd" x="34" y="122">{esc(_("CHATS"))}</text><text class="tt" x="34" y="144">{esc(_("Conversation"))}</text><text class="ms" x="34" y="162">{esc(_("voice · photo · text"))}</text></g>'
-        f'<g class="node-in" style="animation-delay:.14s"><rect class="nd-hub" x="246" y="52" width="176" height="76" rx="11"/><text class="kd" x="264" y="74">{esc(_("LONG-TERM"))}</text><text class="tt" x="264" y="96">{esc(_("Holographic facts"))}</text><text class="ms" x="264" y="114">memory_store.db · {esc(facts)}</text></g>'
-        f'<g class="node-in" style="animation-delay:.2s"><rect class="nd" x="246" y="148" width="176" height="76" rx="11"/><text class="kd" x="264" y="170">{esc(_("SHORT-TERM"))}</text><text class="tt" x="264" y="192">{esc(_("Transcripts"))}</text><text class="ms" x="264" y="210">state.db · {esc(msgs)}</text></g>'
-        f'<g class="node-in" style="animation-delay:.28s"><rect class="nd-cy" x="476" y="90" width="176" height="96" rx="11"/><text class="kd" x="494" y="112">{esc(_("FILTER · PRE-CHECK"))}</text><text class="tt" x="494" y="134">Dreaming</text><text class="ms" x="494" y="152">{esc(_("keep what is stable,"))}</text><text class="ms" x="494" y="168">{esc(_("let go of the temporary"))}</text></g>'
-        f'<g class="node-in" style="animation-delay:.36s"><rect class="nd-hub" x="706" y="52" width="178" height="76" rx="11"/><text class="kd" x="724" y="74">{esc(_("HARD CEILING"))} · {mempct}</text><text class="tt" x="724" y="96">MEMORY.md</text><text class="ms" x="724" y="114">{esc(_("§ rules · memory tool"))}</text></g>'
-        f'<g class="node-in" style="animation-delay:.42s"><rect class="nd" x="706" y="148" width="178" height="76" rx="11"/><text class="kd" x="724" y="170">{esc(_("HUMAN-CURATED · GIT"))}</text><text class="tt" x="724" y="192">USER.md + knowledge</text><text class="ms" x="724" y="210">{esc(_("profile and references"))}</text></g>'
-        f'<g class="node-in" style="animation-delay:.5s"><rect class="nd-off" x="476" y="246" width="176" height="54" rx="11"/><text class="ms" x="494" y="270">{esc(_("not stored:"))}</text><text class="ms" x="494" y="288">{esc(_("one-off events · decay"))}</text></g>'
-        '<path class="fld" d="M192 128 C214 124, 222 98, 244 92" marker-end="url(#m-dim)"/>'
-        '<path class="fld" d="M192 148 C214 152, 222 178, 244 184" marker-end="url(#m-dim)"/>'
-        f'<text class="lbd" x="218" y="252" text-anchor="middle">{esc(_("NO DECISION"))}</text>'
-        '<path class="flc draw" style="--len:70" d="M422 96 C448 102, 452 112, 474 120" marker-end="url(#m-cy)"/>'
-        '<path class="flc draw" style="--len:70" d="M422 180 C448 174, 452 164, 474 156" marker-end="url(#m-cy)"/>'
-        f'<text class="lbc" x="448" y="252" text-anchor="middle">{esc(_("READS THE WINDOW"))}</text>'
-        '<path class="fl draw" style="--len:70" d="M652 126 C674 120, 682 98, 704 92" marker-end="url(#m-lime)"/>'
-        f'<text class="lb" x="678" y="252" text-anchor="middle">{esc(_("PROMOTES"))}</text>'
-        '<path class="fld" d="M564 186 L564 244" marker-end="url(#m-dim)"/>'
-        '<path class="fl draw" style="--len:820" d="M790 224 C790 312, 660 348, 420 348 C238 348, 104 332, 104 178" marker-end="url(#m-lime)"/>'
-        f'<text class="lb" x="430" y="372" text-anchor="middle">{esc(_("WHAT WAS PROMOTED RETURNS INTO THE NEXT CONVERSATION"))}</text>'
-        '</svg></div>'
-        f'<div class="dglg"><span><i style="background:var(--lime)"></i>{esc(_("managed flow — promotion"))}</span><span><i style="background:var(--cyan)"></i>{esc(_("reads the window"))}</span><span><i style="background:var(--flow-dim)"></i>{esc(_("happens by itself, no decision"))}</span></div>'
-        f'<div class="algo"><b>{_("4 layers.")}</b> {_("<b>Holographic</b> (memory_store.db — facts with trust/retrieval) · <b>runtime MEMORY/USER</b> (bounded Hermes memory, changed through the memory tool; at 100% dreaming must consolidate, not append) · <b>state.db</b> (transcripts and token telemetry) · versioned references (<b>root USER/MEMORY + knowledge/</b>). <b>Flow:</b> conversation → facts; at night <b>dreaming</b> promotes stable facts through a pre-check, does not delete decays and does not store one-off events.")}</div>'
-        '</div></div>'
     )
 
 
@@ -383,7 +228,7 @@ def _warn_primary_mismatch(cfg: Config) -> None:
     """
     declared = str(cfg.get("providers.primary.id", "") or "")
     running = str(yaml_get("model.provider", "") or "")
-    if declared and running and declared != running:
+    if declared and running and running.lower() != "auto" and declared not in (running, recorded_id(running)):
         print("[config] providers.primary.id is %r but config.yaml says model.provider is %r "
               "— cost will be attributed to a provider the agent does not use"
               % (declared, running), file=sys.stderr)
@@ -441,30 +286,30 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     _warn_primary_mismatch(cfg)
     _safe("collectors", lambda: run_collectors(cfg))
     _safe("quota-history", quota_history.record)
-    k = _safe("kpis", lambda: collect_kpis(cfg), {})
+    k = _safe("kpis", lambda: collect_kpis(cfg), defaultdict(lambda: None))   # no number is a dash
     m = _safe("memory", lambda: memory_facts(cfg), MEMORY_UNKNOWN)
     deltas = _safe("history", lambda: history.update_and_deltas({
         "facts": k.get("FACTS"), "input7d": k.get("TOK7_IN"),
         "fallback7": k.get("FALLBACK7"), "sess7": k.get("SESS7"),
     }), {})
-    chain = _safe("chain", gen_banner.state, {})
     gw = _safe("gateway", sysinfo.gateway_state, "")
     sha, commit = _safe("git", sysinfo.git_head, ("—", "—"))
-    disk, diskp = _safe("disk", sysinfo.disk, ("—", None))
-    ram, ramp = _safe("ram", sysinfo.ram, ("—", None))
+    _text, diskp = _safe("disk", sysinfo.disk, ("—", None))
+    _text, ramp = _safe("ram", sysinfo.ram, ("—", None))
     gwcls, gwdot = sysinfo.gateway_look(gw)
     every = _safe("cron-freq", lambda: sysinfo.cron_every_minutes("hermes-dashboard")
-                  or sysinfo.cron_every_minutes("dashboard-gen"), 0)
+                  or sysinfo.cron_every_minutes("dashboard-gen") or 0, 0)
     skills = _safe("skills", gen_connectors.our_skill_names, [])
     # The memory map runs the plugin's exporter once per build (it is the same in
     # every language) and only when the tab is on: off, nothing is spawned.
+    built = int(time.time())
     mmap_on = bool(cfg.get("views.memory_map", False))
     mmap, mmap_err = (_safe("memory-map", lambda: gen_memory_map.load(cfg), (None, None), detail=False)
                       if mmap_on else (None, None))
     if mmap_on:
         _warn_if_open_to_all(out_dir)
     # the tile counts memory_store.db; a map of another store would put two memories in one caption
-    same_store = cfg.path_in_home(cfg.get("memory_map.store") or "memory_store.db") == home() / "memory_store.db"
+    same_store = cfg.path_in_home(cfg.get("memory_map.store") or "memory_store.db") == holo_store(cfg)
     recall = _safe("recallable", lambda: gen_memory_map.recallable(mmap), None, detail=False) if same_store else None
     # collected once: the languages differ in words, not in what happened
     ledger = _safe("cron-ledger", gen_cron_history.read_ledger, None)
@@ -474,8 +319,12 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     skill_use = _safe("skill-use", gen_skill_use.collect, None)
     turns = _safe("turns", gen_turns.collect, None)
     quota = _safe("quota-forecast", quota_history.forecast, None)
+    prompt = _safe("prompt", gen_prompt.collect, None, detail=False)
+    rules = _safe("rules", gen_rules.collect, None, detail=False)
+    memwork = _safe("memory-work", lambda: gen_memory_work.collect(cfg), None, detail=False)
     advice = _safe("advice", lambda: gen_advice.collect(helpers, tools, skill_use, turns, quota), None)
-    attention = _safe("attention", lambda: gen_attention.collect(gwcls, diskp, ramp, ledger, pending, tools, quota=quota), None)
+    attention = _safe("attention", lambda: gen_attention.collect(gwcls, diskp, ramp, ledger, pending, tools, quota=quota,
+                                                                 rules=rules, memwork=memwork), None)
     # without the ledger "nothing was skipped" is only what nobody has checked
     skipped = attention["skipped"] if attention and (ledger is not None or attention["skipped"]) else None
     written: list[Path] = []
@@ -489,32 +338,36 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             "up": _safe("uptime", sysinfo.uptime_text, "—"),
             "load": _safe("load", sysinfo.loadavg, "—"),
             "cores": _safe("cores", sysinfo.cores, 0),
-            "disk": disk, "diskp": diskp,
-            "ram": ram, "ramp": ramp,
+            # asked again for the words of this language; the share is the one the rest of the page was judged by
+            "disk": _safe("disk", sysinfo.disk, ("—", None))[0], "diskp": diskp,
+            "ram": _safe("ram", sysinfo.ram, ("—", None))[0], "ramp": ramp,
             "now": _safe("now", sysinfo.now_label, "—"),
             "sync": _safe("sync", sysinfo.last_sync, "—"),
             "sync_at": _safe("sync-at", lambda: sysinfo.cron_hhmm("autosync"), ""),
             "sha": sha, "commit": commit,
             "freq": _("every {n} min").format(n=every) if every else _("on schedule"),
-            "skilln": len(skills), "chain": chain,
+            "skilln": len(skills), "chain": _safe("chain", gen_banner.state, {}),
             "events": _safe("events", lambda: gen_events.build(skipped)),
             "security": _safe("security", gen_security.build),
-            "recall": recall,
+            "recall": recall, "m": m,
         }
         banner = _safe("banner", gen_banner.build, None)
         host["attention"] = (_safe("attention-block", lambda: gen_attention.build(attention, None if banner is None else bool(banner)),
                                    gen_attention.broken()) if attention else gen_attention.broken())
         host["approvals"] = _safe("approvals", lambda: gen_approvals.card(pending))
+        host["memwork"] = _safe("memory-work-card", lambda: gen_memory_work.card(memwork), detail=False)
+        host["rules"] = _safe("rules-card", lambda: gen_rules.card(rules))
         cron_runs = _safe("cron-history", lambda: gen_cron_history.card(ledger, skipped=skipped or ()))
         # what the agent did badly and what it carries for nothing: each card fails on its own
-        cards = "".join((_safe("answers", lambda: gen_turns.card(turns)),
+        cards = "".join((_safe("prompt-card", lambda: gen_prompt.card(prompt)),
+                         _safe("answers", lambda: gen_turns.card(turns)),
                          _safe("tool-failures", lambda: gen_tool_failures.card(tools)),
                          _safe("skills-unused", lambda: gen_skill_use.card(skill_use))))
         usage, analytics = _safe("usage", gen_usage.build, ("", ""))
         title = f'{cfg.get("agent.name")} — {_("system dashboard")}'
         page = (render.head(cfg, title, lang)
                 + render.rail(cfg, lang, "over", host["dot"], host["gwt"], host["sync"], sha, commit)
-                + '<main class="work"><div class="pad">' + (banner or "")
+                + '<main class="work"><div class="pad">' + render.stale_note(host["now"]) + (banner or "")
                 + _safe("overview", lambda: view_overview(cfg, k, deltas, host, lang))
                 + _safe("cost", lambda: view_cost(
                     cfg, usage, analytics,
@@ -528,16 +381,16 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                    if cfg.get("views.config_map", True) else "")
                 + f'<footer><span>{_("Private dashboard")} · {_("generated")} {esc(host["now"])}</span>'
                 + f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-dashboard"}</span></footer>'
-                + '</div></main>' + render.bottom_tabs(cfg, lang, "over") + render.script()
+                + '</div></main>' + render.bottom_tabs(cfg, lang, "over") + render.script(built, every)
                 + (gen_memory_map.script() if mmap_on else "") + '</body></html>')
         target = out_dir / render.page_name(lang, cfg)
-        _atomic_write(target, page)
+        _atomic_write(target, punctuate(page))
         written.append(target)
         if cfg.get("views.connectors", True):
             ctarget = out_dir / render.page_name(lang, cfg, "connectors")
             chtml = _safe("connectors", lambda: gen_connectors.build_page(cfg, lang, host))
             if chtml:
-                _atomic_write(ctarget, chtml)
+                _atomic_write(ctarget, punctuate(chtml))
                 written.append(ctarget)
     return written
 

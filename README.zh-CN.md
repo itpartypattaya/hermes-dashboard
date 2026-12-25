@@ -16,9 +16,9 @@ HTML 页面，配置几种语言就生成几种语言。
 
 `MIT` · `Python ≥ 3.9` · 仅用标准库 · 无需编译，页面不含框架 · 打开页面时只会请求网络字体（`views.web_fonts: false` 可将其一并去掉）
 
-![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.en.webp)
+![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.zh.webp)
 
-> 仪表盘界面目前只有英文和俄文，因此本页使用英文界面的截图；文中的界面名称保留英文，并附中文说明。
+> 仪表盘有中文界面，本页的截图就取自中文界面。文中的界面名称先写英文，括号里是中文界面上的名称。
 
 ---
 
@@ -28,7 +28,7 @@ HTML 页面，配置几种语言就生成几种语言。
 git clone https://github.com/itpartypattaya/hermes-dashboard
 cd hermes-dashboard
 python tools/make_demo.py /tmp/demo      # 虚构一个智能体：30 天的假遥测数据
-xdg-open /tmp/demo/index.html            # 或者：open /tmp/demo/index.html
+xdg-open /tmp/demo/index.zh.html         # 或者：open /tmp/demo/index.zh.html
 ```
 
 `make_demo.py` 会创建一个一次性的 `HERMES_HOME`（会话、聊天、cron 任务、记忆文件、账单导出），并在其上运行正常的构建，
@@ -41,14 +41,14 @@ xdg-open /tmp/demo/index.html            # 或者：open /tmp/demo/index.html
 
 | Cost（成本）：可以改什么、主模型 | Memory map（记忆地图）：什么与什么相关联 |
 |---|---|
-| [![Cost 视图，深色主题](docs/screenshots/cost.en.webp)](docs/screenshots/cost.en.webp) | [![记忆地图，关联图](docs/screenshots/memory-map.en.webp)](docs/screenshots/memory-map.en.webp) |
+| [![Cost 视图，深色主题](docs/screenshots/cost.zh.webp)](docs/screenshots/cost.zh.webp) | [![记忆地图，关联图](docs/screenshots/memory-map.zh.webp)](docs/screenshots/memory-map.zh.webp) |
 | **Automation（自动化）：所有 cron 任务的一天** | **Capability map（能力地图）：智能体会做什么** |
-| [![Automation 视图](docs/screenshots/automation.en.webp)](docs/screenshots/automation.en.webp) | [![能力地图，深色主题](docs/screenshots/capability-map.en.webp)](docs/screenshots/capability-map.en.webp) |
+| [![Automation 视图](docs/screenshots/automation.zh.webp)](docs/screenshots/automation.zh.webp) | [![能力地图，深色主题](docs/screenshots/capability-map.zh.webp)](docs/screenshots/capability-map.zh.webp) |
 
 <details>
 <summary>手机上的样子</summary>
 
-<img src="docs/screenshots/phone.en.webp" width="320" alt="手机上的总览，深色主题">
+<img src="docs/screenshots/phone.zh.webp" width="320" alt="手机上的总览，深色主题">
 
 </details>
 
@@ -88,11 +88,11 @@ flowchart LR
 
 | 视图 | 内容 |
 |---|---|
-| **Overview**（总览） | 最先是 **Needs attention**（需要关注）：最多五行，说明发生了什么、多久以前、去哪里查看，以及哪些内容未能检查；然后是 Gateway、运行时长、负载、磁盘、内存，带周环比的会话数与回退指标，标出*当前*生效环节的路由链，精选事件流，安全卡片（扫描器故障放行（fail-open）次数、看门狗状态、规则文件日期、evals 数量） |
-| **Cost**（成本） | 最先是 **What to change**（可以改什么）：按简单规则得出最多三条结论，每条都附数字和具体做法，直至设置名称；随后是主模型卡片（每周预算条、缓存命中率、推理占比、会话来源），实时订阅配额及其**预测**（按当前速度能否撑到重置），每个**付费**服务商一张卡片，金额分三个可信层级，免费额度，OAuth 连接器，辅助服务商；**按模型统计的支出**，与各卡片总和一致；**后台任务**（聊天标题、图片、压缩等）：每项花费多少、由哪个设置决定所用模型；随后是分析：经济性、路由健康度、每日 token（不含缓存，带刻度）、活跃度、常用工具、按聊天统计的请求；失败、触及上限或最昂贵的**回答**；**反复失败的工具**；**无人使用的技能** |
-| **Memory**（记忆） | 持久事实（存储了多少、智能体还能回忆起多少）及其增长，**等待你批准**的记忆和技能修改（只显示数量和等待时间，绝不显示文本），有上限的文件与其限额的对比，记忆工具调用，消息总数，记忆流水线示意图 |
+| **Overview**（总览） | 最先是 **Needs attention**（需要关注）：最多五行，说明发生了什么、多久以前、去哪里查看，哪些已检查且正常、哪些内容未能检查，以及页面的新旧程度；然后是 Gateway、运行时长、负载、磁盘、内存，带周环比的会话数与回退指标，标出*当前*生效环节的路由链，精选事件流，安全卡片（扫描器故障放行（fail-open）次数、看门狗状态、规则文件日期、evals 数量） |
+| **Cost**（成本） | 最先是 **What to change**（可以改什么）：按简单规则得出最多三条结论，每条都附数字和具体做法，直至设置名称；随后是主模型卡片（每周预算条、缓存命中率、推理占比、会话来源），实时订阅配额及其**预测**（按当前速度能否撑到重置），每个**付费**服务商一张卡片，金额分三个可信层级，免费额度，OAuth 连接器，辅助服务商；**按模型统计的支出**，与各卡片总和一致；**后台任务**（聊天标题、图片、压缩等）：每项花费多少、由哪个设置决定所用模型；随后是分析：费用与节省、路由健康度、每日 token（不含缓存，带刻度）、活跃度、常用工具、按聊天统计的请求；失败、触及上限或最昂贵的**回答**；按天显示的**反复失败的工具**；**每次请求携带的内容**（在你说第一个字之前）：智能体的性格、项目规则、笔记、技能、工具说明；**一直没用到的技能** |
+| **Memory**（记忆） | 持久事实（存储了多少、智能体还能回忆起多少）及其增长，**等待你批准**的记忆和技能修改（只显示数量和等待时间，绝不显示文本），有上限的文件与其限额的对比，记忆工具调用，消息总数；**Holographic 的工作情况**：7 天和 30 天内新增、修改、遗忘了什么，记忆被使用的频率；**Dreaming 的工作情况**：最近几晚运行得如何，哪些问题等你回答；**智能体能否看到自己的规则**：SOUL.md、AGENTS.md / CLAUDE.md 和笔记是完整送达模型，还是被截断或隐藏；以及该智能体实际拥有的记忆的流水线示意图 |
 | **Memory map**（记忆地图）*（实验性）* | *默认关闭*（`views.memory_map`）；风险见[记忆地图（实验性）](#记忆地图实验性)。展示智能体实际记住的内容，来自 holographic 插件的只读导出：按月份以普通句子列出事实本身，最近一条新事实的时间，以及搜索已经找不到的内容；关联图；每个名字和每条事实一张卡片（来源、用文字表述的可信度、版本）；需要你处理的事项，引用双方原文并给出回复方式；最近一周，以及已遗忘和已关闭的内容（被遗忘的事实只剩编号和日期） |
-| **Automation**（自动化） | 所有 cron 任务（智能体 cron + 系统 crontab）的一日时间轴，空运行节省，按计费方式分组的任务，每个任务的 token 用量，**运行历史**：失败、跳过和未送达的运行 |
+| **Automation**（自动化） | 所有 cron 任务（智能体 cron + 系统 crontab）的一日时间轴，空运行节省，按计费方式分组的任务，每个任务的 token 用量，**运行历史**：每个任务按天显示，以及失败、跳过和未送达的运行 |
 | **Config**（配置） | 实时配置对照：引擎默认值 ↔ 生效的 `config.yaml` ↔ git 中的基准引用，带 **drift**（漂移）列和人工撰写的说明 |
 | **Capability map**（能力地图） | 独立页面：MCP 连接器、渠道、插件、模型链、网络访问、自定义技能、内置技能包，全部读取自真实配置 |
 | **Settings**（设置） | 采用同一设计体系的独立页面：每项设置一个字段，逐项编辑预算文件，上传账单 CSV，立即重建，查看构建日志 |
@@ -163,7 +163,9 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 按服务商统计的 token、成本、回退 | `state.db` → `session_model_usage`（其中没有记录的对话使用 `sessions`） |
 | 会话、聊天 | `state.db` → `sessions` |
 | 工具调用、记忆工具使用、OAuth 连接器 | `state.db` → `messages.tool_name` |
-| 持久事实数量 | `memory_store.db` → `facts` |
+| 事实，以及 Holographic 的工作情况 | 插件的存储（`memory_store.db` 或其 `db_path`）：只取数量和日期 |
+| 夜间记忆审查（Dreaming） | `cache/dream*.json`、`memories/DREAMS.md`（日期）、`cron/executions.db` |
+| 每次请求携带的内容、规则是否送达 | `state.db` → `system_prompts`，与指令文件对比；对外只输出大小和文件名 |
 | 记忆地图（开启时） | holographic 插件对单个存储执行的 `memory_map.py --json`（以及夜间审查中关于该存储的文件） |
 | 有上限的记忆文件占用 | `memories/*.md` 与 `config.yaml` 中的限额对比 |
 | 跳过、未送达和失败的运行 | `cron/executions.db` → `executions`、`cron_incidents` |
@@ -171,7 +173,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 反复出现的工具失败 | `state.db` → `messages.content`，按 Hermes 自身的失败规则判断；对外只输出工具、类型和次数 |
 | 后台任务的花费 | `state.db` → `session_model_usage.task`，计价规则与各卡片相同；是否为该任务单独设置了模型则取自 `config.yaml` |
 | 失败的和最昂贵的回答 | `state.db` → `state_meta`（`gateway.admission.result.v1.*`）：回答如何结束、token 和金额。同一条记录中的回答文本不会被读取 |
-| 无人使用的技能 | `skills/.usage.json` 以及 `skills/**/SKILL.md` 的文件头 |
+| 一直没用到的技能 | `skills/.usage.json` 以及 `skills/**/SKILL.md` 的文件头 |
 | 配额及其预测 | 采集器的快照，以及仪表盘保存其读数的 CSV |
 | 智能体能回忆起的事实 | 记忆地图的导出（标签页开启时） |
 | cron 时间轴、任务状态、看门狗、空运行节省 | `cron/jobs.json` + `crontab -l` |
@@ -192,7 +194,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | `paths` | `hermes_home`、`out_dir`、`venv_python`、`node`、`budgets_env`、各语言的 `config_descriptions`、`settings_url`、`gateway_unit`、`history_csv` |
 | `i18n` | 默认语言和要构建的语言列表 |
 | `timezone` | 名称、以整小时表示的 UTC 偏移、简短标签 |
-| `providers` | `primary`（计费类型、订阅价格、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`fallback_sources`、`cost_fresh_days` |
+| `providers` | `primary`（计费类型、订阅价格、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`prices[]`（用于 Hermes 没有价格的服务商：id 或主机名、货币、`per_month`、`in_per_m`、`out_per_m`）以及 `cny_per_usd`、`fallback_sources`、`cost_fresh_days`。这些都是可选的：主模型和备用链取自 `config.yaml`，价格取自 Hermes 自己的记录 |
 | `chats`、`sources` | chat_id → 名称，`sessions.source` → 说明 |
 | `usage` | OAuth 分组（SQL LIKE）、工具名称分组、STT 日志匹配模式 |
 | `cron` | 夜间记忆整理任务的 id、看门狗卡片、要去除的所有者前缀、时间轴类别、要绘制的系统 crontab 行 |
@@ -247,11 +249,15 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 
 ## 语言
 
-键就是英文字符串；`hermes_dashboard/locales/ru.json` 提供对应翻译，缺少的条目回退为英文。每种语言是单独的静态文件
-（`index.html`、`index.ru.html`，能力地图同理）；侧边栏中的切换器会记住选择。要添加语言：把 `locales/<code>.json` 放在 `ru.json` 旁边，
+页面有英文、俄文和简体中文三种语言；侧边栏中的切换器会记住选择。如果你的 `dashboard.json` 里已经列出语言，就只会构建列出的那些：
+要加上中文，请把它的代码加入列表（`"i18n": {"default": "en", "languages": ["en", "ru", "zh"]}`），然后重建。你自己的文字（标语、描述、
+说明文字）可以在 `"en"` 旁边加上 `"zh"`；没有的话，页面显示英文，而引擎自带中文的地方（标语、描述、时间轴图例）则显示内置的中文。
+
+键就是英文字符串；`hermes_dashboard/locales/<code>.json` 提供对应翻译，缺少的条目回退为英文。每种语言是单独的静态文件
+（`index.html`、`index.ru.html`、`index.zh.html`，能力地图同理）。要添加语言：把 `locales/<code>.json` 放在 `ru.json` 旁边，
 在 `i18n.languages` 中列出该代码，并补全 `python tools/extract_strings.py <code>` 报告的缺失条目；翻译不完整时测试会失败。
 
-本 README 也有译本：[English](README.md)、[Русский](README.ru.md)。以英文版为准；如有出入，请相信英文版。仪表盘本身支持英文和俄文。
+本 README 还有其他语言版本：[English](README.md)、[Русский](README.ru.md)。英文版为原文；如有出入，请以英文版为准。
 截图由 `python tools/make_screenshots.py` 根据演示数据重新生成（需要 `playwright`、`pillow`、`pyyaml` 和 Chrome；仓库的其他部分都不需要它们）。
 
 ## 部署说明
@@ -261,6 +267,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
   请通过 HTTPS（TLS）提供页面，并用 basic-auth 保护（`examples/nginx.conf`）；开启记忆地图时，这是必要条件，而不是锦上添花。
 * **默认仍保留一个外部请求：** 字体来自 `fonts.googleapis.com`，因此每次浏览都会让 Google 得知 IP 和时间。如果不希望任何人知道你在看这个仪表盘，
   请设置 `views.web_fonts: false`：布局会改用系统字体，页面除你自己的服务器外不再访问任何地方。
+  如果访问 Google 很慢或无法访问，也建议这样设置：否则浏览器会先等待字体，再显示页面。
 * 不要把生成的 HTML 放进 git；但请把 `dashboard.json`、`budgets.env` 和配置说明文件纳入 git。
 * stderr 很重要：抛出异常的部分会被捕获，记录为 `[section] <name> failed: …` 并从页面中省略，其余部分照常构建，因为少一张卡片的仪表盘
   总好过没有仪表盘。采集器的行为相同（`[collector] …`），并保留之前的缓存。这些都不会改变退出码，所以请把 cron 输出发送到你偶尔会看的地方。
@@ -295,7 +302,7 @@ python -m unittest discover -s contract -v
 
 ### 它展示什么
 
-* **Memory**（记忆）：智能体仍能找到的每条事实，以句子形式呈现，最新月份在前：涉及哪些名字、谁说的、被提起的频率。最近一年每月一根柱子；最近一条新事实的日期
+* **Memory**（记忆）：智能体仍能找到的每条事实，以句子形式呈现，最新月份在前，标明涉及哪些名字、谁说的、被用到的频率。最近一年每月一根柱子；最近一条新事实的日期
   与页面构建时间并列（记忆安静不代表页面过时）；低于搜索阈值的事实单独列出：它们仍被存储，但智能体不会主动想起。
 * **Connections**（关联）：名字是圆圈，事实是与相关名字相连的点；琥珀色的线连接两条互相矛盾或重复的事实。点击名字或点，图旁的列表会显示文本。
   由 `assets/memory-map.js` 在浏览器中绘制，不用任何库，也不发请求；禁用脚本时列表仍在。最多绘制 52 个名字、8 组无名字的事实和 400 条事实，

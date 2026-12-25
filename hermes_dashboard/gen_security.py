@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from .common import duration, esc, home, kpi, parse_ts, sec, tz, yaml_get
 from .config import current
 from .gen_cron import failed_status, job_problems, read_jobs
-from .i18n import _, lang
+from .i18n import _, date_fmt, lang
 
 
 def scanner_configured() -> bool:
@@ -71,7 +71,7 @@ def watchdog_state(jid: str) -> tuple[str, str, str]:
     if not j.get("enabled", True):
         return "no", _("disabled"), "—"
     ran = parse_ts(j.get("last_run_at"))
-    tick = datetime.fromtimestamp(ran, tz()).strftime("%d.%m %H:%M") if ran is not None else "—"
+    tick = date_fmt(datetime.fromtimestamp(ran, tz()), "%d.%m %H:%M") if ran is not None else "—"
     problems, st = job_problems(j), str(j.get("last_status") or "")
     if "overdue" in problems:
         return "no", _("overdue by {t}").format(t=duration(problems["overdue"])), tick

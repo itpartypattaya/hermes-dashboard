@@ -5,11 +5,13 @@
     "host_label": "hermes · my-server",
     "tagline": {
       "en": "System dashboard · Hermes Agent",
-      "ru": "Системный дашборд · Hermes Agent"
+      "ru": "Системный дашборд · Hermes Agent",
+      "zh": "系统仪表盘 · Hermes Agent"
     },
     "description": {
       "en": "Live server status, security, models and their usage, memory and automation.",
-      "ru": "Живой статус сервера, безопасность, модели и их использование, память и автоматика."
+      "ru": "Живой статус сервера, безопасность, модели и их использование, память и автоматика.",
+      "zh": "服务器实时状态、安全、模型及其用量、记忆与自动化。"
     },
     "people": [
       {
@@ -36,7 +38,8 @@
     "default": "en",
     "languages": [
       "en",
-      "ru"
+      "ru",
+      "zh"
     ]
   },
   "timezone": {
@@ -156,7 +159,8 @@
         "class": "cy",
         "legend": {
           "en": "memory consolidation",
-          "ru": "консолидация памяти"
+          "ru": "консолидация памяти",
+          "zh": "记忆整理"
         }
       },
       {
@@ -171,7 +175,8 @@
         "class": "am",
         "legend": {
           "en": "analytics & reports",
-          "ru": "аналитика и отчёты"
+          "ru": "аналитика и отчёты",
+          "zh": "分析与报告"
         }
       }
     ],
@@ -179,14 +184,16 @@
       "class": "lime",
       "legend": {
         "en": "reminders & other",
-        "ru": "напоминания и прочее"
+        "ru": "напоминания и прочее",
+        "zh": "提醒及其他"
       }
     },
     "system_category": {
       "class": "n",
       "legend": {
         "en": "system",
-        "ru": "система"
+        "ru": "система",
+        "zh": "系统"
       }
     },
     "system_jobs": [
@@ -194,14 +201,16 @@
         "match": "git-autosync",
         "label": {
           "en": "Config autosync",
-          "ru": "Автосинк GitHub"
+          "ru": "Автосинк GitHub",
+          "zh": "配置自动同步"
         }
       },
       {
         "match": "hermes-dashboard",
         "label": {
           "en": "Dashboard regeneration",
-          "ru": "Регенерация дашборда"
+          "ru": "Регенерация дашборда",
+          "zh": "重建仪表盘"
         }
       }
     ]

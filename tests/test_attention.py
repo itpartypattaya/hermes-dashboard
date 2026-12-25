@@ -654,6 +654,7 @@ class FactsCaptionTests(HomeCase):
 
     def test_two_stores_do_not_meet_in_one_caption(self):
         """The tile counts memory_store.db; a map of another store knows nothing about those facts."""
+        (self.home / "config.yaml").write_text("memory:\n  provider: holographic\n", encoding="utf-8")
         db = sqlite3.connect(self.home / "memory_store.db")
         db.execute("CREATE TABLE facts(id INTEGER)")
         db.executemany("INSERT INTO facts VALUES (?)", [(n,) for n in range(20)])

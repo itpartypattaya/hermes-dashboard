@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from . import render
 from .common import atomic_write, cost_age_days, esc, read_json
 from .config import LANG_CHARS, Config, child_environment, load_config, set_current
-from .i18n import _, set_lang
+from .i18n import _, name as lang_name, set_lang
 from .settings_schema import BUDGET_HELP, SCHEMA
 
 MAX_UPLOAD = 5 * 1024 * 1024
@@ -121,13 +121,13 @@ def apply_form(cfg: Config, data: dict, fields: dict[str, str]) -> list[str]:
                 if f["path"] in SERVER_ONLY:
                     continue
                 try:
-                    _apply_field(data, f, fields, langs)
+                    _apply_field(cfg, data, f, fields, langs)
                 except ValueError as e:
                     errs.append(f'{f["path"]}: {e}')
     return errs
 
 
-def _apply_field(data: dict, f: dict, fields: dict[str, str], langs: list[str]) -> None:
+def _apply_field(cfg: Config, data: dict, f: dict, fields: dict[str, str], langs: list[str]) -> None:
     path, kind = f["path"], f["kind"]
     if kind in ("text", "select"):
         if path in fields:
@@ -172,6 +172,8 @@ def _apply_field(data: dict, f: dict, fields: dict[str, str], langs: list[str]) 
         if rows is None:
             return
         out = []
+        shown = dig(data, path, cfg.get(path))      # the list the form was drawn from: a row keeps its number there
+        shown = shown if isinstance(shown, list) else []
         for i in rows:
             item = {}
             for sub in f["item"]:
@@ -179,7 +181,9 @@ def _apply_field(data: dict, f: dict, fields: dict[str, str], langs: list[str]) 
                 sk, skind = sub["key"], sub["kind"]
                 if skind == "i18n":
                     got = {l: fields[f"{name}.{l}"].strip() for l in langs if f"{name}.{l}" in fields}
-                    got = {k: v for k, v in got.items() if v}
+                    # the form has only the languages being built; the texts in the others stay as they were
+                    was = (shown[i] or {}).get(sk) if i < len(shown) else None
+                    got = {k: v for k, v in {**(was if isinstance(was, dict) else {}), **got}.items() if v}
                     if got:
                         item[sk] = got
                 elif name in fields:
@@ -410,7 +414,7 @@ def _age_txt(p: Path) -> str:
 # ── form widgets (design-system markup) ─────────────────────────────────
 
 def _fld(label: str, control: str, help_txt: str = "", unit: str = "", cls: str = "") -> str:
-    u = f'<span class="funit">{esc(unit)}</span>' if unit else ""
+    u = f'<span class="funit">{esc(_(unit))}</span>' if unit else ""
     h = f'<div class="fhint">{help_txt}</div>' if help_txt else ""
     return (f'<div class="fld {cls}"><label>{esc(label)}</label>'
             f'<div class="fctl">{control}{u}</div>{h}</div>')
@@ -447,7 +451,7 @@ def _sub_control(name: str, sub: dict, value, langs: list[str]) -> str:
         cur = value if isinstance(value, dict) else ({langs[0]: value} if value else {})
         out = ""
         for l in langs:
-            out += '<span class="minilang">' + esc(l) + "</span>" + _input(name + "." + l, cur.get(l, ""))
+            out += '<span class="minilang">' + esc(lang_name(l)) + "</span>" + _input(name + "." + l, cur.get(l, ""))
         return out
     if kind == "select":
         return _select(name, value, sub["options"])
@@ -463,6 +467,11 @@ def _delbtn() -> str:
 
 def _orow(cells: str) -> str:
     return '<div class="orow">' + cells + _delbtn() + '</div>'
+
+
+def _rc(label: str) -> str:
+    """Opens a cell. A phone has no heads above the columns, there the cell shows `label` itself (style.css)."""
+    return '<div class="rc" data-label="' + esc(label) + '">'
 
 
 def _rowset(path: str, present_key: str, grid: str, head: str, rows: str, tmpl: str,
@@ -485,27 +494,27 @@ def _objects(path: str, f: dict, cur, langs: list[str]) -> str:
         cells = ""
         for sub in item:
             name = path + "." + sub["key"] + "." + str(i)
-            cells += '<div class="rc">' + _sub_control(name, sub, (obj or {}).get(sub["key"]), langs) + "</div>"
+            cells += _rc(_(sub["label"])) + _sub_control(name, sub, (obj or {}).get(sub["key"]), langs) + "</div>"
         rows += _orow(cells)
     tmpl_cells = ""
     for sub in item:
-        tmpl_cells += ('<div class="rc">'
+        tmpl_cells += (_rc(_(sub["label"]))
                        + _sub_control(path + "." + sub["key"] + ".__I__", sub, "", langs) + "</div>")
     return _rowset(path, item[0]["key"], grid, head, rows, _orow(tmpl_cells), len(values),
                    _(f.get("add_label", "Add row")))
 
 
 def _map(path: str, f: dict, cur, _langs) -> str:
-    head = ("<span>" + esc(_(f.get("key_label", "Key"))) + "</span><span>"
-            + esc(_(f.get("val_label", "Value"))) + "</span><span></span>")
+    key_label, val_label = _(f.get("key_label", "Key")), _(f.get("val_label", "Value"))
+    head = "<span>" + esc(key_label) + "</span><span>" + esc(val_label) + "</span><span></span>"
     items = list(cur.items()) if isinstance(cur, dict) else []
     rows = ""
     for i, (k, v) in enumerate(items):
-        cells = ('<div class="rc">' + _input(path + ".__k." + str(i), k) + "</div>"
-                 + '<div class="rc">' + _input(path + ".__v." + str(i), v) + "</div>")
+        cells = (_rc(key_label) + _input(path + ".__k." + str(i), k) + "</div>"
+                 + _rc(val_label) + _input(path + ".__v." + str(i), v) + "</div>")
         rows += _orow(cells)
-    tmpl_cells = ('<div class="rc">' + _input(path + ".__k.__I__", "") + "</div>"
-                  + '<div class="rc">' + _input(path + ".__v.__I__", "") + "</div>")
+    tmpl_cells = (_rc(key_label) + _input(path + ".__k.__I__", "") + "</div>"
+                  + _rc(val_label) + _input(path + ".__v.__I__", "") + "</div>")
     return _rowset(path, "__k", "1fr 1.4fr", head, rows, _orow(tmpl_cells), len(items),
                    _(f.get("add_label", "Add row")))
 
@@ -513,7 +522,8 @@ def _map(path: str, f: dict, cur, _langs) -> str:
 def render_field(cfg: Config, data: dict, f: dict, langs: list[str]) -> str:
     path, kind = f["path"], f["kind"]
     cur = dig(data, path, cfg.get(path))
-    label, help_txt, unit = _(f["label"]), _(f["help"]) if f.get("help") else "", f.get("unit", "")
+    # a help text is words, not markup: it names index.<lang>.html and <b>
+    label, help_txt, unit = _(f["label"]), esc(_(f.get("help", ""))), f.get("unit", "")
     narrow = "narrow" if f.get("narrow") else ""
     if path in SERVER_ONLY:
         return _fld(label, _input(path, cur, "text", locked=True),
@@ -535,14 +545,14 @@ def render_field(cfg: Config, data: dict, f: dict, langs: list[str]) -> str:
         for l in langs:
             box = (_textarea(path + "." + l, cur.get(l, ""), 3) if f.get("textarea")
                    else _input(path + "." + l, cur.get(l, "")))
-            ctl += '<div class="langrow"><span class="minilang">' + esc(l) + "</span>" + box + "</div>"
+            ctl += '<div class="langrow"><span class="minilang">' + esc(lang_name(l)) + "</span>" + box + "</div>"
         return _fld(label, ctl, help_txt)
     if kind == "i18n_lines":
         cur = cur if isinstance(cur, dict) else {}
         ctl = ""
         for l in langs:
             box = _textarea(path + "." + l, "\n".join(cur.get(l, []) or []), 4)
-            ctl += '<div class="langrow"><span class="minilang">' + esc(l) + "</span>" + box + "</div>"
+            ctl += '<div class="langrow"><span class="minilang">' + esc(lang_name(l)) + "</span>" + box + "</div>"
         return _fld(label, ctl, help_txt or _("One item per line."))
     if kind in ("objects", "map"):
         hint = '<div class="fhint">' + help_txt + "</div>" if help_txt else ""

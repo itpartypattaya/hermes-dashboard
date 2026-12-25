@@ -128,8 +128,12 @@ CONF = {
 }
 
 
-class RussianPageTests(HomeCase):
+class PageCase(HomeCase):
+    """The agent above with everything a page can show; the page is built in `lang` and must show `own`."""
     conf = CONF
+    lang = "ru"
+    own = ("Василиса", "Семейный чат", "Дайджест новостей", "Сторож сканера", "Письмо с чужим приказом",
+           "Codex", "Claude", "OpenRouter")
 
     def setUp(self):
         super().setUp()
@@ -249,7 +253,7 @@ class RussianPageTests(HomeCase):
         # the collectors ask providers over the network and systemctl is not on every machine
         with mock.patch.object(build, "run_collectors"), \
                 mock.patch.object(sysinfo, "gateway_state", return_value=gateway):
-            files = build.build_all(self.cfg, "ru", self.home / "public")
+            files = build.build_all(self.cfg, self.lang, self.home / "public")
         self.assertEqual([f.name for f in files], ["index.html"])
         html = files[0].read_text(encoding="utf-8")
         shown = Shown(html).pieces
@@ -257,11 +261,12 @@ class RussianPageTests(HomeCase):
         everything = " ".join(t for _w, t in shown)
         for card, row in (("cronruns", "evt"), ("toolfail", "<td"), ("approvals", "/memory pending"), ("attention", "att-t")):
             self.assertIn(row, html.split(f'id="{card}"', 1)[1][:6000], f"the card {card} is empty: its words are not checked")
-        for own in ("Василиса", "Семейный чат", "Дайджест новостей", "Сторож сканера", "Письмо с чужим приказом",
-                    "Codex", "Claude", "OpenRouter"):
+        for own in self.own:
             self.assertIn(own, everything, "the page did not draw the card this belongs to")
         return html
 
+
+class RussianPageTests(PageCase):
     def assertRussian(self, html: str):
         found = english(html)
         self.assertEqual(found, [], "\nEnglish on the Russian page:\n" + "\n".join(found))

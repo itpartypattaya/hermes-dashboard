@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+**Is the memory working.** Two new cards in the Memory view. Holographic: what was learnt, changed, merged and forgotten
+in 7 and 30 days, how often the memory is used, facts that never came in useful. Dreaming: how the last nights went, what
+waits for your answer, and a night that broke off although cron says "ok". Counts and dates only, never the text of a fact.
+
+**The Memory view shows the memory you have:** Holographic, another provider or only MEMORY.md / USER.md. The picture no
+longer draws plugins that are not installed, and Hermes' own limits are used when `config.yaml` sets none.
+
+**What every request carries** (Cost): the size of each part of the instructions, and the largest one you can change.
+
+**Does the agent see its rules** (Memory): SOUL.md, AGENTS.md / CLAUDE.md, MEMORY.md and USER.md against what the model
+really got. A file that is cut, hidden by the scanner or missing in the newest chat is also a row in "Needs attention".
+
+**Works without a `providers` section.** Any main model (an API key, OpenRouter, Gemini, your own server) is counted from
+`config.yaml` and Hermes' own records. An unknown price is called unknown, not $0. What `dashboard.json` says still wins.
+
+**Prices Hermes does not know.** Set a monthly subscription or a tariff per 1M tokens, in dollars or yuan. GLM, Kimi, Qwen,
+StepFun and Tencent plans are recognised by their address. Yuan join the total only when you give a rate.
+
+**How old is this page.** The page counts its own age by your clock. When the build has stopped, every view says so at the
+top: until now a page from last week looked as healthy as a new one.
+
+**Easier to read at a glance.** "Needs attention" ends with a line of what was checked and is fine. "What to change" puts the
+problem first, then its numbers, then what to do. Repeating tool failures and cron jobs have a strip of days. The server
+tiles say what is left ("49 GB free of 80") and whether that is enough. A coloured edge now means a verdict; plain numbers
+have a grey one. On a phone the language switch is no longer squeezed, and what needs attention comes first.
+
+**The dashboard speaks Simplified Chinese.** Every view, the memory map, the capability map and the settings page, with a
+third button, 中文, in the language switch. English, Russian and Chinese are built when `dashboard.json` does not name its
+languages; one that lists them keeps exactly those, and `"zh"` (or `"zh-CN"`) in `i18n.languages` adds the new one. The
+Chinese page takes its characters from the fonts of the system, writes dates as 12-24 and 2026-12-24 and puts Chinese
+marks between phrases; facts, code and settings are shown as they are kept.
+
+**Fixed:** Google tool groups were empty on Hermes 1.x; a switch to a reserve in Discord, WhatsApp or Slack was not counted;
+a chat with an empty token counter was lost from the list; the capability map called every memory "SQLite + FTS5"; a renamed chat
+stood in "Requests by chat" twice, and its numbers broke over three lines; on a phone the rows of the settings page had no
+field names, and the page was wider than the screen; a cron job with a model of its own was counted as a switch to a reserve;
+the capability map opened the overview when the reader had chosen another language.
+
+**Faster on a big history:** 210 MB of chats in two languages took 33 s to build, now 7-9 s.
+
+**Fixed on the settings page:** the units (tokens, days, characters) were shown in English in every language. Saving the settings form dropped the captions of
+watchdogs, timeline categories and system jobs in the languages that are not being built. A hint that names
+`index.<lang>.html` or `<b>` showed "index..html" and nothing.
+
 ## v0.10.0 — 2026-12-25
 
 **README with pictures, in three languages.** Screenshots of the demo agent, a diagram of how a build goes from the

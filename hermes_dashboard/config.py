@@ -19,15 +19,19 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .i18n import canonical
+
 DEFAULTS: dict[str, Any] = {
     "agent": {
         "name": "Hermes",
         "glyph": "◆",
         "host_label": "hermes agent",
-        "tagline": {"en": "System dashboard · Hermes Agent", "ru": "Системный дашборд · Hermes Agent"},
+        "tagline": {"en": "System dashboard · Hermes Agent", "ru": "Системный дашборд · Hermes Agent",
+                    "zh": "系统仪表盘 · Hermes Agent"},
         "description": {
             "en": "Live server status, security, models and their usage, memory and automation.",
             "ru": "Живой статус сервера, безопасность, модели и их использование, память и автоматика.",
+            "zh": "服务器实时状态、安全、模型及其用量、记忆与自动化。",
         },
         "people": [],                     # [{"label": "Alice", "handle": "@alice"}]
         "favicon": "assets/favicon.ico",   # data: URI in every page; "" = no icon
@@ -44,32 +48,41 @@ DEFAULTS: dict[str, Any] = {
         "gateway_unit": "hermes-gateway",  # systemd unit behind the Gateway tile
         "settings_url": "settings/",      # link in the sidebar; "" hides it
     },
-    "i18n": {"default": "en", "languages": ["en", "ru"]},
+    "i18n": {"default": "en", "languages": ["en", "ru", "zh"]},
     "timezone": {"name": "UTC", "offset_hours": 0, "label": "UTC"},
-    # No provider is assumed: the engine cannot know which billing_provider values
-    # your installation writes, and a wrong guess would silently label real money as
-    # free (or the reverse). Everything here is empty until dashboard.json says
-    # otherwise — see dashboard.example.json for a filled-in example.
+    # No provider is assumed: a wrong guess would silently label real money as free (or
+    # the reverse). What is empty here is taken from config.yaml (the main model, the
+    # reserve chain) and from what Hermes recorded about each call (its price, whether a
+    # subscription covers it) — common.primary() and common.reserves(); what neither says
+    # the page calls unknown. A value in dashboard.json always wins — see
+    # dashboard.example.json for a filled-in example.
     "providers": {
         "primary": {
             "id": "",                           # exact sessions.billing_provider of the main model
-            "label": "Primary",
-            "billing": "subscription",          # subscription | usage
+            "label": "",                        # empty = the name of the provider
+            "billing": "",                      # subscription | usage | free, empty = by the records of Hermes
             "subscription_usd_month": 0,        # fixed $/month, 0 = no fixed part
             "weekly_input_budget": 0,           # scale of the weekly bar, 0 = no bar
-            "ref_in_per_m": 0,                  # market reference tariff, 0 = do not estimate savings
-            "ref_out_per_m": 0,
+            "ref_in_per_m": 0,                  # subscription: market reference, 0 = do not estimate savings;
+            "ref_out_per_m": 0,                 # usage: the tariff where Hermes itself has no price
+            "cost_cache": "",                   # usage: JSON with the real bill, as in providers.paid[]
             "quota_cache": "",                  # JSON from the quota collector, empty = no quota card
         },
         # Paid (usage-billed) providers. `model_like` / `exclude_models` narrow the
         # billing_provider match when one provider id carries both a paid and a
         # free tier (a paid model slot vs a free key on the same provider).
         "paid": [],
+        # What the core cannot know about a provider: {"id": billing_provider or the host of an endpoint of your own,
+        # "currency": "USD"|"CNY", "per_month": a subscription, "in_per_m"/"out_per_m": the tariff for what the core
+        # has no price for}. Adds to the chain of config.yaml, unlike `paid`.
+        "prices": [],
+        "cny_per_usd": 0,                       # yuan in a dollar, for prices in CNY; 0 = such a price is not known
         # Free tiers (never counted as money, never an incident)
         "free": [],
         # Sources where the primary model answers by default: a paid session from
         # these is a *forced* fallback (incident). CLI runs on a paid key are deliberate.
-        "fallback_sources": ["telegram", "cron", "line"],
+        # Empty = every messenger and scheduled job, see common.OWN_SOURCES.
+        "fallback_sources": [],
         "cost_fresh_days": 6,
     },
     "sources": {                           # labels for sessions.source
@@ -99,22 +112,22 @@ DEFAULTS: dict[str, Any] = {
         "watchdogs": [],                   # [{"id": "...", "label": "Tirith watchdog", "schedule": "every 15 min"}]
         "name_strip_prefixes": [],         # e.g. ["Agent:", "Family:"] — owner prefixes cut from job names
         "categories": [                    # first keyword match wins; key → CSS colour class
-            {"key": "dream", "keywords": ["dream", "сон"], "class": "cy", "legend": {"en": "memory consolidation", "ru": "консолидация памяти"}},
-            {"key": "report", "keywords": ["report", "digest", "отчёт", "обзор", "дайджест"], "class": "am", "legend": {"en": "analytics & reports", "ru": "аналитика и отчёты"}},
+            {"key": "dream", "keywords": ["dream", "сон"], "class": "cy", "legend": {"en": "memory consolidation", "ru": "консолидация памяти", "zh": "记忆整理"}},
+            {"key": "report", "keywords": ["report", "digest", "отчёт", "обзор", "дайджест"], "class": "am", "legend": {"en": "analytics & reports", "ru": "аналитика и отчёты", "zh": "分析与报告"}},
         ],
-        "default_category": {"class": "lime", "legend": {"en": "reminders & other", "ru": "напоминания и прочее"}},
-        "system_category": {"class": "n", "legend": {"en": "system", "ru": "система"}},
+        "default_category": {"class": "lime", "legend": {"en": "reminders & other", "ru": "напоминания и прочее", "zh": "提醒及其他"}},
+        "system_category": {"class": "n", "legend": {"en": "system", "ru": "система", "zh": "系统"}},
         # system crontab lines to plot: substring of the command → label
         "system_jobs": [
-            {"match": "git-autosync", "label": {"en": "Config autosync", "ru": "Автосинк GitHub"}},
-            {"match": "hermes-dashboard", "label": {"en": "Dashboard regeneration", "ru": "Регенерация дашборда"}},
+            {"match": "git-autosync", "label": {"en": "Config autosync", "ru": "Автосинк GitHub", "zh": "配置自动同步"}},
+            {"match": "hermes-dashboard", "label": {"en": "Dashboard regeneration", "ru": "Регенерация дашборда", "zh": "重建仪表盘"}},
         ],
     },
     "security": {
         "shield_file": "",                 # e.g. "SHIELD.md" — its git date is shown
-        "shield_bullets": {"en": [], "ru": []},
+        "shield_bullets": {"en": [], "ru": [], "zh": []},
         "evals_path": "",                  # e.g. "evals/prompt-injection/evals.json"
-        "evals_bullets": {"en": [], "ru": []},
+        "evals_bullets": {"en": [], "ru": [], "zh": []},
         "log_files": ["logs/gateway.log", "logs/gateway.log.1", "logs/agent.log",
                       "logs/agent.log.1", "logs/errors.log", "logs/errors.log.1"],
         "tirith_regex": r"tirith\s+(?:path\s+resolved\s+to\s+None|spawn\s+failed|timed\s+out\s+after|returned\s+unexpected\s+exit\s+code)|tirith.*scanning\s+disabled",
@@ -123,8 +136,7 @@ DEFAULTS: dict[str, Any] = {
     "memory": {
         "memory_file": "memories/MEMORY.md",
         "user_file": "memories/USER.md",
-        # Used only when config.yaml declares no limit; 0 = show «—» instead of a
-        # percentage of a number nobody set.
+        # Used only when config.yaml declares no limit; 0 = the default of the core (gen_memory.CORE_LIMITS).
         "memory_char_limit_default": 0,
         "user_char_limit_default": 0,
         "backup_branch": "",               # e.g. "agent/state"
@@ -155,6 +167,8 @@ DEFAULTS: dict[str, Any] = {
 def _deep_merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
+        if v is None:                   # `"paid": null` says as little as no line at all
+            continue
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = _deep_merge(out[k], v)
         else:
@@ -238,6 +252,15 @@ class Config:
     def __init__(self, data: dict | None = None, path: Path | None = None):
         self.raw = _deep_merge(DEFAULTS, data or {})
         self.path = path
+        self.memo: dict = {}                # see common.recall()
+        # Lists of providers are edited by hand: what is not a list of objects is left out here, once, and named in validate()
+        self.not_lists = []
+        providers = self.raw["providers"]
+        for key in ("paid", "prices", "free"):
+            given = providers[key]
+            providers[key] = [p for p in given if isinstance(p, dict)] if isinstance(given, list) else []
+            if providers[key] != given:
+                self.not_lists.append(f"providers.{key} must be a list of objects: [{{\"id\": \"…\"}}]")
         home = os.environ.get("HERMES_HOME") or self.raw["paths"]["hermes_home"]
         self.home = Path(os.path.expanduser(home))
 
@@ -289,9 +312,9 @@ class Config:
 
     @property
     def languages(self) -> list[str]:
-        langs = list(self.raw["i18n"].get("languages") or ["en"])
-        d = self.raw["i18n"].get("default") or langs[0]
-        return [d] + [l for l in langs if l != d]
+        langs = [canonical(l) for l in self.raw["i18n"].get("languages") or ["en"]]
+        d = canonical(self.raw["i18n"].get("default") or langs[0])
+        return [d] + [l for i, l in enumerate(langs) if l != d and l not in langs[:i]]
 
     @property
     def default_lang(self) -> str:
@@ -304,7 +327,7 @@ class Config:
 
     def validate(self) -> list[str]:
         """Human-readable problems (empty list = fine). Never raises."""
-        errs: list[str] = []
+        errs: list[str] = list(self.not_lists)
         # providers.primary.id is deliberately NOT required: a fresh install saves
         # the form before it knows the value, and an empty id simply attributes no
         # traffic to a primary provider. What must be right is anything that would
@@ -318,11 +341,23 @@ class Config:
                         raise ValueError
                 except (TypeError, ValueError, OverflowError):
                     errs.append(f"providers.paid[{i}].{k} must be a number")
+        for i, p in enumerate(self.get("providers.prices", [])):
+            if not p.get("id"):
+                errs.append(f"providers.prices[{i}].id is required")
+            if p.get("currency") not in (None, "", "USD", "CNY"):
+                errs.append(f"providers.prices[{i}].currency must be USD or CNY")
+            for k in ("per_month", "in_per_m", "out_per_m"):
+                try:
+                    if not math.isfinite(float(p.get(k) or 0)):
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    errs.append(f"providers.prices[{i}].{k} must be a number")
         for key, cast in (("providers.primary.subscription_usd_month", float),
                           ("providers.primary.weekly_input_budget", float),
                           ("providers.primary.ref_in_per_m", float),
                           ("providers.primary.ref_out_per_m", float),
                           ("providers.cost_fresh_days", int),
+                          ("providers.cny_per_usd", float),
                           ("memory.memory_char_limit_default", int),
                           ("memory.user_char_limit_default", int),
                           ("memory_map.timeout_s", float)):
@@ -347,7 +382,7 @@ class Config:
                     re.compile(str(pat))
                 except re.error as e:
                     errs.append(f"{key} is not a valid regular expression ({e})")
-        for lang in self.raw["i18n"].get("languages") or []:
+        for lang in map(canonical, self.raw["i18n"].get("languages") or []):
             # A language code becomes part of a filename (index.<lang>.html) and
             # part of a JS object key, so restrict the charset rather than the
             # length: the old length-only check let "../x" and 'a"b' through and

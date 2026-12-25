@@ -44,8 +44,9 @@ def build(out: Path) -> None:
     sysinfo.uptime_text = lambda: "3 %s 2 %s" % (sysinfo._("w"), sysinfo._("d"))
     sysinfo.loadavg = lambda: "0.42 0.38 0.35"
     sysinfo.cores = lambda: "4"
-    sysinfo.disk = lambda: ("31G / 80G", 39.0)
-    sysinfo.ram = lambda: ("2.6 / 7.8 GB", 33.0)
+    words = "{free} GB\nfree of {total}"
+    sysinfo.disk = lambda: (sysinfo._(words).format(free="49", total="80"), 39.0)
+    sysinfo.ram = lambda: (sysinfo._(words).format(free="5.2", total="7.8"), 33.0)
     sysinfo.git_head = lambda: ("d3m0a9e", "d3m0a9e · evening summary: shorter")
     sysinfo.last_sync = lambda: "%s 09:30" % sysinfo.datetime.now(sysinfo.tz()).strftime("%Y-%m-%d")
     sysinfo.crontab_lines = lambda: ["*/30 * * * * hermes-dashboard build"]
@@ -55,7 +56,7 @@ def build(out: Path) -> None:
 
 
 def main(argv=None) -> int:
-    langs = list(argv if argv is not None else sys.argv[1:]) or ["en", "ru"]
+    langs = list(argv if argv is not None else sys.argv[1:]) or ["en", "ru", "zh"]
     from PIL import Image
     from playwright.sync_api import sync_playwright
 

@@ -2,18 +2,19 @@
 
 Everything the old bash heredoc did, but in Python: no `$`/backtick traps,
 strings go through i18n, and the page is assembled from generator sections.
-Two languages = two static files (index.html for the default language,
+Every language is a static file of its own (index.html for the default language,
 index.<lang>.html for the others) plus a small script that remembers the
 choice in localStorage and redirects on first load.
 """
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 
 from .common import esc
 from .config import Config
-from .i18n import _
+from .i18n import HTML_LANG, _, name as lang_name
 
 ASSETS = Path(__file__).parent.parent / "assets"
 FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
@@ -151,7 +152,7 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
                     'pg={' + pages + '};if(hl&&hl!==cur&&pg[hl]&&!location.hash.match(/nolang/)){'
                     'location.replace(pg[hl]+location.hash)}}catch(e){}</script>')
     return (
-        f'<!doctype html><html lang="{esc(lang)}"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="robots" content="noindex, nofollow">'
         f'<title>{esc(title)}</title>' + favicon_link(cfg)
@@ -170,7 +171,7 @@ def lang_switch(cfg: Config, lang: str, base: str = "index", link_prefix: str = 
     for l in langs:
         on = " on" if l == lang else ""
         href = f"?lang={l}" if base == "settings" else link_prefix + page_name(l, cfg, base)
-        items += f'<a class="lsw{on}" data-lang="{esc(l)}" href="{esc(href)}">{esc(l.upper())}</a>'
+        items += f'<a class="lsw{on}" data-lang="{esc(l)}" href="{esc(href)}">{esc(lang_name(l))}</a>'
     return f'<div class="langsw">{items}</div>'
 
 
@@ -308,8 +309,44 @@ SCRIPT = r"""
 """
 
 
-def script() -> str:
-    return "<script>" + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY) + "</script>"
+def stale_note(built: str) -> str:
+    """Hidden until the script finds that the build has stopped: a file from last week looks as healthy as a new one."""
+    return (f'<div class="stale" id="stale" hidden><b>{esc(_("This page is out of date"))}</b>: <span data-fresh></span>' + _(". ")
+            + esc(_("The build stopped, so everything below is as of {t}. See the dashboard log and the cron job that builds it.").format(t=built))
+            + '</div>')
+
+
+FRESH_JS = r"""
+(function(){
+  var built = __BUILT__, every = __EVERY__, words = __WORDS__;
+  // three builds missed; without a known schedule, a day: nobody builds a dashboard less often
+  var limit = every ? Math.max(3 * every, every + 30) : 26 * 60;
+  function tick(){
+    var m = Math.max(0, Math.floor((Date.now() / 1000 - built) / 60)), h = Math.floor(m / 60);
+    var age = h >= 48 ? words.d.replace("{d}", Math.floor(h / 24)).replace("{h}", h % 24) : h ? words.h.replace("{h}", h) : words.m.replace("{m}", m);
+    [].slice.call(document.querySelectorAll("[data-fresh]")).forEach(function(e){
+      e.textContent = m ? words.ago.replace("{t}", age) : words.now;
+      e.classList.toggle("old", m > limit);
+    });
+    var note = document.getElementById("stale");
+    if(note) note.hidden = m <= limit;
+  }
+  tick(); setInterval(tick, 60000);
+})();
+"""
+
+
+def fresh_script(built: int, every: int) -> str:
+    """How old the page is, by the clock of whoever reads it. `every`: minutes between builds, 0 = not known."""
+    # the same words as common.duration()
+    words = {"d": _("{d} d {h} h"), "h": _("{h} h"), "m": _("{m} min"), "ago": _("updated {t} ago"), "now": _("updated just now")}
+    return (FRESH_JS.replace("__BUILT__", str(built)).replace("__EVERY__", str(every))
+            .replace("__WORDS__", json.dumps(words, ensure_ascii=False).replace("<", "\\u003c")))
+
+
+def script(built: int | None = None, every: int = 0) -> str:
+    fresh = "" if built is None else fresh_script(built, every)
+    return "<script>" + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY) + "</script>"
 
 
 CONNECTORS_JS = """var q=document.getElementById('q'),btns=[].slice.call(document.querySelectorAll('.fbtn')),

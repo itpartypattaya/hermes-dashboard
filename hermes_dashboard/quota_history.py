@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .common import atomic_write, cache_dir, parse_ts, read_json
+from .common import atomic_write, cache_dir, parse_ts, primary_id, read_json
 from .config import current
 
 COLS = ["at", "key", "used", "reset_at"]
@@ -37,12 +37,20 @@ def _path() -> Path:
     return cache_dir() / "dashboard-quota-history.csv"
 
 
-def _snapshot() -> tuple[int | None, list[dict]] | None:
-    """(when it was taken, its windows) as the collector left them, or None."""
+def cached() -> dict | None:
+    """The snapshot the collector left, None when there is none or it is of a provider that is no longer the main one."""
     cfg = current()
     rel = cfg.get("providers.primary.quota_cache", "")
     data = read_json(cfg.path_in_home(rel)) if rel else None
-    if not data or not data.get("windows"):
+    if not data or not data.get("windows") or data.get("provider") not in (None, primary_id(cfg)):
+        return None
+    return data
+
+
+def _snapshot() -> tuple[int | None, list[dict]] | None:
+    """(when it was taken, its windows) as the collector left them, or None."""
+    data = cached()
+    if data is None:
         return None
     fetched = parse_ts(data.get("fetched_at"))
     keys = [str(w.get("key", "")) for w in data["windows"]]

@@ -26,7 +26,7 @@ from datetime import datetime
 from .common import connect_ro, esc, fmt_tok, fmt_usd, is_paid_row, num, tz
 from .config import current
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 
 WINDOW_DAYS = 30
 TOP_N = 5
@@ -163,7 +163,7 @@ def collect(now: float | None = None) -> dict | None:
 
 
 def _when(at: float, fmt: str = "%d.%m %H:%M") -> str:
-    return datetime.fromtimestamp(at, tz()).strftime(fmt)
+    return date_fmt(datetime.fromtimestamp(at, tz()), fmt)
 
 
 def card(data: dict | None) -> str:

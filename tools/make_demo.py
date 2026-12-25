@@ -43,9 +43,10 @@ CREATE TABLE session_model_usage(
   first_seen REAL, last_seen REAL);
 CREATE TABLE state_meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE session_admissions(
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, admission_id TEXT NOT NULL UNIQUE, principal_id TEXT NOT NULL,
-  target_session_id TEXT NOT NULL, status TEXT NOT NULL, outcome TEXT, owner_epoch INTEGER, generation INTEGER,
-  transcript_mark INTEGER);
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, admission_id TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL,
+  principal_id TEXT NOT NULL, target_session_id TEXT NOT NULL, lineage_json TEXT NOT NULL, payload_json TEXT NOT NULL,
+  payload_digest TEXT NOT NULL, intent TEXT NOT NULL, status TEXT NOT NULL, outcome TEXT, owner_epoch INTEGER,
+  generation INTEGER, transcript_mark INTEGER, UNIQUE (principal_id, target_session_id, request_id));
 """
 
 # Deliberately short, obviously-fake ids: a realistic-looking chat id in a public
@@ -93,6 +94,8 @@ JOBS = {"jobs": [
      "schedule": {"kind": "cron", "expr": "0 22 * * *"}, "last_status": "delivery_queued", "last_run_at": ran(0.05)},
     {"id": "d1e2f3a4b5c6", "name": "Agent: photo archive", "enabled": True,
      "schedule": {"kind": "cron", "expr": "0 4 * * *"}, "last_status": "cancelled", "last_run_at": ran(5)},
+    {"id": "e1f2a3b4c5d6", "name": "Agent: pick facts out of chats", "enabled": True, "script": "dream-extract-precheck.py",
+     "schedule": {"kind": "cron", "expr": "30 2 * * *"}, "last_status": "ok", "last_run_at": ran(6.5)},
 ]}
 
 # cron/executions.db as Hermes 1.1 creates it (the columns the dashboard reads, and the ones that must be there)
@@ -108,7 +111,7 @@ CREATE TABLE cron_incidents(id TEXT PRIMARY KEY, job_id TEXT NOT NULL, error_sig
 def demo_ledger(path: Path) -> None:
     """A scanner every 15 minutes fills most of the ledger; the rest is what a week of small trouble looks like."""
     runs = [("d4e5f6a1b2c3", "completed", h / 4, None, "suppressed", None) for h in range(1, 300)]
-    runs += [("a1b2c3d4e5f6", "completed", 6 + 24 * d, None, "suppressed", None) for d in range(3)]
+    runs += [("a1b2c3d4e5f6", "completed", 6 + 24 * d, None, "suppressed" if d == 1 else "delivered", None) for d in range(3)]
     runs += [("e5f6a1b2c3d4", "failed", 33, "exit 1", "delivered", None), ("e5f6a1b2c3d4", "completed", 9, None, "delivered", None),
              ("c3d4e5f6a1b2", "completed", 70, None, "failed", None), ("d1e2f3a4b5c6", "cancelled", 5, None, None, None),
              ("c1d2e3f4a5b6", "completed", 0.05, None, "queued", None),
@@ -174,9 +177,11 @@ def demo_turns(db, now: float) -> None:
                   "api_calls": 90 if i in (21, 66, 97) else calls * (3 if heavy > 1 else 1), "model": "gpt-5.6-terra",
                   "provider": "openai-codex", "session_id": sid, "estimated_cost_usd": 0.0, "cost_status": "included", **t, **odd}
         aid = "demo%04d" % i
-        db.execute("INSERT INTO session_admissions(admission_id, principal_id, target_session_id, status, outcome, owner_epoch, "
-                   "generation, transcript_mark) VALUES (?,?,?,'terminal',?,1,?,?)",
-                   (aid, "cron-owner" if source == "cron" else "demo", sid, "completed" if result["completed"] else "failed", i, mark))
+        request = "cron:%s:%s" % (sid.split("_")[1], aid) if source == "cron" else aid
+        db.execute("INSERT INTO session_admissions(admission_id, request_id, principal_id, target_session_id, lineage_json, payload_json, "
+                   "payload_digest, intent, status, outcome, owner_epoch, generation, transcript_mark) "
+                   "VALUES (?,?,?,?,'[]','{}','demo','queue','terminal',?,1,?,?)",
+                   (aid, request, "cron-owner" if source == "cron" else "demo", sid, "completed" if result["completed"] else "failed", i, mark))
         db.execute("INSERT INTO state_meta VALUES (?,?)", ("gateway.admission.result.v1." + aid,
                                                            json.dumps({"result": result, "usage": {
                                                                "input_tokens": fresh * 6, "output_tokens": fresh // 14,
@@ -254,6 +259,8 @@ mcp_servers:
 plugins:
   enabled: ["voice-replies", "receipt-ingest"]
   disabled: ["line-bridge"]
+  hermes-memory-store:
+    experience: on
 tirith_enabled: true
 tirith_fail_open: true
 """
@@ -263,7 +270,7 @@ DASHBOARD_JSON = {
               "config_repo_label": "demo data — nothing here is real",
               "people": [{"label": "Owner", "handle": "@owner"}, {"label": "Partner", "handle": "@partner"}]},
     "paths": {"settings_url": "", "venv_python": "", "history_csv": "cache/dashboard-history.csv"},
-    "i18n": {"default": "en", "languages": ["en", "ru"]},
+    "i18n": {"default": "en", "languages": ["en", "ru", "zh"]},
     "timezone": {"name": "Europe/Berlin", "offset_hours": 2, "label": "CEST"},
     "providers": {
         "primary": {"id": "openai-codex", "label": "Codex", "billing": "subscription",
@@ -466,6 +473,100 @@ def demo_memory_map(offset_h: int) -> dict:
             "PENDING": pending, "TOMBS": tombs, "MERGES": merges, "HIDDEN": hidden, "FEED": feed, "ATTEMPTS": []}
 
 
+# holographic 0.60: the columns the dashboard counts
+STORE_SCHEMA = """
+CREATE TABLE facts(fact_id INTEGER PRIMARY KEY, content TEXT NOT NULL UNIQUE, retrieval_count INTEGER DEFAULT 0, created_at TIMESTAMP);
+CREATE TABLE fact_versions(version_id INTEGER PRIMARY KEY, fact_id INTEGER NOT NULL, seq INTEGER NOT NULL, content TEXT NOT NULL,
+  status TEXT NOT NULL, recorded_at TEXT NOT NULL, closed_at TEXT);
+CREATE TABLE forgotten(fact_id INTEGER PRIMARY KEY, forgotten_at TEXT NOT NULL, digests TEXT NOT NULL);
+CREATE TABLE fact_merges(from_fact_id INTEGER PRIMARY KEY, into_fact_id INTEGER, into_version_id INTEGER, merged_at TEXT NOT NULL);
+CREATE TABLE fact_confirmations(fact_id INTEGER NOT NULL, confirmed_at TEXT NOT NULL);
+CREATE TABLE fact_embeddings(fact_id INTEGER PRIMARY KEY, model TEXT NOT NULL, vector BLOB NOT NULL, created_at TIMESTAMP);
+CREATE TABLE memory_attempts(attempt_id TEXT PRIMARY KEY, created_at REAL NOT NULL, kind TEXT NOT NULL);
+"""
+
+
+def demo_memory_work(home: Path, now: float) -> None:
+    """The stores and night files of the two memory plugins (holographic 0.60, hermes-dreaming 3.17), counts only."""
+    def utc(days: float) -> str:
+        return datetime.fromtimestamp(now - days * 86400, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    def iso(days: float) -> str:
+        return datetime.fromtimestamp(now - days * 86400, timezone.utc).isoformat(timespec="seconds")
+
+    db = sqlite3.connect(home / "memory_store.db")
+    db.executescript(STORE_SCHEMA)
+    ages = [i * 0.83 + (i % 3) * 0.4 for i in range(26)] + [30 + i * 2 for i in range(38)]
+    db.executemany("INSERT INTO facts VALUES (?,?,?,?)", [(i + 1, "demo fact %d" % i, i * 7 % 5, utc(a)) for i, a in enumerate(ages)])
+    db.executemany("INSERT INTO fact_versions(fact_id, seq, content, status, recorded_at) VALUES (?,1,?,'current',?)",
+                   [(i + 1, "demo fact %d" % i, utc(a)) for i, a in enumerate(ages)])
+    db.executemany("INSERT INTO fact_versions(fact_id, seq, content, status, recorded_at) VALUES (?,2,'demo','current',?)",
+                   [(40, utc(1.5)), (45, utc(5)), (50, utc(17))])
+    db.executemany("INSERT INTO forgotten VALUES (?,?,'[]')", [(90, utc(6)), (91, utc(21))])
+    db.executemany("INSERT INTO fact_merges VALUES (?,1,1,?)", [(80, utc(3)), (81, utc(12)), (82, utc(25))])
+    db.executemany("INSERT INTO fact_confirmations VALUES (?,?)", [(n, utc(n * 1.9)) for n in range(1, 13)])
+    db.executemany("INSERT INTO fact_embeddings VALUES (?,'demo',X'01',?)", [(n, utc(1)) for n in range(1, 62)])
+    db.executemany("INSERT INTO memory_attempts VALUES (?,?,?)", [
+        ("a%d" % i, now - (i * 0.16 + (i % 7) * 0.11) * 86400, "search" if i % 6 == 0 else "prefetch") for i in range(120)])
+    db.commit()
+    db.close()
+
+    (home / "plugins" / "holographic").mkdir(parents=True, exist_ok=True)
+    (home / "plugins" / "holographic" / "plugin.yaml").write_text("name: holographic\nversion: 0.60.0\n", encoding="utf-8")
+    scripts = home / "plugins" / "hermes-dreaming" / "skills" / "dreaming" / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    (scripts / "dream.py").write_text("# demo stand-in: the dashboard only looks whether it is there\n", encoding="utf-8")
+    (home / "plugins" / "hermes-dreaming" / "plugin.json").write_text('{"name": "hermes-dreaming", "version": "3.17.6"}', encoding="utf-8")
+    (home / "cache" / "dream.json").write_text(json.dumps({"generated_at": iso(0.25), "alerts": [], "stats": {
+        "facts": 64, "messages_window": 412, "new_facts_reviewed": 9, "promotions": 2, "conflicts": 1, "expired_events": 3,
+        "md_decays": 1, "confirm_ask": 1, "duplicate_pairs_published": 1, "rejected_suppressed": 4}}), encoding="utf-8")
+    (home / "cache" / "dream-proposals.json").write_text(json.dumps({"next_proposal": 13, "proposals": {
+        "D-12": {"status": "open", "created": iso(2.2)}, "D-11": {"status": "done", "created": iso(9)}}}), encoding="utf-8")
+    (home / "cache" / "dream-extract-state.json").write_text(json.dumps({"since_ts": now - 4 * 3600, "since_id": 1}), encoding="utf-8")
+    (home / "memories" / "DREAMS.md").write_text("".join("## Dream %s\ndemo night\n\n" % iso(d + 0.25)[:10] for d in range(12, 2, -1) if d != 7), encoding="utf-8")
+
+
+def demo_prompt(home: Path, db: sqlite3.Connection) -> None:
+    """The instructions of the newest chat, put together the way Hermes does it: the project file is longer than
+    the limit and cut in the middle, and the notes of the agent have changed since the chat began."""
+    def block(title, words, limit):
+        words = words.strip()
+        return "%s\n%s [%d%% — %s/%s chars]\n%s\n%s" % (
+            "═" * 46, title, min(100, len(words) * 100 // limit), format(len(words), ","), format(limit, ","), "═" * 46, words)
+
+    work = home / "household"
+    work.mkdir(exist_ok=True)
+    soul = "# Fern\n\nYou help a family run its home. " + "Be kind, be brief, ask before spending money. " * 40
+    rules = "# Household rules\n\n" + "".join("## Rule %d\n\nA demo rule about the garden, the pantry or the calendar.\n\n" % i for i in range(330))
+    (home / "SOUL.md").write_text(soul, encoding="utf-8")
+    (work / "AGENTS.md").write_text(rules, encoding="utf-8")
+    section = "## AGENTS.md\n\n" + rules.strip()
+    section = (section[:14000] + "\n\n[...truncated AGENTS.md: kept 14000+4000 of %d chars. The middle is omitted. If you need the full "
+               "instructions, read the complete file with the read_file tool: AGENTS.md]\n\n" % len(section) + section[-4000:])
+    listing = "\n".join("  - demo-skill-%02d: Does one useful thing around the house." % i for i in range(60))
+    prompt = "\n\n".join((
+        soul.strip(),
+        "For help with Hermes Agent itself — configuring, setting up, using, extending, or troubleshooting it — read the documentation.",
+        "# Finishing the job\n" + "Demo guidance that Hermes adds by itself. " * 150,
+        "# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n" + section,
+        "## Skills\nBefore replying, scan the skills below.\n\n<available_skills>\n" + listing + "\n</available_skills>\n\n"
+        "Only proceed without loading a skill if genuinely none are relevant to the task.",
+        block("MEMORY (your personal notes)", "§ " + "an earlier demo rule. " * 120, 4200),
+        block("USER PROFILE (who the user is)", (home / "memories" / "USER.md").read_text(encoding="utf-8"), 2800),
+        "# Holographic Memory\n" + "Use fact_store to look facts up. " * 12,
+        "Active Hermes profile: default.", "Conversation started: Monday, January 05, 2026 (UTC)\nModel: gpt-5.6-terra",
+        "# Hermes runtime environment\n\nHost: Linux\nCurrent working directory: %s\n\n<!-- End Hermes runtime environment -->" % work))
+    tools = json.dumps({"version": "demo", "tools": [{"type": "function", "function": {
+        "name": name, "description": "A demo description of what the tool does and when to use it. " * 26,
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}} for name in TOOLS]})
+    db.execute("CREATE TABLE system_prompts(hash TEXT PRIMARY KEY, prompt TEXT NOT NULL)")
+    for col in ("system_prompt", "system_prompt_hash", "tool_names", "cwd"):
+        db.execute("ALTER TABLE sessions ADD COLUMN %s TEXT" % col)
+    db.executemany("INSERT INTO system_prompts VALUES (?,?)", (("a" * 64, prompt), ("b" * 64, tools)))
+    db.execute("UPDATE sessions SET system_prompt_hash = ?, tool_names = ? WHERE id = (SELECT id FROM sessions "
+               "WHERE source = 'telegram' ORDER BY started_at DESC LIMIT 1)", ("a" * 64, "b" * 64))
+
+
 def build_home(home: Path) -> None:
     (home / "cache").mkdir(parents=True, exist_ok=True)
     (home / "memories").mkdir(exist_ok=True)
@@ -545,6 +646,7 @@ def build_home(home: Path) -> None:
     db.executemany("INSERT INTO messages(session_id, role, tool_name, timestamp, content) VALUES (?,?,?,?,?)", msgs)
     db.executemany("INSERT INTO session_model_usage VALUES (" + ",".join("?" * 14) + ")", demo_helpers(rows[-1][0], now))
     demo_turns(db, now)
+    demo_prompt(home, db)
     db.commit()
     db.close()
 
@@ -556,11 +658,7 @@ def build_home(home: Path) -> None:
         "# demo stand-in for the holographic plugin's memory_map.py: prints a fixed snapshot\n"
         "import sys\nsys.stdout.write(%r)\n" % snapshot, encoding="utf-8")
 
-    mem = sqlite3.connect(home / "memory_store.db")
-    mem.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY, text TEXT)")
-    mem.executemany("INSERT INTO facts(text) VALUES (?)", [("demo fact %d" % i,) for i in range(64)])
-    mem.commit()
-    mem.close()
+    demo_memory_work(home, now)
 
 
 def main(argv=None) -> int:
@@ -576,7 +674,7 @@ def main(argv=None) -> int:
                         "--config", str(home / "dashboard" / "dashboard.json"), "--out", str(out)],
                        env=env, text=True)
     if r.returncode == 0:
-        print("demo pages in %s (index.html, index.ru.html, connectors.html)" % out)
+        print("demo pages in %s (index.html, index.ru.html, index.zh.html, connectors.html)" % out)
     return r.returncode
 
 

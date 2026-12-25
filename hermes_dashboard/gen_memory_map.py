@@ -282,7 +282,7 @@ class _Ctx:
             return "—"
         name = _("{d} January|{d} February|{d} March|{d} April|{d} May|{d} June|{d} July|{d} August|{d} September|"
                  "{d} October|{d} November|{d} December").split("|")[day.month - 1].format(d=day.day)
-        return name if day.year == self.year else f"{name} {day.year}"
+        return name if day.year == self.year else _("{date} {year}").format(date=name, year=day.year)
 
     def built(self) -> str:
         made = str(self.snap.get("made") or "")
@@ -394,7 +394,7 @@ def alert_label(kind) -> str:
 def fref(fid) -> str:
     """A link to a fact by its number; a value that is not one shows as an unknown number, never as its text."""
     n = _int(fid)
-    return f'<a class="mm-fid" href="#mmap/f{n}">№{n}</a>' if n is not None else "№?"
+    return f'<a class="mm-fid" href="#mmap/f{n}">{_("№")}{n}</a>' if n is not None else _("№") + "?"
 
 
 def ent_link(c: _Ctx, eid) -> str:
@@ -466,7 +466,7 @@ def says(answers: list[str]) -> str:
 def _side(c: _Ctx, fid, label: str) -> tuple[str, str, str]:
     f = c.facts.get(fid)
     if not f:   # the export's size limit left it out
-        return label, "№" + esc(fid if _int(fid) is not None else "?"), ""
+        return label, _("№") + esc(fid if _int(fid) is not None else "?"), ""
     return label, f'<a href="#mmap/f{int(fid)}">{esc(f.get("text"))}</a>', dot(
         fref(fid), c.d(f.get("rec")) if f.get("rec") else "", who(f), used(f))
 
@@ -715,7 +715,7 @@ def panel_home(c: _Ctx) -> str:
         rows = ""
         for p in c.questions[:ASKED_ON_OVERVIEW]:
             q = question(c, p)
-            quote = " ↔ ".join(re.sub(r"</?a\b[^>]*>", "", text) for _label, text, _meta in q["sides"]) or q["title"]
+            quote = " ↔ ".join("<bdi>" + re.sub(r"</?a\b[^>]*>", "", text) + "</bdi>" for _label, text, _meta in q["sides"]) or q["title"]
             rows += f'<a href="#mmap/pending"><b>{q["kind"]}</b>{quote}</a>'
         if n > ASKED_ON_OVERVIEW:
             rows += f'<a class="mm-more" href="#mmap/pending">{_("All questions")} →</a>'
@@ -895,7 +895,7 @@ def panel_fact(c: _Ctx, f) -> str:
 
 def _merged(c: _Ctx, rows: list) -> str:
     return "".join(f'<li><p class="mm-t">{esc(m.get("text")) if m.get("text") is not None else _("Hidden by the safety screen.")}</p>'
-                   f'<p class="mm-m">№{esc(m.get("id", m.get("from")))}'
+                   f'<p class="mm-m">{_("№")}{esc(m.get("id", m.get("from")))}'
                    + (f' → {fref(m.get("into"))}' if "into" in m else "") + f' · {c.d(m.get("d"))}'
                    + (f' · {esc(m.get("prop"))}' if m.get("prop") else "") + '</p></li>' for m in rows)
 
@@ -911,7 +911,7 @@ def _leans_why(c: _Ctx, rel: dict, first: int, second: int) -> str:
         a=first, ta=num(one.get("trust")), tb=num(two.get("trust")))
     if isinstance(one.get("decay"), (int, float)) and isinstance(two.get("decay"), (int, float)):
         text += _(", freshness {da} against {db}").format(da=num(one["decay"]), db=num(two["decay"]))
-    return text + ". " + _("A question that fits the other’s words better can still bring it up first.")
+    return text + _(". ") + _("A question that fits the other’s words better can still bring it up first.")
 
 
 def _differ(x: dict, a: int, b: int) -> str:
@@ -963,7 +963,7 @@ def feed_row(c: _Ctx, x) -> str:
     tip = ""
     if k in ("new", "chg", "end", "conf"):
         f = c.facts.get(x.get("f"))
-        body = f'<a href="#mmap/f{int(x["f"])}">{esc(f.get("text"))}</a>' if f else "№" + esc(x.get("f"))
+        body = f'<a href="#mmap/f{int(x["f"])}">{esc(f.get("text"))}</a>' if f else _("№") + esc(x.get("f"))
         if k == "chg" and x.get("how") == "corrected":
             body += f' <span class="mm-m">{_("a mistake was corrected")}</span>'
         if k == "conf" and x.get("by"):
@@ -1002,11 +1002,11 @@ def _removed(c: _Ctx) -> str:
     merges = [m for m in c.data["MERGES"] if isinstance(m, dict)]
     ended = [f for f in c.facts.values() if f.get("status") == "ended"]
     rows = [(_("Forgotten on request"), _("the text is gone, only the number and the date are left"),
-             "".join(f'<li><p class="mm-m"><b>№{esc(t.get("id"))}</b> · {c.d(t.get("d"))}</p></li>' for t in tombs)),
+             "".join(f'<li><p class="mm-m"><b>{_("№")}{esc(t.get("id"))}</b> · {c.d(t.get("d"))}</p></li>' for t in tombs)),
             (_("No longer in force"), _("the history stays"), "".join(fact_item(c, f) for f in ended)),
             (_("Merged"), _("the copy became part of another fact’s history"), _merged(c, merges)),
             (_("Hidden by the safety screen"), _("the agent does not use them in answers either"),
-             "".join(f'<li><p class="mm-m"><b>№{esc(h.get("id"))}</b> · {_("recorded {d}").format(d=c.d(h.get("d")))} · '
+             "".join(f'<li><p class="mm-m"><b>{_("№")}{esc(h.get("id"))}</b> · {_("recorded {d}").format(d=c.d(h.get("d")))} · '
                      f'{screen_label(h.get("why"))}</p></li>' for h in hidden))]
     body = "".join(part(h, note, f"<ul>{html}</ul>") for h, note, html in rows if html)
     return f'<div class="mm-top sub"><h2 class="mm-h2">{_("Forgotten and closed")}</h2></div>{body}' if body else ""

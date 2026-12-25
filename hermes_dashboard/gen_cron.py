@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 import time
 
-from .common import (active, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary_id,
+from .common import (active, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary, primary_id, recorded_id, reserves, reserves_stated,
                      sec, usage_from)
 from .config import current
 from .gen_memory_map import pl
@@ -450,7 +450,7 @@ def billing_card() -> str:
     pid = primary_id(cfg)
     groups = {"primary": [], "free": [], "script": [], "paid": []}
     for j in enabled:
-        prov, mod = j.get("provider"), j.get("model")
+        prov, mod = j.get("provider") and recorded_id(str(j["provider"])), j.get("model")
         if j.get("no_agent"):
             key = "script"
         elif is_free_row(prov or "", mod or "", cfg):
@@ -468,20 +468,27 @@ def billing_card() -> str:
         return (f'<div style="margin-top:13px"><div style="font-weight:600;font-size:13px">{esc(title)} <span class="muted">· {len(items)}</span></div>'
                 f'<div class="chips" style="margin-top:5px">{chips}</div><div class="muted" style="font-size:11.5px;margin-top:5px">{esc(note)}</div></div>')
 
-    prim = cfg.get("providers.primary", {})
-    sub_usd = float(prim.get("subscription_usd_month", 0) or 0)
+    prim, stated = primary(cfg), reserves_stated(cfg)
+    is_sub = prim["billing"] == "subscription"
+    sub_usd = prim["subscription_usd_month"] if is_sub else 0
     n_paid = len(groups["paid"])
-    pill = (f'<span class="pill p-ok">{_("no direct paid jobs")}</span>' if not n_paid
+    main_note = {"subscription": _("fixed subscription cost; no per-token billing. If the primary fails the job degrades to the paid fallback — then it is real money.") if any(reserves(cfg))
+                 else _("fixed subscription cost; no per-token billing."),
+                 "usage": _("billed per token by default."), "free": _("no charge per token."),
+                 "local": _("your own server: nobody bills its tokens.")}.get(prim["billing"], _("how this model is paid for is not known."))
+    closing = (_("Grouped by billing tier of each job (provider/model fields of jobs.json). Real per-token money is possible only when the primary is down and a job degrades to the paid fallback (those sessions are marked 💳 in the telemetry below).") if is_sub and stated
+               else _("Grouped by the provider each job names in jobs.json; a job that names none runs on the main model. What the models cost is on the Cost tab."))
+    pill = ("" if not stated else f'<span class="pill p-ok">{_("no direct paid jobs")}</span>' if not n_paid
             else f'<span class="pill p-part">{_("{n} on paid API").format(n=n_paid)}</span>')
     blocks = (
-        subblock("🧠 " + _("Primary · {p}").format(p=prim.get("label", pid)) + (f" · ${sub_usd:.0f}/" + _("mo") if sub_usd else ""), groups["primary"],
-                 _("fixed subscription cost; no per-token billing. If the primary fails the job degrades to the paid fallback — then it is real money."))
+        subblock("🧠 " + _("Primary · {p}").format(p=prim["label"]) + (f" · ${sub_usd:.0f}/" + _("mo") if sub_usd else ""), groups["primary"], main_note)
         + subblock("🆓 " + _("Free tier"), groups["free"], _("free-tier key — zero per-token cost."))
         + subblock("🆓 " + _("Script-only · no LLM"), groups["script"], _("python scripts, watchdogs and prechecks; no inference — 0 tokens."))
-        + subblock("💳 " + _("Direct paid API"), groups["paid"], _("billed per token by default."))
+        + (subblock("💳 " + _("Direct paid API"), groups["paid"], _("billed per token by default.")) if stated else
+           subblock(_("Another model"), groups["paid"], _("the job names its own provider.")))
     )
     return ('<div class="card full" style="margin-top:15px"><div class="uhead"><h3>' + _("Cron by API cost") + '</h3>' + pill + '</div>' + blocks
-            + f'<div class="algo" style="margin-top:13px">{_("Grouped by billing tier of each job (provider/model fields of jobs.json). Real per-token money is possible only when the primary is down and a job degrades to the paid fallback (those sessions are marked 💳 in the telemetry below).")}</div></div>')
+            + f'<div class="algo" style="margin-top:13px">{closing}</div></div>')
 
 
 def build(skipped=()) -> str:

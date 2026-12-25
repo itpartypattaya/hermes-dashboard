@@ -49,9 +49,12 @@
   --paid-border:rgba(255,169,60,.4); --paid-grad:rgba(255,169,60,.07);
   --spk-peak:#b8761f;
 
-  --f-dis:"Unbounded",sans-serif;
-  --f-body:"Onest",sans-serif;
-  --f-num:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  /* the web fonts have no Chinese characters: those come from the system. The named fonts stand before the
+     generic one, which for monospace is a thin serif on Windows */
+  --f-cjk:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC";
+  --f-dis:"Unbounded",var(--f-cjk),sans-serif;
+  --f-body:"Onest",var(--f-cjk),sans-serif;
+  --f-num:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,var(--f-cjk),monospace;
 }
 [data-theme=light]{
   color-scheme:light;
@@ -247,7 +250,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .sec-h h2{font-family:var(--f-num);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
   color:var(--ink3);margin:0;font-weight:500}
 .sec-h .ln{flex:1;height:1px;background:var(--edge)}
-.sec-h .note{font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:400;letter-spacing:.02em}
+.sec-h .note{margin:0;padding:0;border:0;font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:400;letter-spacing:.02em}
 
 .blk{margin-top:16px;position:relative;border-radius:var(--radius);overflow:hidden;
   background:linear-gradient(163deg,var(--tile2),var(--tile));border:1px solid var(--edge);box-shadow:var(--shadow)}
@@ -266,9 +269,10 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .kpis.sub{grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px;margin-top:10px}
 .kpi{position:relative;overflow:hidden;border-radius:var(--radius);padding:14px 15px;
   background:linear-gradient(163deg,var(--tile2),var(--tile));border:1px solid var(--edge);box-shadow:var(--shadow)}
-.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lime);z-index:2}
+/* a coloured edge is a verdict (fine, look, act); a plain number has a grey one, so that a colour means something */
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--flow-dim);z-index:2}
 .kpi.ok::before{background:var(--lime)}.kpi.warn::before{background:var(--amber)}
-.kpi.info::before{background:var(--cyan)}.kpi.no::before{background:var(--red)}
+.kpi.no::before{background:var(--red)}
 /* no reading: a plain tile is green, and green would claim health */
 .kpi.na::before{background:var(--flow-dim)}
 .kpi .l{position:relative;z-index:2;font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:500;
@@ -373,6 +377,10 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .btrack{flex:1;height:8px;background:var(--edge3);border-radius:4px;overflow:hidden}
 .bfill{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--lime-dim),var(--lime));
   transition:width .6s cubic-bezier(.2,.85,.25,1)}
+/* a label from the data can be one long word */
+.blab{overflow-wrap:anywhere}
+.wideval .bval{flex-basis:104px;white-space:nowrap}
+.wideval .blab{flex-basis:clamp(96px,34%,210px)}
 .bval{flex:0 0 48px;text-align:right;font-family:var(--f-num);font-size:11px;font-weight:500;color:var(--ink)}
 
 .us2{grid-template-columns:repeat(auto-fit,minmax(400px,1fr))}
@@ -487,9 +495,34 @@ a.att:hover .att-go{text-decoration:underline}
   .att .att-go{min-width:0;margin-left:auto}
 }
 /* a link of the block must not leave the title of the card under the sticky header of the phone */
-#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse{scroll-margin-top:16px}
-@media(max-width:1023px){#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse{scroll-margin-top:84px}}
+#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse,#prompt,#rules,#holowork,#dreaming{scroll-margin-top:16px}
+@media(max-width:1023px){#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse,#prompt,#rules,#holowork,#dreaming{scroll-margin-top:84px}}
 .umrow.two{grid-template-columns:1fr 1fr}
+/* checked and fine: one line, not a list */
+.att-ok{display:flex;flex-wrap:wrap;gap:5px 14px;padding-top:11px;border-top:1px solid var(--edge);font-size:12px;color:var(--ink3);
+  position:relative;z-index:2}
+.att-ok span::before{content:"✓";color:var(--lime);font-weight:700;margin-right:5px}
+.uhead+.att-ok{border-top:0;padding-top:2px}
+/* a conclusion: the problem, its numbers, what to do */
+.att-t .ev{display:block;margin-top:3px;font-size:12.5px;color:var(--ink3)}
+.att-t .do{display:block;margin-top:5px}
+.att-t .do em{font:600 11px/1 var(--f-num);letter-spacing:.05em;text-transform:uppercase;color:var(--lime);margin-right:7px}
+#advice a.att{align-items:flex-start}#advice a.att .edot{align-self:flex-start;margin-top:6px}
+/* a phone: the switch keeps its size, the name gives way; what needs attention comes before the introduction */
+@media(max-width:1023px){.rail .langsw{margin:0 2px}.rail .langsw a{flex:0 0 auto;padding:7px 8px}
+  .rail .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:640px){#v-over .vh p,#v-over .fam,#v-over .vh .kick{display:none}}
+@media(max-width:480px){#railHealth b{display:none}}   /* the dot stays; the words are in the first block */
+/* how old the page is; it is a file, so only the reader's clock can tell */
+.fresh{font-family:var(--f-num);font-size:11px;color:var(--ink3);white-space:nowrap}
+.fresh.old{color:var(--amber);font-weight:600}
+.stale{margin:0 0 14px;padding:12px 16px;border:1px solid var(--amber);border-radius:var(--radius-s);font-size:13.5px;color:var(--ink)}
+.stale[hidden]{display:none}
+/* one small column per day */
+.dstrip{display:inline-flex;align-items:flex-end;gap:2px;height:22px;vertical-align:middle}
+.dstrip i{width:6px;border-radius:1px;background:linear-gradient(to top,var(--red) var(--bad,0%),var(--lime) var(--bad,0%))}
+.dstrip i.z{height:2px;background:var(--flow-dim)}
+.dstrip i.na{height:2px;width:2px;margin:0 2px;border-radius:50%;background:var(--flow-dim)}
 @media(max-width:520px){.umrow.two{grid-template-columns:1fr}}
 .jtab tr.sum td{border-top:1px solid var(--edge)}
 
@@ -648,6 +681,7 @@ td .sm{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top
 .mapsec>h3 b{color:var(--lime);font-weight:500}
 .mapsec>h3 i{flex:1;height:1px;background:var(--edge);font-style:normal}
 .mapsec>h3 u{text-decoration:none;font-size:11px;letter-spacing:.02em;text-transform:none;color:var(--ink3)}
+footer span{min-width:0;overflow-wrap:anywhere}
 footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px;border-top:1px solid var(--edge);
   padding-top:16px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;position:relative;z-index:1}
 .printonly{display:none}
@@ -845,11 +879,13 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
    LANGUAGE SWITCH (rail)
    ============================================================ */
 .langsw{display:flex;gap:4px;margin:2px 12px 8px}
-.langsw a{flex:1;text-align:center;font:600 11px/1 "JetBrains Mono",monospace;letter-spacing:.06em;
+.langsw a{flex:1;text-align:center;font:600 11px/1 "JetBrains Mono",var(--f-cjk),monospace;letter-spacing:.06em;
   color:var(--ink3);padding:6px 0;border:1px solid var(--line);border-radius:8px;text-decoration:none;
   transition:background .2s,color .2s}
 .langsw a.on{color:var(--brand-d);border-color:var(--brand);background:var(--brand-bg)}
 .langsw a:hover{color:var(--ink)}
+/* in the header of a phone a button is as wide as its word: 中文 must not break into two lines */
+@media(max-width:1023px){.rail .langsw{margin:0 2px}.rail .langsw a{flex:0 0 auto;padding:7px 8px;white-space:nowrap}}
 @media print{.langsw{display:none}}
 
 /* ============================================================
@@ -873,7 +909,7 @@ textarea.mono{width:100%;font-family:var(--f-num);font-size:12px;box-sizing:bord
 .funit{font-family:var(--f-num);font-size:11px;color:var(--ink3);white-space:nowrap}
 .fhint{font-size:11.5px;color:var(--ink3);line-height:1.55}
 .fhint code,.algo code{font-family:var(--f-num);font-size:11px;color:var(--lime)}
-.att-t code,.jtab code{font-family:var(--f-num);font-size:12px;overflow-wrap:anywhere}
+.att-t code,.jtab code,#prompt code,#rules code{font-family:var(--f-num);font-size:12px;overflow-wrap:anywhere}
 .fld.row{grid-template-columns:1fr auto;align-items:center}
 .fld.row label{grid-row:1}
 .fld.row .fctl{grid-row:1;grid-column:2;justify-content:flex-end}
@@ -932,6 +968,16 @@ details summary{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;tex
 @media (max-width:760px){
   .orow{grid-template-columns:1fr;gap:6px}
   .ohead{display:none}
+  /* the heads are gone, so each field says its own name */
+  .rc[data-label]{flex-wrap:wrap}
+  .rc[data-label]::before{content:attr(data-label);flex:0 0 100%;margin-bottom:3px;font-family:var(--f-num);font-size:11px;color:var(--ink3)}
   .rowset .orow{border-top:1px solid var(--edge2);padding-top:8px}
   .rowdel{justify-self:end}
 }
+
+/* ============================================================
+   CHINESE (html lang="zh-CN"): spacing and capitals are tools of the Latin alphabet. Tracking pulls the
+   characters apart or squeezes them, and a character has too many strokes for 8–11 px.
+   ============================================================ */
+:lang(zh) body *{letter-spacing:0!important}
+:lang(zh) .dg :is(.kd,.ms,.lb,.lbc,.lba,.lbd){font-size:11px}

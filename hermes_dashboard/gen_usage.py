@@ -11,7 +11,6 @@ supported: they rot on the page without anyone noticing.
 """
 from __future__ import annotations
 
-import os
 import re
 import time
 from datetime import datetime, timedelta
@@ -19,12 +18,12 @@ from datetime import datetime, timedelta
 from . import gen_chats, quota_history
 from .common import (
     active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
-    forced_fallback_of, local_day, metrics, num, parse_ts, primary_id, primary_model, provider_cond,
-    read_json,
-    remain_color, sec,
-    simple_bar, sql_str, today, tz, ubar, usage_from, yaml_get,
+    forced_fallback_of, local_day, metrics, num, parse_ts, primary, primary_cond, primary_model, provider_cond,
+    price_of, prices, provider_name, read_json, recall, recorded_id,
+    remain_color, reserves, reserves_stated, sec,
+    simple_bar, today, tz, ubar, unlisted, usage_from, yaml_get,
 )
-from .config import current
+from .config import DEFAULTS, current
 from .gen_cron import dow_label
 from .i18n import _, date_fmt
 from .quota_history import QUOTA_FRESH_S
@@ -41,7 +40,12 @@ AGG_SQL = """
            coalesce(sum(cost_usd),0)          core_usd,
            -- what the core could not price: only this part needs the tariff
            coalesce(sum(CASE WHEN cost_usd IS NULL THEN input_tokens END),0)  unpriced_in,
-           coalesce(sum(CASE WHEN cost_usd IS NULL THEN output_tokens END),0) unpriced_out
+           coalesce(sum(CASE WHEN cost_usd IS NULL THEN output_tokens END),0) unpriced_out,
+           -- how it is paid for, as far as the core knows
+           count(*) n, coalesce(sum(included),0) included, coalesce(sum(own_server(base_url)),0) own,
+           coalesce(sum(CASE WHEN cost_usd IS NULL AND NOT included AND NOT own_server(base_url)
+                             THEN api_call_count END),0) no_price,
+           coalesce(max(base_url),'') url
     FROM {source}
     WHERE ({cond}) AND {active} AND {since} >= strftime('%s','now',?)
 """
@@ -49,25 +53,41 @@ AGG_SQL = """
 
 def agg_where(db, days: int, cond: str, helpers: bool = True, since: str = "started_at") -> dict:
     """Totals of the calls that match `cond`; see usage_from() for what a row is and for its two times."""
-    return dict(db.execute(AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active(), since=since),
-                           (f"-{days} days",)).fetchone())
+    return dict(recall(("usage", days, cond, helpers, since), lambda: dict(db.execute(
+        AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active(), since=since), (f"-{days} days",)).fetchone())))
+
+
+def usage_rows(db, cond: str, by: tuple, days: int = 30) -> list[dict]:
+    """Sums of AGG_SQL for the calls that match `cond`, one row per value of the columns `by`."""
+    names = ", ".join(f"coalesce({c},'') {c}" for c in by)
+    sql = AGG_SQL.replace("SELECT", f"SELECT {names},", 1) + " GROUP BY " + ", ".join(str(n + 1) for n in range(len(by)))
+    return [dict(r) for r in recall(("usage by", by, days, cond), lambda: [dict(r) for r in db.execute(
+        sql.format(source=usage_from(), cond=cond, active=active(), since="started_at"), (f"-{days} days",))])]
 
 
 def session_counts(db, days: int, cond: str) -> dict:
     """Tool calls and messages: kept per conversation, not per provider."""
+    # the condition may look at `base_url`, as the rows of usage_from() name it
+    url = "coalesce(billing_base_url,'')" if "billing_base_url" in {r[1] for r in db.execute("PRAGMA table_info(sessions)")} else "''"
     return dict(db.execute("SELECT coalesce(sum(tool_call_count),0) tools, coalesce(sum(message_count),0) msgs "
-                           "FROM sessions WHERE (" + cond + ") AND started_at >= strftime('%s','now',?)",
+                           f"FROM (SELECT *, {url} base_url FROM sessions) WHERE (" + cond + ") AND started_at >= strftime('%s','now',?)",
                            (f"-{days} days",)).fetchone())
 
 
-def tool_count(db, days: int, like: str, not_like: str | None = None) -> int:
-    q = ("SELECT count(*) FROM messages WHERE tool_name LIKE ? "
-         "AND timestamp >= strftime('%s','now',?)")
-    args = [like, f"-{days} days"]
-    if not_like:
-        q += " AND tool_name NOT LIKE ?"
-        args.append(not_like)
-    return int(db.execute(q, args).fetchone()[0] or 0)
+def tool_calls(db, days: int) -> dict[str, int]:
+    """Calls by the name of the tool. One pass: `messages` holds whole files, and reading it costs a second on a large agent."""
+    return recall(("tools", days), lambda: {r[0]: r[1] for r in db.execute(
+        "SELECT tool_name, count(*) FROM messages WHERE tool_name IS NOT NULL AND tool_name != '' "
+        "AND timestamp >= strftime('%s','now',?) GROUP BY tool_name", (f"-{days} days",))})
+
+
+def tool_count(calls: dict[str, int], like: str, not_like: str | None = None) -> int:
+    """Calls of the tools whose name matches a LIKE pattern of the settings."""
+    def matches(name: str, pattern: str) -> bool:
+        return re.fullmatch(re.escape(pattern).replace("%", ".*").replace("_", "."), name, re.I | re.S) is not None
+    # mcp__server__tool since Hermes 1.0, mcp_server_tool before: one pattern has to find both
+    return sum(n for name, n in calls.items() if matches(name.replace("mcp__", "mcp_"), like)
+               and not (not_like and matches(name, not_like)))
 
 
 LOG_FILES = ("logs/agent.log", "logs/agent.log.1")
@@ -106,13 +126,23 @@ def log_count(pattern: str) -> tuple[int, str]:
     return total, since
 
 
-def source_breakdown(db, days: int, provider: str):
+# as the core's own apps call them (apps/desktop/src/lib/session-source.ts); the setting `sources` wins
+SOURCE_NAMES = {
+    "discord": "Discord", "whatsapp": "WhatsApp", "whatsapp_cloud": "WhatsApp", "slack": "Slack", "signal": "Signal",
+    "matrix": "Matrix", "mattermost": "Mattermost", "email": "Email", "sms": "SMS", "bluebubbles": "iMessage",
+    "teams": "Microsoft Teams", "google_chat": "Google Chat", "dingtalk": "DingTalk", "feishu": "Feishu", "wecom": "WeCom",
+    "weixin": "WeChat", "qqbot": "QQ", "irc": "IRC", "homeassistant": "Home Assistant", "webhook": "Webhook",
+    "api_server": "API", "acp": "ACP",
+}
+
+
+def source_breakdown(db, days: int, cond: str):
     cfg = current()
-    labels = cfg.get("sources", {})
+    labels = {**SOURCE_NAMES, "desktop": _("Desktop app"), "oneshot": _("One-off commands"), "kanban": _("Task board"), **cfg.get("sources", {})}
     rs = db.execute(
         "SELECT coalesce(source,'—') s, count(DISTINCT id) c FROM " + usage_from(helpers=False) + " "
-        "WHERE billing_provider = ? AND " + active() + " AND started_at >= strftime('%s','now',?) "
-        "GROUP BY s ORDER BY c DESC", (provider, f"-{days} days")).fetchall()
+        "WHERE " + cond + " AND " + active() + " AND started_at >= strftime('%s','now',?) "
+        "GROUP BY s ORDER BY c DESC", (f"-{days} days",)).fetchall()
     return [(_(str(labels.get(r["s"], r["s"]))), r["c"]) for r in rs]
 
 
@@ -129,9 +159,12 @@ TOOL_LABELS = {
 def pretty_tool(n: str) -> str:
     if n in TOOL_LABELS:
         return _(TOOL_LABELS[n])
+    plain = n.replace("mcp__", "mcp_", 1)       # Hermes 1.0 doubled the underscores
     for g in current().get("usage.tool_groups", []):
-        if g.get("prefix") and n.startswith(g["prefix"]):
+        if g.get("prefix") and plain.startswith(g["prefix"]):
             return str(g.get("label") or g["prefix"])
+    if n.startswith("mcp__"):                   # only this form says where the server's name ends
+        return n[5:].partition("__")[0].replace("_", " ")
     return n.replace("mcp_", "").replace("_", " ")
 
 
@@ -139,7 +172,7 @@ def _forecast_line(f: dict, now: float) -> str:
     """Will this window last until its reset; empty when it is already used up, which the bar shows."""
     def moment(ts: float) -> str:
         d = datetime.fromtimestamp(ts, tz())
-        return f"{dow_label(d.strftime('%w'))} {d.strftime('%d.%m %H:%M')}"
+        return f"{dow_label(d.strftime('%w'))} {date_fmt(d, '%d.%m %H:%M')}"
 
     end, reset = f["runs_out"], f["reset"]
     if end is not None and end <= now:
@@ -165,10 +198,8 @@ def quota_card() -> str:
     when the quota is likely to be gone: the time left is therefore counted from the
     reset itself, and a window that has reset since the snapshot shows no remainder.
     """
-    cfg = current()
-    rel = cfg.get("providers.primary.quota_cache", "")
-    data = read_json(cfg.path_in_home(rel)) if rel else None
-    if not data or not data.get("windows"):
+    data = quota_history.cached()
+    if not data:
         return ""
     plan = data.get("plan") or "—"
     now = time.time()
@@ -185,7 +216,7 @@ def quota_card() -> str:
             continue
         sub = _("quota window")
         if reset is not None and reset > now:
-            sub = (_("resets {t}").format(t=datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"))
+            sub = (_("resets {t}").format(t=date_fmt(datetime.fromtimestamp(reset, tz()), "%d.%m %H:%M"))
                    + " · " + _("in {t}").format(t=duration(reset - now)))
         line = _forecast_line(f, now) if fresh else ""
         bars += (
@@ -196,19 +227,22 @@ def quota_card() -> str:
             f'<div class="ubp">{sub}</div>'
             + (f'<div class="ubp">{esc(line)}</div>' if line else "") + '</div>'
         )
-    label = cfg.get("providers.primary.label", "")
+    label = primary()["label"]
     if fresh:
         title, pill, stale = _("{p} limits right now"), f'<span class="pill p-ok">{esc(_("plan"))} {esc(plan)}</span>', ""
     else:
         title = _("{p} limits — old snapshot")
-        when = (_("as of {t} · {a} ago").format(t=datetime.fromtimestamp(fetched, tz()).strftime("%d.%m %H:%M"),
+        when = (_("as of {t} · {a} ago").format(t=date_fmt(datetime.fromtimestamp(fetched, tz()), "%d.%m %H:%M"),
                                                 a=duration(now - fetched)) if fetched is not None else _("age unknown"))
         pill = f'<span class="pill p-part">{esc(when)}</span>'
         stale = _("The collector has not received a new reading since then; the build log says why.") + " "
+    source = (_("Remainder of the subscription quota (the provider usage API). As many windows as upstream returns are shown; the window length is not labelled by hand — the horizon is computed from the reset time. When a window hits zero, answers are forced onto the paid fallback.")
+              if reserves_stated() else
+              _("What is left of the quota, as the provider reports it. When a window hits zero, the main model stops answering until the reset."))
     return (
         f'<div class="card full" id="quota"><div class="uhead"><h3>{esc(title.format(p=label))}</h3>{pill}</div>'
         + bars
-        + f'<div class="algo" style="margin-top:12px">{esc(stale)}{esc(_("Remainder of the subscription quota (the provider usage API). As many windows as upstream returns are shown; the window length is not labelled by hand — the horizon is computed from the reset time. When a window hits zero, answers are forced onto the paid fallback."))}</div></div>'
+        + f'<div class="algo" style="margin-top:12px">{esc(stale)}{esc(source)}</div></div>'
     )
 
 
@@ -232,6 +266,15 @@ def fresh_bill(p: dict) -> dict | None:
     return cost if age <= cfg.number("providers.cost_fresh_days", 6, int) else None
 
 
+def has_tariff(p: dict) -> bool:
+    return bool(float(p.get("in_per_m") or 0) or float(p.get("out_per_m") or 0))
+
+
+def has_plan(p: dict) -> bool:
+    """providers.prices names a monthly price for the provider of this entry."""
+    return bool((price_of(p["id"]) or {}).get("plan"))
+
+
 def tariff_only(a: dict) -> bool:
     """The core priced none of this usage, so all of it goes by the tariff."""
     return a["core_usd"] <= 0
@@ -243,8 +286,58 @@ def usd_of(a: dict, p: dict, flat: bool) -> float:
     return (0.0 if flat else float(a["core_usd"])) + i / 1e6 * float(p.get("in_per_m", 0)) + o / 1e6 * float(p.get("out_per_m", 0))
 
 
+def judge(a: dict, p: dict | None = None, flat: bool | None = None) -> tuple[str, float | None]:
+    """(kind, usd) of usage by its tariff `p` or, without one, by what Hermes recorded.
+
+    paid — money; subscription; free — priced at zero; local — a server of one's own; noprice — nobody knows,
+    which is not the same as zero. usd is None for everything but paid. A sum of calls with and without a
+    price is what is known of it; `no_price` in `a` counts the rest.
+    """
+    # what dashboard.json says about its own entry is stronger than an address
+    if a["n"] and a["included"] == a["n"] and not (p or {}).get("stated"):
+        return "subscription", None
+    if p and has_tariff(p):
+        return "paid", usd_of(a, p, tariff_only(a) if flat is None else flat)
+    if a["core_usd"] > 0:
+        return "paid", float(a["core_usd"])
+    if a["no_price"]:
+        return "noprice", None
+    return ("local" if a["own"] else "free"), None
+
+
+def settle(parts: list[dict], p: dict | None = None) -> tuple[str, float | None]:
+    """judge() of a provider that may serve a subscription and an API at once: `parts` are cut by `included`."""
+    said = [judge(a, p) for a in parts]
+    if any(kind == "paid" for kind, _usd in said):
+        return "paid", sum(usd or 0 for _kind, usd in said)
+    return next((kind, None) for kind in ("noprice", "local", "free", "subscription") if (kind, None) in said)
+
+
+def main_entry(prim: dict) -> dict | None:
+    """The main model as an entry of providers.paid, None when its tokens are not billed."""
+    if prim["billing"] in ("subscription", "free", "local"):
+        return None
+    return {"id": prim["id"], "label": prim["label"], "in_per_m": prim.get("ref_in_per_m"), "out_per_m": prim.get("ref_out_per_m"),
+            "cost_cache": prim.get("cost_cache"), "stated": prim["billing_stated"]}
+
+
+def plans(prim: dict, seen: list[dict]) -> tuple[float, list[str]]:
+    """($ a month, names without a price) of the subscriptions beside the main model's. `seen`: usage by provider and `included`.
+    A price from the settings is paid whether or not the plan was used."""
+    main = price_of(prim["id"], prim["url"])
+    # a main model that is billed by tokens can have a plan next to it; its price has no other place
+    rest = [p for p in prices() if p["plan"] and not (p == main and prim["billing"] == "subscription")]
+    names = [provider_name(p["id"]) for p in rest if p["usd_month"] is None]
+    names += [provider_name(r["billing_provider"], r["url"]) for r in seen
+              if r["included"] and price_of(r["billing_provider"], r["url"]) is None
+              and (r["billing_provider"] != prim["id"] or r["endpoint"] not in ("", prim["url"]))]
+    return sum(p["usd_month"] or 0 for p in rest), list(dict.fromkeys(names))
+
+
 def _best_est(a: dict, in_rate: float, out_rate: float) -> tuple[float, str]:
     """(usd, 'core' | 'mixed' | 'tariff') — the core's own price where it has one, the tariff for the rest."""
+    if not (in_rate or out_rate):
+        return float(a["core_usd"]), "core"
     if tariff_only(a):
         return a["in_tok"] / 1e6 * in_rate + a["out_tok"] / 1e6 * out_rate, "tariff"
     rest = a["unpriced_in"] / 1e6 * in_rate + a["unpriced_out"] / 1e6 * out_rate
@@ -259,7 +352,9 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
     """
     cfg = current()
     label = str(p.get("label") or p["id"])
-    in_rate, out_rate = float(p.get("in_per_m", 0)), float(p.get("out_per_m", 0))
+    in_rate, out_rate = float(p.get("in_per_m") or 0), float(p.get("out_per_m") or 0)
+    kind = "paid" if has_tariff(p) or not a30["calls"] else judge(a30)[0]
+    from_config = bool(p.get("billing"))        # made of the chain in config.yaml, nobody has said that it is paid
     est30, est_src = _best_est(a30, in_rate, out_rate)
     est7, _s = _best_est(a7, in_rate, out_rate)
 
@@ -289,6 +384,14 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
                         i=f"{in_rate:.2f}", o=f"{out_rate:.2f}")
                        + " " + _("Cache reads and writes are not part of the tariff estimate — the real bill is usually higher."))
                     ).strip() + " "
+        if kind == "noprice":
+            sub, pill = _("Hermes has no price for this model"), f'<span class="pill p-part">{esc(_("price unknown"))}</span>'
+            src_note = ""
+        elif kind != "paid":
+            sub, pill = _("no bill per token over 30 days"), f'<span class="pill p-ok">{esc(_("$0 per token"))}</span>'
+        if not has_tariff(p) and a30["no_price"]:
+            src_note += (_("Requests without a price, not in the money: {n}.").format(n=num(a30["no_price"])) + " "
+                         + _("To count them, set their price in providers.prices.") + " ")
     stale_note = ""
     if stale:
         stale_note = (
@@ -327,7 +430,7 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
     if a30["calls"] or answers30["calls"]:
         forced = forced30["sess"]
         delib = answers30["sess"] - forced
-        note = _("Fallback rank {r}.").format(r=p.get("rank", "?")) + " " + _("Over 30d: forced sessions — {f}").format(f=f"<b>{forced}</b>")
+        note = _("Fallback rank {r}.").format(r=esc(p.get("rank", "?"))) + " " + _("Over 30d: forced sessions — {f}").format(f=f"<b>{forced}</b>")
         if delib:
             note += ", " + _("deliberate, outside the interactive sources — {d} ({t} input)").format(
                 d=f"<b>{delib}</b>", t=fmt_tok(answers30["in_tok"] - forced30["in_tok"]))
@@ -335,11 +438,11 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
             note += ", " + _("helper requests (pictures, titles, review) — {n}").format(n=f"<b>{side}</b>")
         note += ". " + esc(_("Tokens and money of a long chat count on the day it first used this model.")) + " "
     else:
-        note = _("Fallback rank {r}.").format(r=p.get("rank", "?")) + " " + _("Not triggered yet, no tokens.") + " "
+        note = _("Fallback rank {r}.").format(r=esc(p.get("rank", "?"))) + " " + _("Not triggered yet, no tokens.") + " "
 
     html = (
-        f'<div class="card paid full"><div class="uhead"><h3>{esc(_("Paid fallback"))} · {esc(label)}</h3>{pill}</div>'
-        f'<div class="bigusd">{"" if real else "≈ "}{fmt_usd(usd30)}<span>{esc(sub)}</span></div>'
+        f'<div class="card paid full"><div class="uhead"><h3>{esc(_("Reserve model") if from_config else _("Paid fallback"))} · {esc(label)}</h3>{pill}</div>'
+        f'<div class="bigusd">{"—" if kind == "noprice" and not real else ("" if real else "≈ ") + fmt_usd(usd30)}<span>{esc(sub)}</span></div>'
         + stale_note
         + metrics([(_("Input · 7d"), fmt_tok(a7["in_tok"])), (_("Output · 7d"), fmt_tok(a7["out_tok"])),
                    (_("Input · 30d"), fmt_tok(a30["in_tok"])), (_("Requests · 30d"), str(a30["calls"]))])
@@ -363,43 +466,141 @@ def scale_label(n: float) -> str:
     return f"{n:g}"
 
 
+def intro() -> str:
+    """The sentence under the title of the tab, ready HTML: what the owner pays for here."""
+    prim = primary()
+    p = esc(prim["label"])
+    if prim["billing"] == "subscription":
+        if any(reserves()):
+            return _("The {p} subscription is fixed; anything above it is paid fallback, and it should stay near zero.").format(p=p)
+        return _("The {p} subscription is fixed; there is no reserve model that could cost more.").format(p=p)
+    return {"usage": _("The main model ({p}) is paid by usage: every request costs money, and the estimate is below."),
+            "free": _("The main model ({p}) costs nothing per token; what other models cost is below."),
+            "local": _("The main model runs on your own server, so nobody bills its tokens; what other models cost is below."),
+            }.get(prim["billing"], _("How the main model is paid for is not known yet: neither the settings nor the records of Hermes say it.")).format(p=p)
+
+
+def prices_from() -> str:
+    prim = primary()
+    own = any(has_tariff(p) for p in reserves()[0]) or prim.get("ref_in_per_m") or prim.get("ref_out_per_m")
+    return _("tariffs from") + " <b>dashboard.json</b>" if own else _("prices from") + " <b>Hermes</b>"
+
+
+def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, cache: int, plans_usd: float,
+                        beside: str) -> str:
+    """The 30-day total where the main model is not a subscription. `main`: judge() of it; the other two: ($, words)."""
+    kind, usd = main
+    total = (usd or 0) + reserve[0] + other[0] + plans_usd
+    known = total > 0 or not blank
+    lines = [{"paid": _("The main model is paid by usage."), "subscription": _("The main model is covered by a subscription."),
+              "free": _("The main model costs nothing per token."),
+              "local": _("The main model runs on your own server: nobody bills its tokens, and what the server itself costs is not counted."),
+              "noprice": _("Hermes does not know what the main model costs."),
+              "silent": _("The main model has not answered in these 30 days."),
+              "nobody": _("It is not known which model is the main one.")}[kind]]
+    if blank:
+        lines.append(_("Requests without a price, not in the money: {n}.").format(n=num(blank)))
+    if beside:
+        lines.append(beside.strip())
+    lines.append(_("The money is an estimate by the prices Hermes knows and the tariffs in the settings; the invoice of the provider may differ."))
+    lines.append(_("Another {c} tokens came from cache.").format(c=fmt_tok(cache)))
+    words = {"paid": f"≈{fmt_usd(usd or 0)}", "local": _("own server"), "noprice": _("price unknown"), "subscription": _("in the subscription"),
+             "silent": "—", "nobody": "—"}
+    return (f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics · 30 days"))}</h3>'
+            f'<span class="pill p-part">{esc(_("incomplete") if blank else _("estimate"))}</span></div>'
+            f'<div class="bigusd">{"≈ " + fmt_usd(total) if known else "—"}<span>'
+            + esc(_("spent on models over 30 days") if known else _("price unknown")) + '</span></div>'
+            + metrics([(_("Main model"), words.get(kind, "$0")),
+                       (_("Reserve models"), reserve[1]), (_("Other models"), other[1]), (_("Without a price"), num(blank))]
+                      + ([(_("Subscriptions"), f"${plans_usd:.0f}/" + _("mo"))] if plans_usd else []))
+            + f'<div class="algo" style="margin-top:14px">{esc(" ".join(lines))}</div></div>')
+
+
+def _who_answered(main: int, reserve: int, other: int, has_reserve: bool) -> str:
+    """Routing health where "free against paid" says nothing: the main model itself is billed, or is free."""
+    total = main + reserve + other
+    share = main / total * 100 if total else 0
+    parts = [(_("Main model"), main, "var(--ok)")] + ([(_("Reserve models"), reserve, "var(--part)")] if has_reserve else []) \
+        + ([(_("Other models"), other, "var(--avail)")] if other else [])
+    note = (_("The reserve takes over when the main model does not answer.") if has_reserve else
+            _("No reserve model is set: while the main model does not answer, the agent is silent. The setting is fallback_providers in config.yaml."))
+    if other:
+        note += " " + _("Other models were chosen by hand, do background tasks or were the main one before.")
+    big = f"{share:.0f}%" if total else "—"
+    return (f'<div class="card"><div class="uhead"><h3>{esc(_("Who answered · 30 days"))}</h3>'
+            f'<span class="pill p-avail">{esc(_("requests: {n}").format(n=num(total)))}</span></div>'
+            f'<div class="bignum">{big}<span>{esc(_("of the requests went to the main model"))}</span></div>'
+            '<div class="split">' + "".join(f'<span style="width:{n / total * 100:.0f}%;background:{c}"></span>' for _l, n, c in parts if n)
+            + '</div><div class="spleg">'
+            + "".join(f'<i><span class="dot" style="background:{c}"></span>{esc(label)} — {num(n)}</i>' for label, n, c in parts)
+            + f'</div><div class="algo" style="margin-top:14px">{esc(note)}</div></div>')
+
+
+def _others_card(rows: list[dict]) -> tuple[str, float, int]:
+    """Models that are neither the main one nor in the reserve chain of config.yaml. Returns (html, usd, requests without a price)."""
+    if not rows:
+        return "", 0.0, 0
+    verdicts = [judge(r, price_of(r["billing_provider"], r["url"])) for r in rows]
+    usd = sum(u or 0 for _k, u in verdicts)
+    blank = sum(r["no_price"] for r in rows if not has_tariff(price_of(r["billing_provider"], r["url"]) or {}))
+    if all(kind == "subscription" for kind, _u in verdicts):
+        big, sub = "$0", _("in the subscription")
+    else:
+        known = usd > 0 or not blank
+        big, sub = ("≈ " + fmt_usd(usd), _("30 days")) if known else ("—", _("price unknown"))
+    names = ", ".join(dict.fromkeys(f'{provider_name(r["billing_provider"], r["url"])} {r["model"].rpartition("/")[2]}'.strip()
+                                    for r in sorted(rows, key=lambda r: -r["calls"])[:4])) + (" …" if len(rows) > 4 else "")
+    note = names + ". " + _("They are not the main model and not in the reserve chain: chosen by hand, set for a background task or used before the main model was changed.")
+    if blank:
+        note += " " + _("Requests without a price, not in the money: {n}.").format(n=num(blank))
+    return (f'<div class="card"><div class="uhead"><h3>{esc(_("Other models"))}</h3>'
+            f'<span class="pill p-avail">{esc(_("by the prices Hermes knows"))}</span></div>'
+            f'<div class="bigusd">{big}<span>{esc(sub)}</span></div>'
+            + metrics([(_("Input · 30d"), fmt_tok(sum(r["in_tok"] for r in rows))), (_("Requests · 30d"), num(sum(r["calls"] for r in rows)))])
+            + f'<div class="algo" style="margin-top:12px">{esc(note)}</div></div>'), usd, blank
+
+
 def build() -> tuple[str, str]:
     cfg = current()
     db = connect_ro()
     if db is None:
         return "", ""
-    prim = cfg.get("providers.primary", {})
-    pid = primary_id(cfg)
+    prim = primary(cfg)
+    pid = prim["id"]
+    stated = reserves_stated(cfg)
+    paid_entries, free_entries = reserves(cfg)
     with db:
         # active(): a session with no model call is not usage — README's first
         # honesty rule — and would otherwise inflate the session count here.
-        # sql_str(): the id is a config value like any other — paid()/free_cond()
-        # quote theirs, and hand-rolling this one is how a stray apostrophe turns
-        # into broken SQL and a missing section.
-        prim_cond = "billing_provider=" + sql_str(pid) + " AND " + active()
+        prim_cond = primary_cond(cfg) + " AND " + active()
         cx7 = {**agg_where(db, 7, prim_cond), **session_counts(db, 7, prim_cond)}
         cx30 = {**agg_where(db, 30, prim_cond), **session_counts(db, 30, prim_cond)}
-        cx_src = source_breakdown(db, 30, pid)
-        paid_data = []
-        for p in cfg.get("providers.paid", []):
+        cx_src = source_breakdown(db, 30, prim_cond)
+        paid_data, plan_calls = [], 0
+        for p in paid_entries:
             if not p.get("id"):
                 continue
             c = provider_cond(p)
-            a30 = agg_where(db, 30, c)
-            paid_data.append((p, agg_where(db, 7, c), a30,
-                              a30["calls"] - agg_where(db, 30, c, helpers=False)["calls"],
+            # a provider may serve a plan as well: its price is a month, and those calls are no money of this card
+            whole = stated and not has_plan(p)
+            billed = c if whole else f"{c} AND NOT included"
+            a30 = agg_where(db, 30, billed)
+            plan_calls += 0 if whole else agg_where(db, 30, f"{c} AND included")["calls"]
+            paid_data.append((p, agg_where(db, 7, billed), a30,
+                              a30["calls"] - agg_where(db, 30, billed, helpers=False)["calls"],
                               agg_where(db, 30, c, helpers=False, since="last_seen"),
                               agg_where(db, 30, forced_fallback_of(c, cfg), helpers=False, since="last_seen")))
         free30 = agg_where(db, 30, free_cond(cfg))
-        oauth = [(g.get("label", "?"), tool_count(db, 30, g.get("like", "%"), g.get("not_like")))
+        others = usage_rows(db, unlisted(cfg), ("model", "billing_provider", "included", "endpoint"))
+        main_parts = usage_rows(db, primary_cond(cfg), ("included",))
+        seen = [] if stated else usage_rows(db, "1", ("billing_provider", "included", "endpoint"))
+        calls = tool_calls(db, 30)
+        oauth = [(g.get("label", "?"), tool_count(calls, g.get("like", "%"), g.get("not_like")))
                  for g in cfg.get("usage.oauth_groups", [])]
-        vision = tool_count(db, 30, "vision_analyze")
-        tts = tool_count(db, 30, "speak")
-        web = tool_count(db, 30, "web_search") + tool_count(db, 30, "web_extract")
-        img = tool_count(db, 30, "image_generate")
-        tool_rows = db.execute(
-            "SELECT tool_name, count(*) c FROM messages WHERE tool_name IS NOT NULL AND tool_name != '' "
-            "AND timestamp >= strftime('%s','now','-30 days') GROUP BY tool_name").fetchall()
+        vision = tool_count(calls, "vision_analyze")
+        tts = tool_count(calls, "speak")
+        web = tool_count(calls, "web_search") + tool_count(calls, "web_extract")
+        img = tool_count(calls, "image_generate")
         day_rows = db.execute(
             "SELECT " + local_day() + " d, count(*) c FROM sessions "
             "WHERE " + active() + " AND started_at >= strftime('%s','now','-30 days') GROUP BY d").fetchall()
@@ -411,11 +612,8 @@ def build() -> tuple[str, str]:
     db.close()
     stt, stt_since = log_count(str(cfg.get("usage.stt_log_regex", "Transcribed")))
     model_main = primary_model()
-    prim_label = str(prim.get("label") or pid)
-    # dashboard.json is the source; budgets.env (loaded into the env by the build)
-    # only fills a zero, so an alert cron and the bar can share one number.
-    sub_usd = float(prim.get("subscription_usd_month", 0) or os.environ.get("CODEX_SUB_USD_MO", 0) or 0)
-    weekly_budget = int(float(prim.get("weekly_input_budget", 0) or os.environ.get("CODEX_WEEKLY_INPUT_BUDGET", 0) or 0))
+    prim_label = prim["label"]
+    sub_usd, weekly_budget = prim["subscription_usd_month"], int(prim["weekly_input_budget"])
 
     # ── primary card ─────────────────────────────────────────────────
     cache_hit = (cx30["cache"] / (cx30["cache"] + cx30["in_tok"]) * 100) if (cx30["cache"] + cx30["in_tok"]) else 0
@@ -427,11 +625,38 @@ def build() -> tuple[str, str]:
     smax = max((c for _l, c in cx_src), default=1)
     pal = ["var(--brand)", "var(--avail)", "var(--ok)", "var(--part)", "var(--no)", "var(--brand-d)"]
     src_bars = "".join(simple_bar(l, c, smax, pal[i % len(pal)]) for i, (l, c) in enumerate(cx_src))
-    is_sub = prim.get("billing", "subscription") == "subscription"
-    pill = (_("subscription · ${u}/mo · tokens on top $0").format(u=f"{sub_usd:.0f}") if is_sub else _("usage billing"))
+    billing = prim["billing"]
+    is_sub = billing == "subscription"
+    entry = main_entry(prim)
+    main_kind, main_usd = ((billing, None) if not entry else ("silent" if pid else "nobody", None) if not cx30["n"] else
+                           settle([cx30] if prim["billing_stated"] else main_parts, entry))
+    bill = fresh_bill(entry) if entry else None
+    if bill:
+        main_kind, main_usd = "paid", float(bill["usd_30d"])
+    no_answers, blank = not cx30["n"], cx30["no_price"] if entry and not has_tariff(entry) and not bill else 0
+    pill = ((_("subscription · ${u}/mo · tokens on top $0").format(u=f"{sub_usd:.0f}") if sub_usd else _("subscription · tokens on top $0")) if is_sub
+            else _("$0 per token") if billing == "free" else _("own server · nobody bills per token") if billing == "local"
+            else _("no answers yet") if no_answers else _("price unknown") if main_kind == "noprice" else _("usage billing"))
+    pill_cls = "p-avail" if entry else "p-ok"
+    main_money = main_note = ""
+    if entry and not no_answers:
+        src = (_("real $ over 30 days") if bill else _("Hermes core estimate") if not has_tariff(entry) else _("estimate by the tariff in the settings")
+               if tariff_only(cx30) else _("core estimate + tariff"))
+        main_money = (f'<div class="bigusd">—<span>{esc(_("Hermes has no price for this model"))}</span></div>' if main_kind == "noprice" else
+                      f'<div class="bigusd">{"" if bill else "≈ "}{fmt_usd(main_usd or 0)}<span>{esc(src)} · {esc(_("30 days"))}</span></div>')
+        if blank:
+            main_note += " " + _("Requests without a price, not in the money: {n}.").format(n=num(blank)) + " " + _(
+                "To count them, put the tariff into providers.primary.ref_in_per_m and ref_out_per_m.")
+        if not prim["billing_stated"]:
+            main_note += " " + _("If you pay a fixed subscription for it or use a free key, set providers.primary.billing: Hermes does not record that.")
+    if not pid:
+        main_note += " " + _("config.yaml does not say which provider answers; set providers.primary.id. Until then every model is under “Other models”.")
+    if is_sub and not sub_usd:
+        main_note += " " + _("The price of the subscription is not set (providers.primary.subscription_usd_month), so it is not in the total.")
     c_primary = (
         f'<div class="card full"><div class="uhead"><h3>{esc(_("Primary model"))} · {esc(prim_label)} {esc(model_main)}</h3>'
-        f'<span class="pill p-ok">{esc(pill)}</span></div>'
+        f'<span class="pill {pill_cls}">{esc(pill)}</span></div>'
+        + main_money
         + (ubar(_("Input · 7 days"), cx7["in_tok"], weekly_budget, _("of the weekly reference budget")) if weekly_budget else "")
         + metrics([(_("Input · 7d"), fmt_tok(cx7["in_tok"])), (_("Output · 7d"), fmt_tok(cx7["out_tok"])),
                    (_("Reasoning · 7d"), fmt_tok(cx7["reason"])), (_("From cache · 7d"), fmt_tok(cx7["cache"])),
@@ -453,7 +678,8 @@ def build() -> tuple[str, str]:
         + esc(_("Over 30 days: {i} input · {o} output · {r} reasoning · {c} requests · {t} tool calls. Processed ≈{p} tokens ({h}% from cache).").format(
             i=fmt_tok(cx30["in_tok"]), o=fmt_tok(cx30["out_tok"]), r=fmt_tok(cx30["reason"]), c=num(cx30["calls"]),
             t=num(cx30["tools"]), p=fmt_tok(total_proc30), h=f"{cache_hit:.0f}"))
-        + (" " + esc(_("No per-token charge — the whole volume is inside the fixed subscription (${u}/mo); the bar is a reference, not a hard limit.").format(u=f"{sub_usd:.0f}")) if is_sub else "")
+        + (" " + esc(_("No per-token charge — the whole volume is inside the fixed subscription (${u}/mo); the bar is a reference, not a hard limit.").format(u=f"{sub_usd:.0f}")) if is_sub and sub_usd else "")
+        + esc(main_note)
         + '</div></div>'
     )
 
@@ -461,27 +687,50 @@ def build() -> tuple[str, str]:
     paid_html = ""
     real_paid30 = 0.0
     paid_calls30 = 0
+    blank_reserve = 0
     for p, a7, a30, side, answers30, forced30 in paid_data:
         h, usd = paid_card(p, a7, a30, side, answers30, forced30)
         paid_html += h
         real_paid30 += usd
         paid_calls30 += a30["calls"]
+        blank_reserve += 0 if has_tariff(p) or fresh_bill(p) else a30["no_price"]
+    # with the reserves listed in dashboard.json a provider missing there is not money: nobody has said what it is
+    other_calls = sum(r["calls"] for r in others)
+    if stated:
+        others = [r for r in others if price_of(r["billing_provider"], r["url"], cfg)]
+    c_other, other_usd, other_blank = _others_card(others)
+    blank += blank_reserve + other_blank
+
+    def tile(usd: float, unpriced: int) -> str:
+        """A group with nothing but unpriced requests: "≈$0.00" would be read as "it cost nothing"."""
+        return _("price unknown") if unpriced and not usd else f"≈{fmt_usd(usd)}"
+    plans_usd, plans_blank = plans(prim, seen)
+    beside = ""
+    if plans_usd:
+        beside += " " + _("Other subscriptions: ${u} a month.").format(u=f"{plans_usd:.0f}")
+    if plans_blank:
+        beside += " " + _("Subscriptions without a price, not in the total: {names}. The setting is providers.prices.").format(names=", ".join(plans_blank))
+    if not cfg.number("providers.cny_per_usd") and any(p.get("currency") == "CNY" for p in cfg.get("providers.prices")):
+        beside += " " + _("Prices in yuan are not counted until providers.cny_per_usd is set.")
 
     # ── free tiers ───────────────────────────────────────────────────
     c_free = ""
-    if cfg.get("providers.free"):
-        labels = ", ".join(str(f.get("label") or f.get("id")) for f in cfg.get("providers.free", []))
+    if free_entries:
+        labels = ", ".join(str(f.get("label") or f.get("id")) for f in free_entries)
+        why = (_("Free keys are never counted as money and never as an incident.") if stated else
+               _("They take over without adding to the bill: a free model, your own server or a subscription."))
         c_free = (
-            f'<div class="card"><div class="uhead"><h3>{esc(_("Free tiers"))}</h3>'
+            f'<div class="card"><div class="uhead"><h3>{esc(_("Free tiers") if stated else _("Reserve models without a bill"))}</h3>'
             f'<span class="pill p-ok">{esc(_("$0 per token"))}</span></div>'
             + metrics([(_("Input · 30d"), fmt_tok(free30["in_tok"])), (_("Requests · 30d"), str(free30["calls"])),
                        (_("Sessions · 30d"), str(free30["sess"]))])
-            + f'<div class="algo" style="margin-top:12px">{esc(labels)}. {esc(_("Free keys are never counted as money and never as an incident."))}</div></div>'
+            + f'<div class="algo" style="margin-top:12px">{esc(labels)}. {esc(why)}</div></div>'
         )
 
     # ── OAuth connectors ─────────────────────────────────────────────
     c_oauth = ""
-    if oauth:
+    # the groups that come with the dashboard are Google's; where nobody calls them they are not a zero but a stranger
+    if any(v for _l, v in oauth) or cfg.get("usage.oauth_groups") != DEFAULTS["usage"]["oauth_groups"] and oauth:
         gmax = max([v for _l, v in oauth] + [1])
         bars = "".join(simple_bar(l, v, gmax, pal[i % len(pal)]) for i, (l, v) in enumerate(oauth))
         c_oauth = (
@@ -492,8 +741,10 @@ def build() -> tuple[str, str]:
 
     # ── auxiliary providers ──────────────────────────────────────────
     amax = max(vision, stt, web, tts, img, 1)
-    vis_prov = yaml_get("auxiliary.vision.provider", "") or _("provider per config")
-    vis_bill = (_("inside the primary subscription (images go native)") if vis_prov == pid
+    vis_set = yaml_get("auxiliary.vision.provider")
+    vis_prov = vis_set or _("provider per config")
+    vis_bill = ((_("inside the primary subscription (images go native)") if is_sub else _("together with the main model")) if vis_set and recorded_id(vis_set) == pid
+                else _("by whichever provider Hermes picks") if vis_set in ("", "auto")
                 else _("by provider {p}").format(p=vis_prov))
     c_aux = (
         f'<div class="card"><div class="uhead"><h3>{esc(_("Auxiliary · recognition"))}</h3>'
@@ -510,30 +761,49 @@ def build() -> tuple[str, str]:
     )
 
     usage = sec(_("API usage — tokens and cost"), _("state.db · 7 and 30 days · real data"),
-                '<div class="grid us2">' + c_primary + quota_card() + paid_html + c_free + c_oauth + c_aux + '</div>')
+                '<div class="grid us2">' + c_primary + quota_card() + paid_html + c_free + c_other + c_oauth + c_aux + '</div>')
 
     # ════════════════ analytics ════════════════
     codex_would = (cx30["in_tok"] / 1e6 * float(prim.get("ref_in_per_m", 0))
                    + cx30["out_tok"] / 1e6 * float(prim.get("ref_out_per_m", 0)))
-    real_total30 = (sub_usd if is_sub else 0) + real_paid30
-    free_calls = cx30["calls"] + free30["calls"]
+    real_total30 = (sub_usd if is_sub else 0) + real_paid30 + other_usd + plans_usd
+    free_calls = cx30["calls"] + free30["calls"] + plan_calls
     total_calls = free_calls + paid_calls30
     paid_share = (paid_calls30 / total_calls * 100) if total_calls else 0
-    c_econ = (
+    covered = f"≈{fmt_usd(codex_would)}" if codex_would else "—"
+    if sub_usd and codex_would and (real_paid30 or not blank_reserve):
+        total_words = _("Total over 30 days ≈{t}: fixed subscription ${u}/mo (main traffic — {i} input, at a comparable market tariff ≈{w}) plus paid fallback ≈{p}, only when the primary was down. Another {c} tokens came from cache.").format(
+            t=fmt_usd(real_total30 - other_usd - plans_usd), u=f"{sub_usd:.0f}", i=fmt_tok(cx30["in_tok"]), w=fmt_usd(codex_would),
+            p=fmt_usd(real_paid30), c=fmt_tok(cx30["cache"]))
+    else:
+        total_words = _("The subscription covered {i} of input over 30 days, and another {c} tokens came from cache.").format(
+            i=fmt_tok(cx30["in_tok"]), c=fmt_tok(cx30["cache"]))
+        if not sub_usd:
+            total_words += " " + _("Its price is not set (providers.primary.subscription_usd_month) and is not in the total.")
+    if other_usd:
+        total_words += " " + _("On top of it: reserve models ≈{p}, other models ≈{o}.").format(p=fmt_usd(real_paid30), o=fmt_usd(other_usd))
+    if blank:
+        total_words += " " + _("Requests without a price, not in the money: {n}.").format(n=num(blank))
+    total_words += beside
+    total_sub = (_("price unknown") if blank and not real_total30 else _("spent · subscriptions and paid models") if plans_usd or other_usd else
+                 _("spent · subscription ${u} + paid fallback").format(u=f"{sub_usd:.0f}") if sub_usd else _("on top of the subscription"))
+    c_econ = _economics_by_usage((main_kind, main_usd), (real_paid30, tile(real_paid30, blank_reserve)) if any(reserves(cfg)) else (0, _("not configured")),
+                                    (other_usd, tile(other_usd, other_blank)), blank, cx30["cache"], plans_usd, beside) if not is_sub else (
         f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics · 30 days"))}</h3>'
-        f'<span class="pill p-part">{esc(_("real money"))}</span></div>'
-        f'<div class="bigusd">≈ {fmt_usd(real_total30)}<span>{esc(_("spent · subscription ${u} + paid fallback").format(u=f"{sub_usd:.0f}"))}</span></div>'
-        + metrics([(_("Subscription"), f"${sub_usd:.0f}/" + _("mo")), (_("Paid fallback"), f"≈{fmt_usd(real_paid30)}"),
-                   (_("Covered by subscription"), f"≈{fmt_usd(codex_would)}"), (_("Paid share"), f"{paid_share:.0f}%")])
+        f'<span class="pill p-part">{esc(_("incomplete") if blank else _("real money"))}</span></div>'
+        f'<div class="bigusd">{"—" if blank and not real_total30 else "≈ " + fmt_usd(real_total30)}<span>{esc(total_sub)}</span></div>'
+        + metrics([(_("Subscription"), f"${sub_usd:.0f}/" + _("mo") if sub_usd else _("price not set")), (_("Paid fallback"), tile(real_paid30, blank_reserve)),
+                   (_("Covered by subscription"), covered), (_("Paid share"), f"{paid_share:.0f}%")]
+                  + ([(_("Other models"), tile(other_usd, other_blank))] if other_usd or other_blank else [])
+                  + ([(_("Other subscriptions"), f"${plans_usd:.0f}/" + _("mo"))] if plans_usd else []))
         + f'<div class="algo" style="margin-top:14px">'
-        + esc(_("Total over 30 days ≈{t}: fixed subscription ${u}/mo (main traffic — {i} input, at a comparable market tariff ≈{w}) plus paid fallback ≈{p}, only when the primary was down. Another {c} tokens came from cache.").format(
-            t=fmt_usd(real_total30), u=f"{sub_usd:.0f}", i=fmt_tok(cx30["in_tok"]), w=fmt_usd(codex_would),
-            p=fmt_usd(real_paid30), c=fmt_tok(cx30["cache"])))
+        + esc(total_words)
         + '</div></div>'
     )
     free_pct = (free_calls / total_calls * 100) if total_calls else 0
     fw = max(3.0, min(97.0, free_pct))
-    c_routing = (
+    elsewhere = " " + _("Another {n} went to other models, see “Spend by model”.").format(n=num(other_calls)) if other_calls else ""
+    c_routing = _who_answered(cx30["calls"], paid_calls30 + free30["calls"] + plan_calls, other_calls, any(reserves(cfg))) if not is_sub else (
         f'<div class="card"><div class="uhead"><h3>{esc(_("Routing health · 30 days"))}</h3>'
         f'<span class="pill p-ok">{free_pct:.0f}% {esc(_("free"))}</span></div>'
         f'<div class="bignum">{free_pct:.0f}%<span>{esc(_("requests without per-token payment — subscription + free tiers"))}</span></div>'
@@ -541,7 +811,7 @@ def build() -> tuple[str, str]:
         '<div class="spleg">'
         f'<i><span class="dot" style="background:var(--ok)"></span>{esc(_("Subscription + free"))} — {free_calls}</i>'
         f'<i><span class="dot" style="background:var(--part)"></span>{esc(_("Paid fallback"))} — {paid_calls30}</i></div>'
-        f'<div class="algo" style="margin-top:14px">{esc(_("Of {t} requests over 30 days, the subscription and free tiers covered {f}; paid fallbacks — only {p}. The higher the green share, the cheaper the agent runs.").format(t=total_calls, f=free_calls, p=paid_calls30))}</div></div>'
+        f'<div class="algo" style="margin-top:14px">{esc(_("Of {t} requests over 30 days, the subscription and free tiers covered {f}; paid fallbacks — only {p}. The higher the green share, the cheaper the agent runs.").format(t=total_calls, f=free_calls, p=paid_calls30) + elsewhere)}</div></div>'
     )
 
     dmap = {r["d"]: r["c"] for r in day_rows}
@@ -565,9 +835,9 @@ def build() -> tuple[str, str]:
     )
 
     folded: dict[str, int] = {}
-    for r in tool_rows:
-        k = pretty_tool(r["tool_name"])
-        folded[k] = folded.get(k, 0) + r["c"]
+    for name, n in calls.items():
+        k = pretty_tool(name)
+        folded[k] = folded.get(k, 0) + n
     top = sorted(folded.items(), key=lambda kv: kv[1], reverse=True)[:7]
     tmax = max((v for _k, v in top), default=1)
     palette = ["var(--brand)", "var(--avail)", "var(--ok)", "var(--part)", "var(--no)", "var(--brand-d)", "var(--ink3)"]

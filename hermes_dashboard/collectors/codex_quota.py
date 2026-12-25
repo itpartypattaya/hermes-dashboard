@@ -33,9 +33,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
-CACHE = HOME / "cache" / "codex_quota.json"
+# where the page looks for it: providers.primary.quota_cache
+CACHE = HOME / os.path.expanduser(os.environ.get("HERMES_DASHBOARD_QUOTA_CACHE") or "cache/codex_quota.json")
 TZ = timezone(timedelta(hours=int(os.environ.get("HERMES_DASHBOARD_TZ_OFFSET_H", "0"))))
-PROVIDER = os.environ.get("HERMES_DASHBOARD_PROVIDER", "openai-codex")
+PROVIDER = os.environ.get("HERMES_DASHBOARD_PROVIDER") or "openai-codex"
 
 # Window key → label. We do NOT name the window duration: upstream turned out to
 # return a single 'Session' window that resets after a WEEK, while the card labelled
@@ -102,6 +103,7 @@ def _snapshot_to_dict(snap) -> dict | None:
         return None
     out = {
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "provider": PROVIDER,       # after a change of the main model this snapshot is about somebody else
         "plan": snap.plan,
         "windows": [],
     }
