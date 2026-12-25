@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 — 2026-12-25
 
 **README with pictures, in three languages.** Screenshots of the demo agent, a diagram of how a build goes from the
 agent's files to the page, and full Russian and Simplified Chinese translations. `tools/make_screenshots.py` redraws the
