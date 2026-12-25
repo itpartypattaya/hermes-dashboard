@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 
 from . import gen_approvals, gen_cron_history, gen_security, gen_tool_failures
-from .common import esc, fmt_age, home, parse_ts
+from .common import duration, esc, fmt_age, home, parse_ts, tz
+from .config import current
 from .gen_cron import job_problems, read_jobs, strip_name
 from .gen_memory_map import pl
 from .i18n import _
@@ -18,13 +20,13 @@ from .i18n import _
 SHOWN = 5
 SKIPPED_SHOWN_S = 3 * 86400      # nothing clears a skipped run, so it leaves by itself
 SCANNER_SHOWN_S = 2 * 86400
-DISK_WARN, FULL = 85, 95         # the thresholds of the overview tiles
+DISK_WARN, FULL = 85, 95         # RAM at 85% is an amber tile but everyday life: here it speaks at 95%
 RED, AMBER = "var(--no)", "var(--part)"
 
 
-def collect(gateway: str, disk, ram, ledger, pending, tools, now: float | None = None) -> dict:
+def collect(gateway: str, disk, ram, ledger, pending, tools, now: float | None = None, quota=()) -> dict:
     """Everything the block says, without a word of any language: collected once per build.
-    `ledger`, `pending` and `tools` are what their own cards show; None = could not be read."""
+    `ledger`, `pending`, `tools` and `quota` are what their own cards show; None = could not be read."""
     now = time.time() if now is None else now
     jobs = read_jobs()
     found = {"overdue": [], "failed": [], "undelivered": [], "earlier": []}
@@ -42,7 +44,7 @@ def collect(gateway: str, disk, ram, ledger, pending, tools, now: float | None =
     return {"now": now, "gateway": gateway, "disk": disk, "ram": ram, "jobs": found, "jobs_ok": jobs is not None,
             "ledger": ledger, "skipped": gen_cron_history.never_ran(ledger, jobs, now - SKIPPED_SHOWN_S),
             "scanner_set": tirith_set, "scanner": gen_security.tirith_failures_7d() if tirith_set else None,
-            "auth_ok": _auth_readable(), "pending": pending, "tools": tools}
+            "auth_ok": _auth_readable(), "pending": pending, "tools": tools, "quota": quota}
 
 
 def _auth_readable() -> bool:
@@ -67,6 +69,8 @@ def items(d: dict) -> list[dict]:
 
     if d["gateway"] == "no":
         add(RED, _("<b>Gateway is not running</b>: the agent does not answer in the chats"), "over", "tiles", _("Gateway"))
+    elif d["gateway"] == "warn":
+        add(AMBER, _("<b>Gateway is starting</b>: if it stays so, it keeps crashing"), "over", "tiles", _("Gateway"))
     for label, share, warn in ((_("Server disk"), d["disk"], DISK_WARN), (_("Server RAM"), d["ram"], FULL)):
         if share is not None and share >= warn:
             add(RED if share >= FULL else AMBER, _("<b>{what}</b> is {p}% full").format(what=label, p=round(share)),
@@ -115,6 +119,14 @@ def items(d: dict) -> list[dict]:
             if len(rows) == 1 else
             _("The last messages of <b>{c}</b> cron jobs did not reach the chat; they have sent nothing since: {n}").format(c=len(rows), n=_names(rows)),
             "cron", "cronjobs", _("undelivered messages"))
+    ending = [w for w in d["quota"] or [] if w["runs_out"] is not None]
+    if ending:
+        w = min(ending, key=lambda w: w["runs_out"])
+        late = w["runs_out"] <= d["now"]                       # the last reading is up to three hours old
+        add(AMBER, _("At its last pace the subscription quota should have run out by now") if late else
+            _("At this pace the subscription quota ({w}) runs out on <b>{t}</b>, {b} before it resets").format(
+                w=esc(_(w["label"])), t=datetime.fromtimestamp(w["runs_out"], tz()).strftime("%d.%m %H:%M"), b=duration(w["reset"] - w["runs_out"])),
+            "cost", "quota", _("subscription quota"))
     waiting = gen_approvals.total(d["pending"])
     if waiting:
         p = d["pending"]
@@ -149,6 +161,8 @@ def unchecked(d: dict) -> list[str]:
         out.append(_("approval queue"))
     if d["tools"] is None:
         out.append(_("tool failures (state.db)"))
+    if d["quota"] is None and current().get("providers.primary.quota_cache"):
+        out.append(_("subscription quota"))
     return out
 
 

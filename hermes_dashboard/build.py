@@ -17,8 +17,9 @@ import tempfile  # noqa: F401 — tests patch it here
 import time
 from pathlib import Path
 
-from . import (gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history, gen_events,
-               gen_memory_map, gen_models, gen_security, gen_tool_failures, gen_usage, history, render, sysinfo)
+from . import (gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
+               gen_events, gen_helpers, gen_memory_map, gen_models, gen_security, gen_skill_use, gen_tool_failures,
+               gen_turns, gen_usage, history, quota_history, render, sysinfo)
 from .common import (active, atomic_write, deliberate_paid, esc, fallback, fmt_tok, home,
                      primary_model, read_text_safe, scalar, usage_from, yaml_get)
 from .config import Config, child_environment, load_budgets_env, load_config, set_current
@@ -251,15 +252,17 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
     )
 
 
-def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", failures: str = "") -> str:
+def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", cards: str = "", advice: str = "") -> str:
+    """`advice` opens the tab, `models` stands under the provider cards it adds up to, `cards` close it."""
     prim = cfg.get("providers.primary", {})
     return (
         '<section class="view" id="v-cost">'
         f'<div class="vh"><div class="kick">{_("Money and limits")}</div><h1>{_("Cost")}</h1>'
         f'<p>{_("The {p} subscription is fixed; anything above it is paid fallback, and it should stay near zero.").format(p=esc(prim.get("label", "primary")))}</p>'
         f'<div class="meta">{_("tariffs from")} <b>dashboard.json</b> · {_("live quota from")} <b>{esc(prim.get("quota_cache", "—"))}</b></div></div>'
+        + (f'<div class="sec">{advice}</div>' if advice else "")
         + (usage or f'<div class="sec"><div class="card"><div style="color:var(--ink3);font-size:13px">{_("Usage data unavailable (state.db).")}</div></div></div>')
-        + models + analytics + (f'<div class="sec">{failures}</div>' if failures else "")
+        + models + analytics + (f'<div class="sec">{cards}</div>' if cards else "")
         + f'<div class="printonly">{_("system dashboard")} · {_("Cost")}</div></section>'
     )
 
@@ -437,6 +440,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     load_budgets_env(cfg)   # HERMES_DASHBOARD_QUOTA_ALERT_PCT etc. reach the collectors without a wrapper
     _warn_primary_mismatch(cfg)
     _safe("collectors", lambda: run_collectors(cfg))
+    _safe("quota-history", quota_history.record)
     k = _safe("kpis", lambda: collect_kpis(cfg), {})
     m = _safe("memory", lambda: memory_facts(cfg), MEMORY_UNKNOWN)
     deltas = _safe("history", lambda: history.update_and_deltas({
@@ -466,8 +470,14 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     ledger = _safe("cron-ledger", gen_cron_history.read_ledger, None)
     pending = _safe("pending", gen_approvals.collect, None)
     tools = _safe("tool-results", gen_tool_failures.collect, None)
-    attention = _safe("attention", lambda: gen_attention.collect(gwcls, diskp, ramp, ledger, pending, tools), None)
-    skipped = attention["skipped"] if attention else None
+    helpers = _safe("helpers", gen_helpers.collect, None)
+    skill_use = _safe("skill-use", gen_skill_use.collect, None)
+    turns = _safe("turns", gen_turns.collect, None)
+    quota = _safe("quota-forecast", quota_history.forecast, None)
+    advice = _safe("advice", lambda: gen_advice.collect(helpers, tools, skill_use, turns, quota), None)
+    attention = _safe("attention", lambda: gen_attention.collect(gwcls, diskp, ramp, ledger, pending, tools, quota=quota), None)
+    # without the ledger "nothing was skipped" is only what nobody has checked
+    skipped = attention["skipped"] if attention and (ledger is not None or attention["skipped"]) else None
     written: list[Path] = []
     for lang in cfg.languages:
         if only_lang and lang != only_lang:
@@ -495,15 +505,21 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
         host["attention"] = (_safe("attention-block", lambda: gen_attention.build(attention, None if banner is None else bool(banner)),
                                    gen_attention.broken()) if attention else gen_attention.broken())
         host["approvals"] = _safe("approvals", lambda: gen_approvals.card(pending))
-        cron_runs = _safe("cron-history", lambda: gen_cron_history.card(ledger))
-        failures = _safe("tool-failures", lambda: gen_tool_failures.card(tools))
+        cron_runs = _safe("cron-history", lambda: gen_cron_history.card(ledger, skipped=skipped or ()))
+        # what the agent did badly and what it carries for nothing: each card fails on its own
+        cards = "".join((_safe("answers", lambda: gen_turns.card(turns)),
+                         _safe("tool-failures", lambda: gen_tool_failures.card(tools)),
+                         _safe("skills-unused", lambda: gen_skill_use.card(skill_use))))
         usage, analytics = _safe("usage", gen_usage.build, ("", ""))
         title = f'{cfg.get("agent.name")} — {_("system dashboard")}'
         page = (render.head(cfg, title, lang)
                 + render.rail(cfg, lang, "over", host["dot"], host["gwt"], host["sync"], sha, commit)
                 + '<main class="work"><div class="pad">' + (banner or "")
                 + _safe("overview", lambda: view_overview(cfg, k, deltas, host, lang))
-                + _safe("cost", lambda: view_cost(cfg, usage, analytics, _safe("models", gen_models.build), failures))
+                + _safe("cost", lambda: view_cost(
+                    cfg, usage, analytics,
+                    _safe("models", gen_models.build) + _safe("helpers-card", lambda: gen_helpers.card(helpers)), cards,
+                    _safe("advice-card", lambda: gen_advice.card(advice)) if advice else ""))
                 + _safe("memory-view", lambda: view_memory(cfg, k, m, deltas, host))
                 + (_safe("memory-map-view", lambda: gen_memory_map.view(cfg, mmap, mmap_err, every),
                          gen_memory_map.unavailable(cfg, None), detail=False) if mmap_on else "")

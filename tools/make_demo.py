@@ -36,6 +36,16 @@ CREATE TABLE sessions(
   api_call_count INT DEFAULT 0, chat_id TEXT, chat_type TEXT, display_name TEXT);
 CREATE TABLE messages(
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, tool_name TEXT, timestamp REAL, content TEXT, tool_call_id TEXT);
+CREATE TABLE session_model_usage(
+  session_id TEXT NOT NULL, model TEXT NOT NULL, billing_provider TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '',
+  api_call_count INT DEFAULT 0, input_tokens INT DEFAULT 0, output_tokens INT DEFAULT 0, cache_read_tokens INT DEFAULT 0,
+  reasoning_tokens INT DEFAULT 0, estimated_cost_usd REAL DEFAULT 0, actual_cost_usd REAL DEFAULT 0, cost_status TEXT,
+  first_seen REAL, last_seen REAL);
+CREATE TABLE state_meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE session_admissions(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, admission_id TEXT NOT NULL UNIQUE, principal_id TEXT NOT NULL,
+  target_session_id TEXT NOT NULL, status TEXT NOT NULL, outcome TEXT, owner_epoch INTEGER, generation INTEGER,
+  transcript_mark INTEGER);
 """
 
 # Deliberately short, obviously-fake ids: a realistic-looking chat id in a public
@@ -125,6 +135,75 @@ def demo_failures(now: float) -> list:
             + [("read_file", lost, now - h * 3600) for h in (30, 55, 100, 160)]
             + [("terminal", fine, now - h * 3600) for h in range(2, 90, 9)])
 
+
+def demo_helpers(sid: str, now: float) -> list:
+    """Side calls: all on the subscription but one, which config.yaml sends to the paid reserve."""
+    def row(model, provider, task, calls, inp, out, usd, days):
+        return (sid, model, provider, task, calls, inp, out, 0, 0, usd, 0, "estimated" if usd else None,
+                now - days * 86400, now - days * 43200)
+    return [row("gpt-5.6-terra", "openai-codex", "title_generation", 96, 28_400, 1_900, 0, 9),
+            row("gpt-5.6-terra", "openai-codex", "background_review", 31, 212_000, 9_800, 0, 6),
+            row("gpt-5.6-terra", "openai-codex", "vision", 44, 187_000, 21_000, 0, 8),
+            row("claude-sonnet-5", "anthropic", "compression", 12, 640_000, 17_000, 2.17, 5)]
+
+
+def demo_turns(db, now: float) -> None:
+    """Results of finished answers as the core keeps them (gateway.admission.result.v1.*); its token counters grow
+    within a chat, so the cost of one answer is the step between two neighbours."""
+    total: dict = {}
+    for i in range(140):
+        sid, source = (("demo_t%d" % (i % 9), "telegram") if i % 4 else ("demo_c%d" % i, "cron"))
+        ts = now - (140 - i) * 4.6 * 3600
+        db.execute("INSERT OR IGNORE INTO sessions(id, source, started_at) VALUES (?,?,?)", (sid, source, ts))
+        mark = db.execute("SELECT max(id) FROM messages").fetchone()[0]
+        db.execute("INSERT INTO messages(session_id, role, timestamp, content) VALUES (?,'user',?,'demo')", (sid, ts))
+        calls = RNG.randint(1, 9)
+        heavy = 7 if i in (37, 83, 118) else 1
+        t = total.setdefault(sid, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "reasoning_tokens": 0})
+        fresh = RNG.randint(3000, 38000) * heavy
+        for key, value in (("input_tokens", fresh * 6), ("output_tokens", fresh // 14), ("cache_read_tokens", fresh * 5),
+                           ("reasoning_tokens", fresh // 30)):
+            t[key] += value
+        odd = {21: {"completed": False, "turn_exit_reason": "max_iterations_reached(90/90)"},
+               66: {"completed": False, "turn_exit_reason": "max_iterations_reached(90/90)"},
+               97: {"completed": False, "turn_exit_reason": "max_iterations_reached(90/90)"},
+               105: {"completed": False, "failed": True, "turn_exit_reason": "all_retries_exhausted_no_response"},
+               122: {"completed": False, "interrupted": True, "turn_exit_reason": "interrupted_by_user"}}.get(i, {})
+        result = {"final_response": "demo", "messages": [], "completed": True, "failed": False, "partial": False,
+                  "interrupted": False, "compression_exhausted": False, "turn_exit_reason": "text_response(finish_reason=stop)",
+                  "api_calls": 90 if i in (21, 66, 97) else calls * (3 if heavy > 1 else 1), "model": "gpt-5.6-terra",
+                  "provider": "openai-codex", "session_id": sid, "estimated_cost_usd": 0.0, "cost_status": "included", **t, **odd}
+        aid = "demo%04d" % i
+        db.execute("INSERT INTO session_admissions(admission_id, principal_id, target_session_id, status, outcome, owner_epoch, "
+                   "generation, transcript_mark) VALUES (?,?,?,'terminal',?,1,?,?)",
+                   (aid, "cron-owner" if source == "cron" else "demo", sid, "completed" if result["completed"] else "failed", i, mark))
+        db.execute("INSERT INTO state_meta VALUES (?,?)", ("gateway.admission.result.v1." + aid,
+                                                           json.dumps({"result": result, "usage": {
+                                                               "input_tokens": fresh * 6, "output_tokens": fresh // 14,
+                                                               "total_tokens": fresh * 6 + fresh // 14}})))
+
+
+SKILLS = {"receipt-ocr": 41, "book-digest": 12, "plant-care": 3, "travel-packing": 0, "recipe-scaler": 0, "birthday-planner": 0,
+          "chess-notation": 0, "ascii-diagram": 0, "home-inventory": 0, "karaoke-lyrics": 0, "podcast-notes": 0,
+          "tax-calendar": 0, "wifi-audit": 0, "language-drills": 0}
+
+
+def demo_skills(home: Path) -> None:
+    """Skill files and skills/.usage.json as tools/skill_usage.py of the core writes it: a few used, most never opened."""
+    usage = {}
+    for name, uses in SKILLS.items():
+        folder = home / "skills" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        about = ("Turn a photo of a receipt into a spreadsheet row." if name == "receipt-ocr" else
+                 "Demo skill: %s for the household." % name.replace("-", " "))
+        (folder / "SKILL.md").write_text("---\nname: %s\ndescription: %s\n---\n" % (name, about), encoding="utf-8")
+        used = ran(9 * (uses % 5 + 1)) if uses else None
+        usage[name] = {"created_by": None, "use_count": uses, "view_count": uses, "last_used_at": used, "last_viewed_at": used,
+                       "patch_count": 0, "last_patched_at": None, "created_at": ran(24 * 140),
+                       "state": "active" if uses else "stale", "pinned": False, "archived_at": None}
+    (home / "skills" / ".usage.json").write_text(json.dumps(usage, indent=1), encoding="utf-8")
+
+
 CONFIG_YAML = """model:
   default: gpt-5.6-terra
   provider: openai-codex
@@ -137,6 +216,9 @@ auxiliary:
   vision:
     provider: openai-codex
     model: gpt-5.6-terra
+  compression:
+    provider: anthropic
+    model: claude-sonnet-5
 stt:
   enabled: true
   provider: openai
@@ -389,7 +471,6 @@ def build_home(home: Path) -> None:
     (home / "memories").mkdir(exist_ok=True)
     (home / "cron").mkdir(exist_ok=True)
     (home / "dashboard").mkdir(exist_ok=True)
-    (home / "skills" / "receipt-ocr").mkdir(parents=True, exist_ok=True)
     (home / "plugins" / "voice-replies").mkdir(parents=True, exist_ok=True)
     (home / "config.yaml").write_text(CONFIG_YAML, encoding="utf-8")
     (home / "cron" / "jobs.json").write_text(json.dumps(JOBS, indent=1), encoding="utf-8")
@@ -409,9 +490,7 @@ def build_home(home: Path) -> None:
     (home / "evals").mkdir(exist_ok=True)
     (home / "evals" / "evals.json").write_text(json.dumps({"evals": [{"id": i} for i in range(11)]}),
                                                encoding="utf-8")
-    (home / "skills" / "receipt-ocr" / "SKILL.md").write_text(
-        "---\nname: receipt-ocr\ndescription: Turn a photo of a receipt into a spreadsheet row.\n---\n",
-        encoding="utf-8")
+    demo_skills(home)
     (home / "plugins" / "voice-replies" / "plugin.yaml").write_text(
         "name: voice-replies\nkind: standalone\ndescription: Speaks short answers out loud.\n",
         encoding="utf-8")
@@ -424,6 +503,9 @@ def build_home(home: Path) -> None:
         "fetched_at": ran(0), "plan": "Plus",
         "windows": [{"key": "session", "label": "session window", "remaining_percent": 63.0,
                      "reset_at": ran(-91.2)}]}), encoding="utf-8")
+    # 37% spent in 40 hours: at this pace the rest ends before the reset
+    (home / "cache" / "dashboard-quota-history.csv").write_text("at,key,used,reset_at\n" + "".join(
+        "%s,session,%.1f,%s\n" % (ran(h), 37 * (40 - h) / 40, ran(-91.2)) for h in range(40, 0, -2)), encoding="utf-8")
     from datetime import date, timedelta
     buckets = [{"date": (date.today() - timedelta(days=i)).isoformat(),
                 "usd": round(RNG.uniform(0, 0.9), 2) if i % 3 else 0.0} for i in range(0, 30)]
@@ -461,6 +543,8 @@ def build_home(home: Path) -> None:
     msgs += [(rows[-1][0], "tool", tool, ts, content) for tool, content, ts in demo_failures(now)]
     db.executemany("INSERT OR IGNORE INTO sessions VALUES (" + ",".join("?" * 19) + ")", rows)
     db.executemany("INSERT INTO messages(session_id, role, tool_name, timestamp, content) VALUES (?,?,?,?,?)", msgs)
+    db.executemany("INSERT INTO session_model_usage VALUES (" + ",".join("?" * 14) + ")", demo_helpers(rows[-1][0], now))
+    demo_turns(db, now)
     db.commit()
     db.close()
 

@@ -86,7 +86,8 @@ def _state(state: str) -> str:
     return f'<span class="pill {cls}">{esc(text)}</span>'
 
 
-def card(ledger: dict | None, now: float | None = None) -> str:
+def card(ledger: dict | None, now: float | None = None, skipped=()) -> str:
+    """`skipped` (never_ran): a run the gateway refused is only there, the ledger has no row for it."""
     now = time.time() if now is None else now
     head = f'<div class="card full" id="cronruns" style="margin-top:15px"><div class="uhead"><h3>{_("Run history")}</h3>'
     if ledger is None:
@@ -147,7 +148,10 @@ def card(ledger: dict | None, now: float | None = None) -> str:
         if len(old) > ROWS:
             out += f'<div class="evt"><span class="etx">{_("…and {n} more").format(n=len(old) - ROWS)}</span></div>'
     notes = []
-    if not per:
+    if not per and skipped:
+        notes.append(_("Skipped and not in this history: {n}.").format(
+            n=", ".join(esc(strip_name(s["name"])) for s in skipped if s["name"])))
+    elif not per and total["done"]:
         notes.append(_("Every run of this period finished, and nothing was lost on the way to the chat."))
     if total["caught_up"]:
         notes.append(_("Late but made up for by one later run: {n}.").format(n=total["caught_up"]))

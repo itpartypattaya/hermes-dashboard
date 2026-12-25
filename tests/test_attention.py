@@ -241,6 +241,12 @@ class ApprovalTests(HomeCase):
     def test_no_folder_means_nothing_waits(self):
         self.assertIn("nothing waits", text(gen_approvals.card(gen_approvals.collect())))
 
+    def test_a_folder_nobody_may_enter_is_not_an_empty_queue(self):
+        # Path.exists() answers False here on Python 3.14, and raises on the older ones
+        with mock.patch.object(Path, "exists", return_value=False), \
+                mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            self.assertIsNone(gen_approvals.collect())
+
     def test_a_queue_that_cannot_be_read_is_not_empty(self):
         self.staged("memory", "00000001", self.record(HOUR))
         with mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
@@ -395,6 +401,49 @@ class AttentionTests(LedgerCase):
         (self.home / "logs" / "gateway.log").write_text("2026-01-01 00:00:00 INFO started\n", encoding="utf-8")
         self.ledger()
         (self.home / "logs" / "agent.log").write_text(body, encoding="utf-8")
+
+    def test_a_log_in_a_closed_folder_is_not_a_missing_log(self):
+        self.scanner_log("2026-01-01 00:00:00 INFO started\n")
+        real_open, real_is_file = Path.open, Path.is_file
+
+        def closed(path, *a, **kw):
+            if path.name == "agent.log":
+                raise PermissionError("denied")
+            return real_open(path, *a, **kw)
+
+        # is_file() as Python 3.14 answers it for a file in a folder it may not enter
+        with mock.patch.object(Path, "is_file", lambda p: p.name != "agent.log" and real_is_file(p)), \
+                mock.patch.object(Path, "open", closed):
+            self.assertIsNone(gen_security.tirith_failures_7d())
+
+    def test_a_gateway_that_never_finishes_starting_is_not_calm(self):
+        self.ledger()
+        block = self.attention(gateway="warn")
+        self.assertIn("Gateway is starting", block)
+        self.assertNotIn("Nothing needs", block)
+
+    def test_a_run_the_gateway_refused_is_not_denied_by_the_history(self):
+        self.ledger(("a", "completed", HOUR, {}))
+        self.assertIn("nothing was lost", self.history())
+        skipped = [{"name": "morning brief", "at": self.now - HOUR, "due": None}]
+        card = text(gen_cron_history.card(gen_cron_history.read_ledger(), self.now, skipped))
+        self.assertNotIn("nothing was lost", card)
+        self.assertIn("Skipped and not in this history: morning brief", card)
+
+    def test_a_run_still_going_is_not_a_finished_one(self):
+        self.ledger(("a", "running", HOUR, {}))
+        self.assertNotIn("Every run of this period finished", self.history())
+
+    def test_the_feed_is_not_calm_when_skipped_runs_were_not_checked(self):
+        (self.home / "git-autosync.log").write_text(self.iso(HOUR)[:19] + "Z push: ok\n", encoding="utf-8")
+        cfg = self.use({"views": {"config_map": False}})
+        for ledger in (False, True):
+            if ledger:
+                self.ledger(("a", "completed", HOUR, {}))
+            feed = text(build.build_all(cfg, out_dir=self.home / "public")[0].read_text(encoding="utf-8")
+                        .split('id="events"', 1)[1].split('id="security"', 1)[0])
+            self.assertIn("Config autosync", feed)
+            self.assertEqual("No incidents" in feed, ledger, feed)
 
     def test_a_log_that_cannot_be_opened_is_not_a_clean_log(self):
         self.scanner_log("2026-01-01 00:00:00 INFO started\n")

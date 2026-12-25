@@ -4,7 +4,30 @@
 
 **README with pictures, in three languages.** Screenshots of the demo agent, a diagram of how a build goes from the
 agent's files to the page, and full Russian and Simplified Chinese translations. `tools/make_screenshots.py` redraws the
-pictures; the host tiles on them are invented, not read from the machine that draws. The dashboard itself is unchanged.
+pictures; the host tiles on them are invented, not read from the machine that draws.
+
+**What to change** opens the Cost view: at most three conclusions by plain rules, no model involved. Each has its numbers
+and what to do, down to the name of the setting: a background task on a paid model, a quota that scheduled jobs use up
+before its reset, a tool that keeps failing for a reason you can remove, answers cut off by the step limit, a pile of
+skills nobody opens.
+
+**Will the quota last.** The dashboard now keeps the readings of the subscription quota
+(`cache/dashboard-quota-history.csv`) and says "at the current pace it runs out on Thu 24.12 18:00, 2 d 6 h before the reset".
+It stays silent until there is enough history. A quota that will not last is also a row in "Needs attention".
+
+**Background tasks:** what chat titles, pictures, compression and the rest cost, on which model, and which `config.yaml`
+setting changes it. The rows are a part of the provider cards, not an addition to them.
+
+**Answers: problems and the most expensive.** How many answers failed, hit the step limit or broke off in 30 days, and
+the five that took the most tokens. The text of an answer is never read.
+
+**Skills nobody uses:** what sits in the agent's instructions and was not opened for 60 days, and how to switch it off.
+
+**Fixed:** the event feed said "No incidents" when skipped cron runs could not be checked; the run history said "nothing
+was lost" beside a skipped run, or with a single run still going; a Gateway stuck in "starting" did not reach "Needs
+attention"; an `"error"` quoted on a web page the agent read counted as a failure of the tool, and failures of one long
+chat merged into one with providers that number their calls from zero; on Python 3.14 a closed folder read as an empty
+approval queue or a missing log.
 
 ## v0.9.0 — 2026-12-25
 

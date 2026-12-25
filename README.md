@@ -40,7 +40,7 @@ RAM and load are those of the machine you build it on (off Linux most of them sh
 
 All pictures show the demo agent; the names, chats and sums are invented.
 
-| Cost: spend by model, economics | Memory map: what is connected with what |
+| Cost: what to change, the primary model | Memory map: what is connected with what |
 |---|---|
 | [![Cost view, dark theme](docs/screenshots/cost.en.webp)](docs/screenshots/cost.en.webp) | [![Memory map, connections](docs/screenshots/memory-map.en.webp)](docs/screenshots/memory-map.en.webp) |
 | **Automation: the day of every cron job** | **Capability map: what the agent can do** |
@@ -85,14 +85,15 @@ flowchart LR
 5. **The settings page is the only part that keeps running**, and it is optional: everything it does can be done by
    editing the files on the server.
 
-The dashboard writes only its own files: the pages, `cache/`, the week-over-week history and its settings.
+The dashboard writes only its own files: the pages, `cache/`, the week-over-week and quota
+histories and its settings.
 
 ## What you get
 
 | View | Content |
 |---|---|
 | **Overview** | **Needs attention** first: at most five rows, what happened, how long ago and where to look, and what could not be checked; then gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
-| **Cost** | primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota, one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **tools that keep failing** |
+| **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **answers** that failed, hit the limit or cost the most; **tools that keep failing**; **skills nobody uses** |
 | **Memory** | durable facts (how many are stored and how many the agent can still recall) and their growth, memory and skill edits **waiting for your approval** (number and age, never the text), bounded files against their limits, memory-tool calls, transcript count, the memory pipeline diagram |
 | **Memory map** *(experimental)* | *off by default* (`views.memory_map`); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
 | **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry, **run history**: failed, skipped and undelivered runs |
@@ -169,11 +170,13 @@ the page builds, and stderr says why.
 | Feature | Needs |
 |---|---|
 | **Config** view (engine defaults ↔ effective ↔ truth ref) | `paths.venv_python` = the agent's venv (imports the core's `DEFAULT_CONFIG` and PyYAML), the agent checkout at `$HERMES_HOME/hermes-agent`, and `git` for `config_map.truth_ref` (drift against `origin/main` needs a remote). `paths.node` is optional and only runs a self-check of the view's inline script. |
+| **Capability map** page | `paths.venv_python`, or PyYAML in the Python that builds the pages: without either, the map only shows what does not need `config.yaml`. |
 | **Subscription quota** card | `paths.venv_python` again (the collector calls the core's `account_usage` API for `providers.primary.id`) and `providers.primary.quota_cache` set. On Hermes 1.0 the core re-runs the collector under its own interpreter with `-I`, so run it by file path (`<python> hermes_dashboard/collectors/codex_quota.py --alert`), not with `-m`: the build does. |
 | **Real $ on a paid-provider card** | an Anthropic admin key in `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` (env or `.env`), **or** a Cost Report CSV in `cache/` (upload it from the settings page). Other providers stay on the estimate. |
 | **Memory map** tab | the holographic memory plugin with its `memory_map.py` exporter at `memory_map.plugin_dir`, and `views.memory_map: true`. The exporter runs in its own process with a timeout; the plugin decides what may be shown, the tab only draws it. A failed export leaves the tab saying so, never numbers. |
 | **Config descriptions** (the prose column of the Config view) | a hand-written JSON per language at `paths.config_descriptions.<lang>` — format in `examples/config-descriptions.en.json`. |
 | **Week-over-week deltas** | nothing, but they need history: the build appends one row per day to `paths.history_csv`, so deltas appear after the first week. |
+| **Quota forecast** | the subscription quota card, and history: every new reading goes to `cache/dashboard-quota-history.csv`. The forecast stays silent until the readings of the current window cover enough time (from an hour for a short window to a day for a weekly one). |
 
 ## Where the numbers come from
 
@@ -188,6 +191,10 @@ the page builds, and stderr says why.
 | skipped, undelivered and failed runs | `cron/executions.db` → `executions`, `cron_incidents` |
 | approval queue | `pending/memory`, `pending/skills`: file count and `created_at` only |
 | repeating tool failures | `state.db` → `messages.content`, by Hermes' own failure rule; only the tool, the kind and the count leave it |
+| what background tasks cost | `state.db` → `session_model_usage.task`, priced like the cards; whether a model is set for the task, from `config.yaml` |
+| failed and most expensive answers | `state.db` → `state_meta` (`gateway.admission.result.v1.*`): how the answer ended, tokens and money. The text of the answer in the same record is not read |
+| skills nobody uses | `skills/.usage.json` and the front matter of `skills/**/SKILL.md` |
+| quota and its forecast | the collector's snapshot, and a CSV of its readings the dashboard keeps |
 | facts the agent can recall | the memory map's export (when the tab is on) |
 | cron timeline, job status, watchdogs, no-op economy | `cron/jobs.json` + `crontab -l` |
 | model chain, vision/STT/TTS, MCP servers, plugins, channels | `config.yaml` (+ `.env` **variable names** only — values are never read) |
@@ -206,18 +213,19 @@ the settings page.
 | Group | What it controls |
 |---|---|
 | `agent` | name, glyph, host caption, footer line, favicon, tagline/description per language, people chips |
-| `paths` | `hermes_home`, `out_dir`, `venv_python`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit` |
+| `paths` | `hermes_home`, `out_dir`, `venv_python`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | default language and the list to build |
 | `timezone` | name, whole-hour UTC offset, short label |
 | `providers` | `primary` (billing type, subscription price, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `fallback_sources`, `cost_fresh_days` |
 | `chats`, `sources` | chat_id → name, `sessions.source` → caption |
 | `usage` | OAuth groups (SQL LIKE), tool-name grouping, the STT log pattern |
 | `cron` | nightly-consolidation job id, watchdog tiles, owner prefixes to strip, timeline categories, system crontab lines to plot |
-| `security` | rules file, evals file, bullets per language, scanner regex, alert channel label |
+| `security` | rules file, evals file, bullets per language, scanner regex and the logs to search (`log_files`), alert channel label |
 | `memory` | bounded file paths, limit fallbacks, backup branch label |
 | `connectors` | per-key descriptions and curated extra cards for the capability map |
 | `views` | whether to build the config map and the capability map at all, `memory_map` (default off) for the memory map tab; `web_fonts` (default on) toggles the Google Fonts link |
 | `memory_map` | `plugin_dir` (the folder with `memory_map.py`), `store`, `python`, `timeout_s`, `dreaming` (read the nightly review's questions about this store) |
+| `config_map` | `truth_ref`: the git ref the Config view compares with |
 
 ## Settings page
 
@@ -290,7 +298,7 @@ locale is incomplete.
 
 This README is translated too: [Русский](README.ru.md), [简体中文](README.zh-CN.md). English is the source; when they
 disagree, trust the English one. The dashboard itself speaks English and Russian. The pictures are redrawn from the
-demo by `python tools/make_screenshots.py` (needs `playwright`, `pillow` and Chrome; nothing else in the repo does).
+demo by `python tools/make_screenshots.py` (needs `playwright`, `pillow`, `pyyaml` and Chrome; nothing else in the repo does).
 
 ## Deployment notes
 

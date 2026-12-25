@@ -487,8 +487,8 @@ a.att:hover .att-go{text-decoration:underline}
   .att .att-go{min-width:0;margin-left:auto}
 }
 /* a link of the block must not leave the title of the card under the sticky header of the phone */
-#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail{scroll-margin-top:16px}
-@media(max-width:1023px){#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail{scroll-margin-top:84px}}
+#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse{scroll-margin-top:16px}
+@media(max-width:1023px){#tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse{scroll-margin-top:84px}}
 .umrow.two{grid-template-columns:1fr 1fr}
 @media(max-width:520px){.umrow.two{grid-template-columns:1fr}}
 .jtab tr.sum td{border-top:1px solid var(--edge)}
@@ -873,6 +873,7 @@ textarea.mono{width:100%;font-family:var(--f-num);font-size:12px;box-sizing:bord
 .funit{font-family:var(--f-num);font-size:11px;color:var(--ink3);white-space:nowrap}
 .fhint{font-size:11.5px;color:var(--ink3);line-height:1.55}
 .fhint code,.algo code{font-family:var(--f-num);font-size:11px;color:var(--lime)}
+.att-t code,.jtab code{font-family:var(--f-num);font-size:12px;overflow-wrap:anywhere}
 .fld.row{grid-template-columns:1fr auto;align-items:center}
 .fld.row label{grid-row:1}
 .fld.row .fctl{grid-row:1;grid-column:2;justify-content:flex-end}
