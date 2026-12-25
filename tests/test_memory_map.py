@@ -37,7 +37,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw  # noqa: F401 — no build here starts the Hermes of this machine
 from hermes_dashboard import build, config, i18n, render  # noqa: E402
 
 XSS = '<script>alert("mm")</script>'

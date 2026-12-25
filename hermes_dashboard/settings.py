@@ -57,7 +57,7 @@ ENV_LINE_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 # Settings that decide which program the build starts, which file it opens and where
 # it writes. The dashboard password is handed out to look at numbers; with these
 # editable from the browser it was also a shell on the server.
-SERVER_ONLY = ("paths.hermes_home", "paths.out_dir", "paths.venv_python", "paths.node", "paths.budgets_env",
+SERVER_ONLY = ("paths.hermes_home", "paths.out_dir", "paths.venv_python", "paths.hermes_cli", "paths.node", "paths.budgets_env",
                "paths.history_csv", "paths.config_descriptions", "memory_map.plugin_dir", "memory_map.python",
                "memory_map.store", "config_map.truth_ref", "security.log_files")
 NUMBER_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")

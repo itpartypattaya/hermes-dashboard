@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(Path(__file__).resolve().par
 
 import extract_strings  # noqa: E402
 import test_memory_map as mmap  # noqa: E402
+import hermes_words as hw
 from test_language import CONF, DAY, PageCase, Shown  # noqa: E402
 
 from hermes_dashboard import build, config, gen_connectors, i18n, render, settings  # noqa: E402
@@ -80,8 +81,7 @@ class ChinesePageTests(PageCase):
 
     def test_when_things_go_wrong_too(self):
         self.bill(age_days=40)
-        self.write("auth.json", json.dumps({"credential_pool": {"openai-codex": [
-            {"last_status": "dead", "last_error_message": "вход отозван"}]}}))
+        hw.keys(self.home, openai_codex=[hw.SIGNED_OUT])
         quota = json.loads((self.home / "cache" / "quota.json").read_text(encoding="utf-8"))
         self.write("cache/quota.json", json.dumps({**quota, "fetched_at": self.iso(5 * DAY)}))
         self.assertChinese(self.page())
@@ -222,8 +222,7 @@ class ChineseTypographyTests(PageCase):
         """24.12 reads as a number to a Chinese reader; the pages of one build do not share a format."""
         self.assertEqual(sorted({t[:60] for t in sentences(self.page()) if DOTTED.search(t)}), [])
         self.use({**self.conf, "i18n": {"default": "en", "languages": ["en", "zh"]}})
-        self.write("auth.json", json.dumps({"credential_pool": {"openai-codex": [     # resting: its card names the hour it is back
-            {"last_status": "exhausted", "last_error_reset_at": time.time() + DAY}]}}))
+        hw.keys(self.home, openai_codex=[hw.LIMIT.format(left="1d 0h")])     # resting: its card names the hour it is back
         i18n.set_lang("en")     # as in a process that has just started
         with mock.patch.object(build, "run_collectors"), mock.patch.object(build.sysinfo, "gateway_state", return_value="active"):
             build.build_all(self.cfg, None, self.home / "public")

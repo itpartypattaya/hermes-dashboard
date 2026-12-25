@@ -40,7 +40,9 @@ DEFAULTS: dict[str, Any] = {
     "paths": {
         "hermes_home": "~/.hermes",
         "out_dir": "./public",            # index.html + index.<lang>.html + connectors.html
-        "venv_python": "",                # python of the running Hermes venv (config map, quota)
+        "venv_python": "",                # python of the running Hermes venv (config map)
+        "hermes_cli": "",                 # the `hermes` command to ask about keys, quotas and balances;
+                                           # empty = found by itself, "off" = do not ask
         "node": "",                       # optional: node binary for the config-map JS self-check
         "budgets_env": "dashboard/budgets.env",
         "config_descriptions": {},        # {"en": "dashboard/config-descriptions.en.json", "ru": ...}
@@ -66,7 +68,7 @@ DEFAULTS: dict[str, Any] = {
             "ref_in_per_m": 0,                  # subscription: market reference, 0 = do not estimate savings;
             "ref_out_per_m": 0,                 # usage: the tariff where Hermes itself has no price
             "cost_cache": "",                   # usage: JSON with the real bill, as in providers.paid[]
-            "quota_cache": "",                  # JSON from the quota collector, empty = no quota card
+            "quota_cache": "",                  # a copy of the quota for scripts of your own; the page needs none
         },
         # Paid (usage-billed) providers. `model_like` / `exclude_models` narrow the
         # billing_provider match when one provider id carries both a paid and a

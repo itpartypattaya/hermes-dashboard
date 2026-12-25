@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw
 from test_honest_numbers import USAGE_DDL, HomeCase  # noqa: E402
 
 from hermes_dashboard import build, i18n, sysinfo  # noqa: E402
@@ -277,8 +278,7 @@ class RussianPageTests(PageCase):
     def test_when_things_go_wrong_too(self):
         """The rare states carry the rare words: a rejected login, an old bill, an old quota snapshot."""
         self.bill(age_days=40)
-        self.write("auth.json", json.dumps({"credential_pool": {"openai-codex": [
-            {"last_status": "dead", "last_error_message": "вход отозван"}]}}))
+        hw.keys(self.home, openai_codex=[hw.SIGNED_OUT])
         quota = json.loads((self.home / "cache" / "quota.json").read_text(encoding="utf-8"))
         self.write("cache/quota.json", json.dumps({**quota, "fetched_at": self.iso(5 * DAY)}))
         self.assertRussian(self.page())

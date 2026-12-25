@@ -64,7 +64,7 @@ def collect() -> set[str]:
 def data_labels() -> set[str]:
     """Labels that reach _() as data: the default session sources and the windows of the quota cache."""
     sys.path.insert(0, str(ROOT))
-    from hermes_dashboard.collectors.codex_quota import WINDOW_LABELS
+    from hermes_dashboard.provider_status import WINDOW_LABELS
     from hermes_dashboard.config import DEFAULTS
     return set(DEFAULTS["sources"].values()) | set(WINDOW_LABELS.values())
 

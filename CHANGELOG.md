@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**The dashboard no longer opens the files with the keys of Hermes** (`.env`, `auth.json`). It asks Hermes instead, with two of
+its own commands: `hermes auth list` and `hermes usage --json`.
+
+- **Keys and balances**, a new card in the Cost view: which key Hermes uses, which one rests and until when, what is left on the
+  account of OpenRouter, Codex credits and others that report it. A provider that tells nothing is named as such.
+- The state of the main model holds when the quota ran out between two readings: Hermes gives no numbers then, but it does
+  say that the key rests. The time of the return is exact when the quota window is known.
+- The quota card needs no settings any more. `providers.primary.quota_cache` is now a copy for scripts of your own.
+- "Needs attention" says when the state of the key could not be checked, for example without a `hermes` command.
+
+**Before you update**
+
+- An Anthropic admin key that is only in Hermes' `.env` is not seen any more. Put `ANTHROPIC_ADMIN_KEY` into the environment
+  of the cron line that builds the pages. Until then the page says so, and the card goes back to the estimate as the bill ages.
+- The quota and the balances need Hermes 0.21.4 or newer (`hermes usage`). The state of a key works with older versions too.
+- `collectors/codex_quota.py` keeps its path and both modes, no crontab has to change.
+- Browserbase, Browser Use and Firecrawl are named on the capability map when `browser.cloud_provider` names them; a browser
+  that works by a key in `.env` alone is shown as "Browser".
+
 ## v0.11.1 — 2026-12-26
 
 **What the page claims is what the agent does.** Found by checking a live page against its agent, line by line.

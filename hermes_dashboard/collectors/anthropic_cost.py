@@ -4,7 +4,7 @@
 Two sources, by priority:
 
 1. **Admin Cost API** — if an organisation admin key is available in the env
-   (ANTHROPIC_ADMIN_KEY / HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY) or in .env.
+   (ANTHROPIC_ADMIN_KEY / HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY) in the environment of the build. Hermes' own .env is never read.
 2. **Cost Report CSV export** — when there is no org account. Download the
    export from the Anthropic console (Cost → Export) and drop it into
    `cache/anthropic_cost_export.csv` (or any `claude_api_cost*.csv` /
@@ -64,16 +64,6 @@ def _admin_key() -> str:
         v = os.environ.get(name, "").strip()
         if v:
             return v
-    # fallback: read from .env instead of relying on the environment export
-    envf = HOME / ".env"
-    if envf.is_file():
-        try:
-            for line in envf.read_text(encoding="utf-8", errors="ignore").splitlines():
-                for name in ("HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY", "ANTHROPIC_ADMIN_KEY"):
-                    if line.startswith(name + "="):
-                        return line.split("=", 1)[1].strip()
-        except OSError:
-            pass
     return ""
 
 

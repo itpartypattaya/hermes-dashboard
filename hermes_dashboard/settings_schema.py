@@ -135,8 +135,10 @@ SCHEMA = [
                 {"path": "paths.out_dir", "kind": "text", "label": "Output directory",
                  "help": "Where the built pages are written. Must be served by your web server behind basic-auth."},
                 {"path": "paths.venv_python", "kind": "text", "label": "Hermes venv python",
-                 "help": "Needed by the Config view and the quota collector — they import the running core. "
-                         "Empty means those two features stay off; everything else still builds."},
+                 "help": "Needed by the Config view, which imports the running core. "
+                         "Empty means that view stays off; everything else still builds."},
+                {"path": "paths.hermes_cli", "kind": "text", "label": "hermes command",
+                 "help": "It answers about keys, quotas and balances. Empty = found by itself."},
                 {"path": "paths.node", "kind": "text", "label": "node binary (optional)",
                  "help": "If set, the Config view runs its inline JS through node as a self-check before publishing."},
                 {"path": "paths.gateway_unit", "kind": "text", "label": "systemd unit of the gateway",
@@ -188,7 +190,7 @@ SCHEMA = [
                  {"path": "providers.primary.ref_out_per_m", "kind": "number", "label": "Market reference, output",
                   "unit": "$/1M"},
                  {"path": "providers.primary.quota_cache", "kind": "text", "label": "Quota cache file",
-                  "help": "JSON written by the quota collector; empty means no live-quota card."},
+                  "help": "A copy of the quota as JSON for scripts of your own. The page does not need it."},
                  {"path": "providers.primary.cost_cache", "kind": "text", "label": "Billing cache",
                   "help": "Paid by usage: the file with the real bill, for example cache/anthropic_cost.json. The collector "
                           "that writes it exists for Anthropic only; for others the page stays on the estimate."},
