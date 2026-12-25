@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.11.0 — 2026-12-26
 
 **Is the memory working.** Two new cards in the Memory view. Holographic: what was learnt, changed, merged and forgotten
 in 7 and 30 days, how often the memory is used, facts that never came in useful. Dreaming: how the last nights went, what
