@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.11.1 — 2026-12-26
 
 **What the page claims is what the agent does.** Found by checking a live page against its agent, line by line.
 
