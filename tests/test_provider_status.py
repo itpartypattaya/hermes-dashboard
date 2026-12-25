@@ -302,6 +302,23 @@ class Asking(StatusCase):
             self.collect()
         self.assertEqual(len(self.asked()), 4)
 
+    def test_the_main_provider_named_in_dashboard_json_is_the_one_asked(self):
+        """config.yaml may name another one: a rejected Codex key says nothing about Anthropic."""
+        self.use({"providers": {"primary": {"id": "anthropic", "label": "Claude"}}})
+        self.hermes({"openai_codex": [hw.REJECTED], "anthropic": [""]})
+        self.collect()
+        self.assertEqual(self.banner(), "")
+        asked = self.asked()
+        self.assertIn("usage --provider anthropic --json", asked)
+        self.assertNotIn("usage --provider openai-codex --json", asked)
+
+    def test_another_name_of_the_same_provider(self):
+        """config.yaml says "claude", the records and the list of keys say "anthropic"."""
+        self.yaml("model:\n  default: claude-opus-5\n  provider: claude\n")
+        self.hermes({"anthropic": [hw.REJECTED]})
+        self.collect()
+        self.assertIn("credential was rejected", self.banner())
+
     def test_a_name_from_a_settings_file_is_not_an_option(self):
         self.use({"providers": {"primary": {"id": "openai-codex"}, "paid": [{"id": "--help"}, {"id": "a & b"}, {"id": "openrouter"}]}})
         self.hermes({"openai_codex": [""]})

@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .common import _config_provider, atomic_write, cache_dir, parse_ts, primary_id, read_json, reserves, tz
+from .common import _config_provider, atomic_write, cache_dir, parse_ts, primary_id, read_json, recorded_id, reserves, tz
 from .config import Config, child_environment, current
 
 FILE = "provider-status.json"
@@ -144,9 +144,9 @@ def ask_usage(cfg: Config, cli: str, provider: str) -> tuple[dict | None, str]:
 
 def _asked(cfg: Config) -> dict:
     """{id on the page: the names Hermes may know it by}: the main model first, then its reserves."""
-    pid, out = primary_id(cfg), {}
-    if pid:
-        out[pid] = [n for n in (_config_provider(), pid) if n]
+    pid, name, out = primary_id(cfg), _config_provider(), {}
+    if pid:                                     # dashboard.json may name another provider than config.yaml does
+        out[pid] = [name, pid] if name and recorded_id(name) == pid else [pid]
     for entry in sum(reserves(cfg), []):
         out.setdefault(str(entry.get("id") or ""), [str(entry.get("id") or "")])
     return {k: names for k, names in out.items() if k and k != "custom" and _PROVIDER_RE.fullmatch(names[0])}
