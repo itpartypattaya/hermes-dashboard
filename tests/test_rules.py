@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw  # noqa: F401 — no build here starts the Hermes of this machine
 from test_honest_numbers import DAY, HOUR, text  # noqa: E402
 from test_prompt import DEFAULT, PLUGIN, PromptCase, build  # noqa: E402
 

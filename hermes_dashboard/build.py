@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import (gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
                gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
-               gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, quota_history, render, sysinfo)
+               gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, provider_status, quota_history, render, sysinfo)
 from .common import (active, atomic_write, deliberate_paid, esc, fallback, fmt_tok, home,
                      primary, primary_id, read_text_safe, recorded_id, scalar, usage_from, yaml_get)
 from .gen_banner import chain_card, fallback_words
@@ -59,23 +59,17 @@ def collect_kpis(cfg: Config) -> dict:
 
 def run_collectors(cfg: Config) -> None:
     """Refresh JSON caches (fail-open: an error leaves the previous cache)."""
-    py = cfg.venv_python or sys.executable
-    env = child_environment(cfg.home, {
-        "HERMES_DASHBOARD_TZ_OFFSET_H": str(cfg.get("timezone.offset_hours", 0)),
-        "HERMES_DASHBOARD_PROVIDER": primary_id(cfg),
-        "HERMES_DASHBOARD_QUOTA_CACHE": str(cfg.get("providers.primary.quota_cache") or ""),
-        "PYTHONPATH": str(Path(__file__).parent.parent)})
+    provider_status.refresh(cfg)
+    if provider_status.bill_without_key(cfg):
+        print("[collector] anthropic_cost: the real bill is not renewed: ANTHROPIC_ADMIN_KEY is not in the environment of "
+              "the build (the .env of Hermes is no longer read)", file=sys.stderr)
+    env = child_environment(cfg.home, {"PYTHONPATH": str(Path(__file__).parent.parent)})
     jobs = []
-    if cfg.get("providers.primary.quota_cache"):
-        # By file path, not -m: the core re-runs this process under its own
-        # interpreter with -I, which ignores PYTHONPATH, so a module name stops
-        # resolving there (see codex_quota's docstring).
-        jobs.append(("codex_quota", [py, str(Path(__file__).parent / "collectors" / "codex_quota.py"), "--write-cache"]))
     if any(p.get("cost_cache") for p in [cfg.get("providers.primary")] + cfg.get("providers.paid", [])):
         jobs.append(("anthropic_cost", [sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"]))
     for name, cmd in jobs:
-        # A missing venv python or a hung network call must not cost the whole
-        # build: the page renders from the previous cache and stderr says why.
+        # A hung network call must not cost the whole build: the page renders
+        # from the previous cache and stderr says why.
         try:
             r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
             # a collector that got nothing exits 0 and leaves the old cache: its reason is
@@ -164,7 +158,7 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
 
 def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", cards: str = "", advice: str = "") -> str:
     """`advice` opens the tab, `models` stands under the provider cards it adds up to, `cards` close it."""
-    quota = cfg.get("providers.primary.quota_cache")
+    quota = quota_history.source()
     return (
         '<section class="view" id="v-cost">'
         f'<div class="vh"><div class="kick">{_("Money and limits")}</div><h1>{_("Cost")}</h1>'

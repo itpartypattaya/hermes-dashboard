@@ -24,7 +24,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw
 from hermes_dashboard import build, common, config, gen_banner, gen_events, gen_models, gen_usage, i18n, quota_history  # noqa: E402
 
 HOUR, DAY = 3600, 86400
@@ -414,18 +416,15 @@ class ChainTests(SetupCase):
 
     def test_a_primary_that_is_down(self):
         """What the banner promises has to be true: the reserve is named, and without one nobody answers."""
-        def down(**entry):
-            (self.home / "auth.json").write_text(json.dumps({"credential_pool": {"anthropic": [entry]}}), encoding="utf-8")
         head = "model:\n  default: claude-opus-4.6\n  provider: anthropic\n"
-        later = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
         self.tables()
         for tail, said, active in (("", "No reserve model is set, so meanwhile nobody answers.", ""),
                                    ("fallback_providers:\n- provider: xai\n  model: grok-5\n", "Meanwhile the reserve model answers (xAI grok-5).", "xai"),
                                    (f"fallback_providers:\n- provider: ollama\n  model: qwen3\n  base_url: {OLLAMA}\n",
                                     "Meanwhile the reserve model answers (Ollama qwen3).", "free")):
             self.yaml(head + tail)
-            for entry in ({"last_status": "exhausted", "last_error_reset_at": later}, {"last_status": "dead"}):
-                down(**entry)
+            for words in (hw.LIMIT.format(left="2h 0m"), hw.SIGNED_OUT):
+                hw.keys(self.home, anthropic=[words])
                 banner = text(gen_banner.build())
                 self.assertIn(said, banner)
                 self.assertIn("Anthropic", banner)

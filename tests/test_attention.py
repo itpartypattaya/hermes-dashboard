@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw
 from test_honest_numbers import DAY, HOUR, HomeCase, text  # noqa: E402
 
 from hermes_dashboard import (build, gen_approvals, gen_attention, gen_banner, gen_cron,  # noqa: E402
@@ -289,9 +290,9 @@ class AttentionTests(LedgerCase):
             self.assertNotIn("var(--ok)", block, rel)
             self.assertNotIn("Nothing needs", block, rel)
             self.assertRegex(text(block), "Not checked: [^.]*" + re.escape(named.split(".")[0]), rel)
-        (self.home / "auth.json").write_text("{broken", encoding="utf-8")
-        self.assertIn("auth.json", self.attention())
-        (self.home / "auth.json").unlink()
+        hw.keys(self.home, openai_codex=[" benched for now (ask later)"])
+        with mock.patch.dict(os.environ, {"HERMES_DASHBOARD_HERMES_CLI": "hermes"}):
+            self.assertIn("hermes auth list", self.attention())
         self.assertIn("Gateway state", self.attention(gateway="na"))
         self.assertIn("server memory", self.attention(ram=None))
 

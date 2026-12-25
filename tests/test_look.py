@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw  # noqa: F401 — no build here starts the Hermes of this machine
 from test_honest_numbers import DAY, HOUR, HomeCase, text  # noqa: E402
 
 from hermes_dashboard import gen_usage, i18n  # noqa: E402

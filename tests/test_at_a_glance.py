@@ -22,6 +22,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw
 from test_attention import SKIPPED, LedgerCase  # noqa: E402
 from test_honest_numbers import DAY, HOUR, HomeCase, Usage, text  # noqa: E402
 from test_tool_failures import ToolCase, terminal  # noqa: E402
@@ -106,7 +107,7 @@ class TheRememberedLanguage(HomeCase):
 class WhatIsFine(LedgerCase):
     def setUp(self):
         super().setUp()
-        (self.home / "auth.json").write_text("{}", encoding="utf-8")
+        hw.keys(self.home, openai_codex=[""])
 
     def test_a_check_with_a_problem_is_not_among_the_fine_ones(self):
         self.ledger(("a", "completed", HOUR, {"sent": "delivered"}))

@@ -15,7 +15,7 @@ import re
 import time
 from datetime import datetime, timedelta
 
-from . import gen_chats, quota_history
+from . import gen_chats, provider_status, quota_history
 from .common import (
     active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
     forced_fallback_of, local_day, metrics, num, parse_ts, primary, primary_cond, primary_model, provider_cond,
@@ -244,6 +244,60 @@ def quota_card() -> str:
         + bars
         + f'<div class="algo" style="margin-top:12px">{esc(stale)}{esc(source)}</div></div>'
     )
+
+
+def _detail(line: str) -> str:
+    """A line of `hermes usage` in the language of the page; one nobody has seen before is shown as it is."""
+    said = re.fullmatch(r"Credits balance: (.+)", line)
+    if said:
+        return _("balance: {v}").format(v=_("no limit") if said[1] == "unlimited" else said[1])
+    said = re.fullmatch(r"API key usage: (\S+) total((?: • \S+ (?:today|this week|this month))*)", line)
+    if said:
+        parts = [_("spent with this key: {v}").format(v=said[1])]
+        for word, words in (("today", _("today {v}")), ("this week", _("this week {v}")), ("this month", _("this month {v}"))):
+            part = re.search(rf"• (\S+) {word}", said[2])
+            parts += [words.format(v=part[1])] if part else []
+        return " · ".join(parts)
+    said = re.fullmatch(r"Extra usage: (.+)", line)
+    if said:
+        return _("usage above the plan: {v}").format(v=said[1])
+    said = re.match(r"You have (\d+) resets? banked", line)
+    return _("resets of the quota in reserve: {n}").format(n=said[1]) if said else line
+
+
+def balance_card() -> str:
+    """What is left at the providers in use, as each of them tells Hermes, and whether its key works.
+
+    A provider that tells nothing is named as such: an empty place would read as zero, or as "all is well".
+    """
+    known = provider_status.known()
+    if len(known) < 2 and not any((e.get("snapshot") or {}).get("details") for _pid, e in known):
+        return ""
+    now, rows = time.time(), ""
+    for i, (pid, entry) in enumerate(known):
+        state, until, _why = provider_status.state_of(pid)
+        words = {"ok": _("in use by Hermes"), "rejected": _("the key was rejected — sign in again"), "cooldown": _("paused by a limit")}.get(state, "—")
+        if state == "cooldown" and until:
+            words = _("paused until {t}").format(t=date_fmt(datetime.fromtimestamp(until, tz()), "%d.%m %H:%M"))
+        color = {"ok": "var(--ok)", "rejected": "var(--no)", "cooldown": "var(--part)"}.get(state, "var(--ink3)")
+        snap = entry.get("snapshot") or {}
+        lines = [_detail(d) for d in snap.get("details", [])]
+        if pid != primary()["id"]:              # the windows of the main model have a card of their own
+            lines += [_("{w}: {n}% free").format(w=_("limit of the key") if w["upstream_label"] == "API key quota" else _(w["label"]),
+                                                 n=f'{w["remaining_percent"]:.0f}') for w in snap.get("windows", [])]
+        if entry.get("silent_at"):
+            lines = [_("The provider does not tell Hermes what is left on the account.")]
+        elif not lines:
+            lines = [_("What is left is shown in the card of the limits.") if snap.get("windows") else _("No answer yet about what is left.")]
+        else:
+            at = parse_ts(snap.get("fetched_at"))
+            if at is None or now - at > QUOTA_FRESH_S:
+                lines.append(_("as of {t} · {a} ago").format(t=date_fmt(datetime.fromtimestamp(at, tz()), "%d.%m %H:%M"),
+                                                             a=duration(now - at)) if at else _("age unknown"))
+        rows += (f'<div class="ubar"{" style=margin-top:14px" if i else ""}><div class="ubh"><span>{esc(provider_name(pid))}</span>'
+                 f'<b style="color:{color}">{esc(words)}</b></div>' + "".join(f'<div class="ubp">{esc(line)}</div>' for line in lines) + '</div>')
+    return (f'<div class="card full" id="balance"><div class="uhead"><h3>{esc(_("Keys and balances"))}</h3></div>{rows}'
+            f'<div class="algo" style="margin-top:12px">{_("Hermes asks the providers itself; the page does not read its keys.")}</div></div>')
 
 
 TOKEN_TYPE_LABELS = {
@@ -761,7 +815,7 @@ def build() -> tuple[str, str]:
     )
 
     usage = sec(_("API usage — tokens and cost"), _("state.db · 7 and 30 days · real data"),
-                '<div class="grid us2">' + c_primary + quota_card() + paid_html + c_free + c_other + c_oauth + c_aux + '</div>')
+                '<div class="grid us2">' + c_primary + quota_card() + balance_card() + paid_html + c_free + c_other + c_oauth + c_aux + '</div>')
 
     # ════════════════ analytics ════════════════
     codex_would = (cx30["in_tok"] / 1e6 * float(prim.get("ref_in_per_m", 0))

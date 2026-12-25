@@ -163,8 +163,8 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # имя, часовой поя�
 |---|---|
 | Вкладка **«Конфиг»** (умолчания движка ↔ действующий конфиг ↔ эталон) | `paths.venv_python` — python из venv агента (импортирует `DEFAULT_CONFIG` ядра и PyYAML), код агента в `$HERMES_HOME/hermes-agent` и `git` для `config_map.truth_ref` (для сравнения с `origin/main` нужен remote). `paths.node` необязателен: он только проверяет встроенный скрипт вкладки. |
 | Страница **«Карта возможностей»** | `paths.venv_python` или PyYAML в том Python, который собирает страницы: без них на карте будет только то, для чего не нужен `config.yaml`. |
-| Карточка **квоты подписки** | снова `paths.venv_python` (сборщик вызывает `account_usage` ядра для `providers.primary.id`) и заданный `providers.primary.quota_cache`. На Hermes 1.0 ядро перезапускает сборщик своим интерпретатором с ключом `-I`, поэтому запускай его по пути к файлу (`<python> hermes_dashboard/collectors/codex_quota.py --alert`), а не через `-m`; сборка так и делает. |
-| **Настоящие $ в карточке платного провайдера** | админ-ключ Anthropic в `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` (окружение или `.env`) **или** CSV Cost Report в `cache/` (загружается со страницы настроек). У остальных провайдеров остаётся оценка. |
+| Карточки **квоты подписки** и **«Ключи и остатки»** | команда `hermes` версии 0.21.4 или новее: сборка запускает `hermes auth list` и `hermes usage --provider X --json` для основной модели и её резервов. Команда ищется рядом с `paths.venv_python`, в `$HERMES_HOME/hermes-agent/venv`, в `~/.local/bin` и в `PATH`; другую укажи в `paths.hermes_cli`, а `off` там отключает вопросы. Копия квоты для твоих скриптов пишется в `providers.primary.quota_cache`. |
+| **Настоящие $ в карточке платного провайдера** | админ-ключ Anthropic в `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` в **окружении сборки** (`.env` Hermes не читается) **или** CSV отчёта о расходах в `cache/` (загружается на странице настроек). Остальные провайдеры остаются на оценке. |
 | Вкладка **«Карта памяти»** | плагин памяти holographic с выгрузкой `memory_map.py` в `memory_map.plugin_dir` и `views.memory_map: true`. Выгрузка идёт отдельным процессом с ограничением по времени; что можно показывать, решает плагин, вкладка только рисует. Если выгрузка не удалась, вкладка так и скажет, а чисел не покажет. |
 | **Описания настроек** (столбец с текстом во вкладке «Конфиг») | JSON, написанный руками, по одному на язык, в `paths.config_descriptions.<lang>`; формат — в `examples/config-descriptions.en.json`. |
 | **Сравнение недель** | ничего, но нужна история: сборка дописывает строку в день в `paths.history_csv`, и сравнение появляется после первой недели. |
@@ -191,7 +191,8 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # имя, часовой поя�
 | квота и её прогноз | снимок сборщика и CSV с его показаниями, который ведёт дашборд |
 | факты, которые агент может вспомнить | выгрузка карты памяти (если вкладка включена) |
 | шкала cron, состояние задач, сторожа, экономия на пустых запусках | `cron/jobs.json` + `crontab -l` |
-| цепочка моделей, зрение/STT/TTS, MCP-серверы, плагины, каналы | `config.yaml` (и только **имена переменных** из `.env`, значения не читаются никогда) |
+| цепочка моделей, зрение/STT/TTS, MCP-серверы, плагины, каналы | `config.yaml`; веб-поиск и браузер ещё и по их вызовам в `state.db`. `.env` и `auth.json` не открываются |
+| работает ли ключ и до какого времени он на паузе, остатки | `hermes auth list` и `hermes usage --json`, хранится в `cache/provider-status.json`; имена ключей отбрасываются |
 | состояние Gateway, аптайм, нагрузка, диск, память | systemd и `/proc` |
 | последняя синхронизация и выкладка | лог автосинхронизации и `git log` |
 | настоящие $ | CSV со счётом или Cost API провайдера, кэш в `cache/` |
@@ -206,7 +207,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # имя, часовой поя�
 | Группа | Чем управляет |
 |---|---|
 | `agent` | имя, символ, подпись сервера, строка внизу, значок, подзаголовок и описание на каждом языке, люди |
-| `paths` | `hermes_home`, `out_dir`, `venv_python`, `node`, `budgets_env`, `config_descriptions` по языкам, `settings_url`, `gateway_unit`, `history_csv` |
+| `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` по языкам, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | язык по умолчанию и список языков для сборки |
 | `timezone` | название, сдвиг от UTC в целых часах, короткая подпись |
 | `providers` | `primary` (вид оплаты, цена подписки, ориентир недельного бюджета, рыночный тариф для сравнения, кэш квоты), `paid[]` (id, подпись, тарифы, `model_like`/`exclude_models`, `cost_cache`, место в очереди), `free[]`, `prices[]` для того, на что у Hermes нет цены (id или хост, валюта, `per_month`, `in_per_m`, `out_per_m`), вместе с `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. Всё это необязательно: основная модель и цепочка резерва берутся из `config.yaml`, цены — из записей самого Hermes |
@@ -252,7 +253,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 отклоняется, а не превращается молча в `0`); перед заменой `dashboard.json` и `budgets.env` делается копия;
 «пересобрать» запускает одну заданную команду; размер загрузки ограничен, и файл должен быть похож на выгрузку счёта.
 **Какие программы запускает сборка и какие файлы она пишет, браузер не решает**: `paths.hermes_home`, `out_dir`,
-`venv_python`, `node`, `budgets_env`, `history_csv`, `config_descriptions`, `memory_map.plugin_dir`, `python`, `store`,
+`venv_python`, `hermes_cli`, `node`, `budgets_env`, `history_csv`, `config_descriptions`, `memory_map.plugin_dir`, `python`, `store`,
 `config_map.truth_ref` и `security.log_files` меняются только в `dashboard.json` на сервере; страница показывает их без
 правки или не показывает совсем. Загруженный счёт всегда ложится в `cache/`, а значок должен быть картинкой внутри папки
 агента или движка. Тот, у кого есть пароль от дашборда, может поменять все остальные настройки, в том числе какие
@@ -268,6 +269,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 | `HERMES_DASHBOARD_TRUTH_REF` | заменяет `config_map.truth_ref` на одну сборку |
 | `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | доступ к Cost API для настоящих $ |
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | точный путь к CSV Cost Report вместо самого нового в `cache/` |
+| `HERMES_DASHBOARD_HERMES_CLI` | какую команду `hermes` спрашивать; важнее `paths.hermes_cli` |
 | `HERMES_DASHBOARD_QUOTA_ALERT_PCT` | порог для режима `--alert` сборщика квоты (можно задать и в `budgets.env`) |
 | `MODEL_MAIN` | имя основной модели, если в `config.yaml` нет `model.default` |
 | `HERMES_DASHBOARD_SCAN_EXTRA` | твои строки для теста на утечки |
@@ -422,10 +424,11 @@ python -m unittest discover -s contract -v
 
 * Читает состояние Hermes Agent в SQLite; это не универсальный счётчик расхода LLM. Имена столбцов взяты из схемы
   `state.db` ядра; если релиз их переименует, раздел покажет «недоступен», а не неверные числа.
-* Сборщик настоящих $ и сборщик квоты поддерживают только по одному провайдеру (Cost API или CSV Anthropic; `account_usage` ядра для
-  подписки). Для остальных только оценка.
+* Сборщик настоящих $ есть только для одного провайдера (Cost API или CSV Anthropic). Для остальных только оценка.
+* Квоты и остатки — то, что знает `hermes usage`: Codex, подписка Claude, OpenRouter, OpenCode Zen. Сколько осталось на
+  API-счёте Anthropic, OpenAI или Gemini, провайдеры Hermes не сообщают, и страница так и пишет.
 * `timezone.offset_hours` — сдвиг в целых часах, без перехода на летнее время.
-* Вкладке «Конфиг» и сборщику квоты нужен python из venv агента; без него они пропускаются.
+* Вкладке «Конфиг» нужен python из venv агента; без него она пропускается.
 * Для настоящих денег нужны выгрузка или Cost API провайдера. Если он не даёт ни того ни другого, остаётся оценка, и
   страница об этом говорит.
 

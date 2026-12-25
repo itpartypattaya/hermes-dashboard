@@ -149,8 +149,8 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 |---|---|
 | **Config** 视图（引擎默认值 ↔ 生效值 ↔ 基准引用） | `paths.venv_python` = 智能体的 venv（导入核心的 `DEFAULT_CONFIG` 和 PyYAML），位于 `$HERMES_HOME/hermes-agent` 的智能体代码，以及用于 `config_map.truth_ref` 的 `git`（与 `origin/main` 比较需要有远程仓库）。`paths.node` 可选，仅用于自检该视图的内联脚本。 |
 | **能力地图**页面 | `paths.venv_python`，或构建页面所用的 Python 中装有 PyYAML：两者都没有时，地图只显示不依赖 `config.yaml` 的内容。 |
-| **订阅配额**卡片 | 同样需要 `paths.venv_python`（采集器会针对 `providers.primary.id` 调用核心的 `account_usage` API），并设置 `providers.primary.quota_cache`。在 Hermes 1.0 上，核心会用自己的解释器加 `-I` 重新运行采集器，因此请按文件路径运行（`<python> hermes_dashboard/collectors/codex_quota.py --alert`），不要用 `-m`；构建本身就是这样做的。 |
-| **付费服务商卡片上的真实 $** | 在 `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY`（环境变量或 `.env`）中提供 Anthropic 管理员密钥，**或者**在 `cache/` 中放入 Cost Report CSV（可从设置页面上传）。其他服务商仍使用估算值。 |
+| **订阅配额**和**密钥与余额**卡片 | `hermes` 命令，0.21.4 或更新版本：构建时会对主模型及其备用模型运行 `hermes auth list` 和 `hermes usage --provider X --json`。程序会依次在 `paths.venv_python` 旁、`$HERMES_HOME/hermes-agent/venv`、`~/.local/bin` 和 `PATH` 中查找；可在 `paths.hermes_cli` 中指定其他路径，填写 `off` 则不查询。供自有脚本使用的配额副本写入 `providers.primary.quota_cache`。 |
+| **付费服务商卡片上的真实 $** | 在**构建环境**的 `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` 中提供 Anthropic 管理员密钥（不读取 Hermes 的 `.env`），**或者**在 `cache/` 中放入 Cost Report CSV（可在设置页面上传）。其他服务商仍使用估算。 |
 | **Memory map** 标签页 | holographic 记忆插件，其 `memory_map.py` 导出程序位于 `memory_map.plugin_dir`，并设置 `views.memory_map: true`。导出程序在独立进程中运行并有超时限制；可以展示什么由插件决定，标签页只负责绘制。导出失败时，标签页会如实说明，绝不显示数字。 |
 | **配置说明**（Config 视图的文字列） | 每种语言一个手写 JSON，路径为 `paths.config_descriptions.<lang>`；格式见 `examples/config-descriptions.en.json`。 |
 | **周环比** | 无需任何东西，但需要历史数据：构建每天向 `paths.history_csv` 追加一行，因此一周后才会出现对比。 |
@@ -177,7 +177,8 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 配额及其预测 | 采集器的快照，以及仪表盘保存其读数的 CSV |
 | 智能体能回忆起的事实 | 记忆地图的导出（标签页开启时） |
 | cron 时间轴、任务状态、看门狗、空运行节省 | `cron/jobs.json` + `crontab -l` |
-| 模型链、视觉/STT/TTS、MCP 服务器、插件、渠道 | `config.yaml`（以及 `.env` 中的**变量名**，绝不读取其值） |
+| 模型链、视觉/STT/TTS、MCP 服务器、插件、渠道 | `config.yaml`；网页搜索和浏览器还会参考 `state.db` 中的调用记录。从不打开 `.env` 和 `auth.json` |
+| 密钥是否有效、暂停到何时、余额 | `hermes auth list` 和 `hermes usage --json`，保存在 `cache/provider-status.json`；密钥名称会被丢弃 |
 | Gateway 状态、运行时长、负载、磁盘、内存 | systemd 和 `/proc` |
 | 最近的同步和部署 | 自动同步日志和 `git log` |
 | 真实 $ | 账单导出 CSV 或服务商的 Cost API，缓存在 `cache/` 下 |
@@ -191,7 +192,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 分组 | 控制内容 |
 |---|---|
 | `agent` | 名称、图形符号、主机说明、页脚、图标、各语言的标语/描述、人员标签 |
-| `paths` | `hermes_home`、`out_dir`、`venv_python`、`node`、`budgets_env`、各语言的 `config_descriptions`、`settings_url`、`gateway_unit`、`history_csv` |
+| `paths` | `hermes_home`、`out_dir`、`venv_python`、`hermes_cli`、`node`、`budgets_env`、各语言的 `config_descriptions`、`settings_url`、`gateway_unit`、`history_csv` |
 | `i18n` | 默认语言和要构建的语言列表 |
 | `timezone` | 名称、以整小时表示的 UTC 偏移、简短标签 |
 | `providers` | `primary`（计费类型、订阅价格、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`prices[]`（用于 Hermes 没有价格的服务商：id 或主机名、货币、`per_month`、`in_per_m`、`out_per_m`）以及 `cny_per_usd`、`fallback_sources`、`cost_fresh_days`。这些都是可选的：主模型和备用链取自 `config.yaml`，价格取自 Hermes 自己的记录 |
@@ -229,7 +230,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 安全性：每个 POST 都需要启动时生成的 CSRF 令牌和同主机的 Origin；**只会写入表单 schema 中声明的路径**，因此未知字段名无法注入键；
 数字会经过校验（输入错误会被拒绝，而不是悄悄存成 `0`）；`dashboard.json` 和 `budgets.env` 在被替换前会先备份；“重建”只运行一条固定命令；
 上传有大小限制，且内容必须像成本导出文件。**构建运行哪些程序、写入哪些文件，不由浏览器决定**：`paths.hermes_home`、`out_dir`、
-`venv_python`、`node`、`budgets_env`、`history_csv`、`config_descriptions`、`memory_map.plugin_dir`、`python`、`store`、
+`venv_python`、`hermes_cli`、`node`、`budgets_env`、`history_csv`、`config_descriptions`、`memory_map.plugin_dir`、`python`、`store`、
 `config_map.truth_ref` 和 `security.log_files` 只能在服务器上的 `dashboard.json` 中修改；页面上它们为只读或根本不显示。上传的导出文件始终
 存入 `cache/`，图标必须是位于智能体目录或引擎内的图片。持有仪表盘密码的人仍可更改其他所有设置，包括构建哪些标签页。
 
@@ -243,6 +244,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 | `HERMES_DASHBOARD_TRUTH_REF` | 在单次构建中覆盖 `config_map.truth_ref` |
 | `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | 用于获取真实 $ 的 Cost API 访问权限 |
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | 明确指定 Cost Report CSV 的路径，而不使用 `cache/` 中最新的文件 |
+| `HERMES_DASHBOARD_HERMES_CLI` | 要查询的 `hermes` 命令；优先于 `paths.hermes_cli` |
 | `HERMES_DASHBOARD_QUOTA_ALERT_PCT` | 配额采集器 `--alert` 模式的阈值（也可在 `budgets.env` 中设置） |
 | `MODEL_MAIN` | `config.yaml` 未声明 `model.default` 时的主模型名称 |
 | `HERMES_DASHBOARD_SCAN_EXTRA` | 供泄漏检查测试使用的自定义字符串 |
@@ -369,9 +371,10 @@ python -m unittest discover -s contract -v
 
 * 它读取 Hermes Agent 安装的 SQLite 状态，不是通用的 LLM 用量工具。列名遵循核心的 `state.db` 表结构；如果核心版本重命名了它们，
   对应部分会显示 `unavailable`，而不是错误的数字。
-* 真实 $ 采集器和配额采集器各只支持一个服务商（Anthropic Cost API/CSV；订阅使用核心的 `account_usage`）。其他服务商只有估算。
+* 真实 $ 采集器只支持一个服务商（Anthropic Cost API/CSV）。其他服务商只有估算。
+* 配额和余额以 `hermes usage` 所知为准：Codex、Claude 订阅、OpenRouter、OpenCode Zen。Anthropic、OpenAI 和 Gemini 的 API 账户余额，服务商不向 Hermes 提供，页面会如实说明。
 * `timezone.offset_hours` 是整小时偏移；不处理夏令时切换。
-* Config 视图和配额采集器需要智能体 venv 的 python；没有则跳过。
+* Config 视图需要智能体 venv 的 python；没有则跳过。
 * 真实金额需要服务商提供导出文件或 Cost API。两者都不提供的服务商只能使用估算，页面也会如实说明。
 
 ## 由来

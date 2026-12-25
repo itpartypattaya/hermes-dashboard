@@ -16,6 +16,7 @@ memory_store.db is not covered: the holographic memory plugin writes it, not the
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -28,13 +29,14 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hermes_dashboard import common, config, gen_cron, gen_cron_history, gen_models  # noqa: E402
 from hermes_dashboard import (gen_helpers, gen_memory, gen_prompt, gen_rules, gen_tool_failures, gen_turns,  # noqa: E402
-                              gen_usage, i18n)
+                              gen_usage, i18n, provider_status)
 from hermes_dashboard import build as dashboard_build  # noqa: E402
 
 # Per model call: 1200 prompt tokens of which 1000 came from the prompt cache, 30 completion tokens.
@@ -323,6 +325,79 @@ class CoreWrittenHome(unittest.TestCase):
         page = (out / "index.html").read_text(encoding="utf-8")
         self.assertIn("LLM job telemetry · who spends tokens", page)
         self.assertNotIn("Usage data unavailable (state.db).", page)
+
+
+class WhatHermesSaysAboutItsKeys(unittest.TestCase):
+    """provider_status reads two commands made for people and scripts; the words it knows have to be the core's own."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="dashboard-keys-", ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        cli = shutil.which("hermes", path=str(Path(sys.executable).parent)) or shutil.which("hermes")
+        self.assertTrue(cli, "no hermes command next to this interpreter")
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {"HERMES_HOME": str(self.home), "HERMES_DASHBOARD_HERMES_CLI": cli}))
+            for name in [k for k in os.environ if k.endswith("_API_KEY")]:
+                del os.environ[name]
+            self.addCleanup(stack.pop_all().close)
+        self.cli, self.cfg = cli, config.Config({})
+        config.set_current(self.cfg)
+
+    def listed(self, **marks) -> dict:
+        """One key added by the core, marked the way the core marks a key that failed, and read through the command."""
+        store = self.home / "auth.json"
+        if not store.exists():
+            core(self.home, "auth", "add", "openrouter", "--type", "api-key", "--api-key", "sk-or-contract", "--label", "me@example.com")
+            self.fresh = store.read_text(encoding="utf-8")
+        data = json.loads(self.fresh)
+        data["credential_pool"]["openrouter"][0].update(marks)
+        store.write_text(json.dumps(data), encoding="utf-8")
+        code, out, err = provider_status._ask(self.cfg, self.cli, "auth", "list")
+        self.assertEqual(code, 0, err)
+        return provider_status.parse_auth_list(out, time.time())["openrouter"]
+
+    def test_the_states_of_a_key(self):
+        now = time.time()
+        self.assertEqual(self.listed()["state"], "ok")
+        resting = self.listed(last_status="exhausted", last_status_at=now, last_error_code=429, last_error_reason="usage_limit_reached",
+                              last_error_reset_at=now + 29.5 * 3600)
+        self.assertEqual((resting["state"], resting["reason"]), ("cooldown", "usage_limit_reached"))
+        self.assertLessEqual(resting["until"], now + 29.5 * 3600 + 60)
+        self.assertGreaterEqual(resting["until"] + resting["step"], now + 29.5 * 3600 - 60)
+        self.assertEqual(self.listed(last_status="exhausted", last_status_at=now, last_error_code=401, last_error_reason="invalid_token")["state"], "rejected")
+        self.assertEqual(self.listed(last_status="dead", last_status_at=now, last_error_code=401, last_error_reason="invalid_grant")["state"], "rejected")
+
+    def test_why_there_are_no_limits(self):
+        for provider, words in (("gemini", "no usage endpoint"), ("openai-codex", "no credential is configured")):
+            doc, why = provider_status.ask_usage(self.cfg, self.cli, provider)
+            self.assertIsNone(doc)
+            self.assertIn(words, why)
+
+    def test_the_reason_while_every_key_rests(self):
+        from agent.account_usage import UsageCredentialUnavailable
+        self.assertIn("cooling down", str(UsageCredentialUnavailable()))
+
+    def test_the_document_of_the_limits(self):
+        from datetime import datetime, timedelta, timezone
+        from agent.account_usage import AccountUsageSnapshot, AccountUsageWindow
+        from hermes_cli.subcommands.usage import usage_snapshot_document
+        at = datetime.now(timezone.utc)
+        said = AccountUsageSnapshot(provider="openrouter", source="credits_api", fetched_at=at, details=("Credits balance: $7.42",), windows=(
+            AccountUsageWindow(label="Weekly", used_percent=93.0, reset_at=at + timedelta(days=3)), AccountUsageWindow(label="API key quota", used_percent=25.0)))
+        doc = provider_status.parse_usage(json.dumps(usage_snapshot_document(said)), "openrouter", time.time())
+        self.assertEqual([(w["key"], w["remaining_percent"]) for w in doc["windows"]], [("weekly", 7.0), ("api key quota", 75.0)])
+        self.assertAlmostEqual(common.parse_ts(doc["windows"][0]["reset_at"]), (at + timedelta(days=3)).timestamp(), delta=2)
+        self.assertEqual(doc["details"], ["Credits balance: $7.42"])
+
+    def test_the_words_of_a_balance(self):
+        """The page translates these lines by their words, so the words have to be in the core."""
+        import inspect
+        from agent import account_usage
+        code = inspect.getsource(account_usage)
+        for words in ("Credits balance: $", "Credits balance: unlimited", "API key usage: $", '"today"', '"this week"', '"this month"',
+                      "Extra usage: ", " banked"):
+            self.assertIn(words, code)
 
 
 if __name__ == "__main__":

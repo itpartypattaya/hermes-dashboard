@@ -1005,21 +1005,6 @@ def yaml_maps(key: str) -> list[dict]:
     return [m for m in out if m]
 
 
-def env_key_names() -> set[str]:
-    """NAMES of variables in .env (values are never read or printed): used only to
-    say "key X is configured" on the providers card."""
-    names: set[str] = set()
-    try:
-        for line in read_text_safe(home() / ".env").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            names.add(line.split("=", 1)[0].strip().removeprefix("export "))
-    except OSError:
-        pass
-    return names
-
-
 def read_json(path: Path):
     try:
         import json

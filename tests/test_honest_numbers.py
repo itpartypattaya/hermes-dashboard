@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw
 from test_engine import PROVIDERS, make_home  # noqa: E402
 
 from hermes_dashboard import (build, config, gen_banner, gen_cron, gen_events, gen_security,  # noqa: E402
@@ -365,8 +366,9 @@ class FreshnessTests(HomeCase):
         self.use({"providers": {"primary": {"id": "openai-codex", "quota_cache": "cache/codex_quota.json"}}})
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            build.run_collectors(self.cfg)
-        self.assertIn("[collector] codex_quota", err.getvalue(), "the log names the collector")
+            with mock.patch.dict(os.environ, {"HERMES_DASHBOARD_HERMES_CLI": str(self.home / "no-such-command")}):
+                build.run_collectors(self.cfg)
+        self.assertIn("[collector] provider_status", err.getvalue(), "the log names the collector")
 
 
 HOST = {"dot": "var(--ok)", "gwt": "running", "sync": "-", "sha": "abc", "commit": "abc x"}
@@ -423,8 +425,7 @@ class StatusColourTests(HomeCase):
 
 class RoutingTests(HomeCase):
     def _pool(self, *entries):
-        (self.home / "auth.json").write_text(json.dumps({"credential_pool": {"openai-codex": list(entries)}}),
-                                             encoding="utf-8")
+        hw.keys(self.home, openai_codex=list(entries))
         chain = build.chain_card(self.cfg, gen_banner.state())
         return text(gen_banner.build()), chain
 
@@ -432,39 +433,30 @@ class RoutingTests(HomeCase):
         return [text(x) for x in re.findall(r'<div class="lnk act.*?<div class="n">(.*?)</div>', chain)]
 
     def test_after_the_reset_neither_place_reports_a_paid_model(self):
-        banner, chain = self._pool({"last_status": "exhausted", "last_error_code": 429,
-                                    "last_error_reset_at": self.now - HOUR})
+        banner, chain = self._pool(hw.READY)
         self.assertEqual(banner, "")
         self.assertNotIn("pip bad", chain)
         self.assertEqual(self.answering(chain), ["Primary gpt-test"])
 
     def test_during_the_cooldown_both_places_say_so(self):
-        banner, chain = self._pool({"last_status": "exhausted", "last_error_code": 429,
-                                    "last_error_reset_at": self.now + HOUR})
+        banner, chain = self._pool(hw.LIMIT.format(left="1h 0m"))
         self.assertIn("A paid model is answering", banner)
         self.assertEqual(self.answering(chain), ["Claude"])
 
     def test_the_first_key_to_come_back_sets_the_recovery_time(self):
-        later, sooner = ({"last_status": "exhausted", "last_error_code": 429, "last_error_reset_at": self.now + h * HOUR}
-                         for h in (90, 2))
-        banner, _chain = self._pool(later, sooner)
-        self.assertIn(datetime.fromtimestamp(self.now + 2 * HOUR, timezone.utc).strftime("%d.%m %H:%M"), banner)
-
-    def test_times_written_as_text_are_understood(self):
-        """Hermes reads both epoch numbers and ISO strings in the pool; so do we."""
-        for old in ({"last_error_reset_at": self.iso(HOUR)}, {"last_status_at": self.iso(5 * HOUR)}):
-            self.assertEqual(self._pool({"last_status": "exhausted", "last_error_code": 429, **old})[0], "", old)
+        banner, _chain = self._pool(hw.LIMIT.format(left="3d 18h"), hw.LIMIT.format(left="2h 0m"))
+        soon = [datetime.fromtimestamp(self.now + 2 * HOUR + s, timezone.utc).strftime("%d.%m %H:%M") for s in (0, 60)]
+        self.assertTrue(any(t in banner for t in soon), banner)
 
     def test_a_rejected_key_is_not_shown_as_answering(self):
-        banner, chain = self._pool({"last_status": "dead", "last_error_code": 401})
+        banner, chain = self._pool(hw.SIGNED_OUT)
         self.assertIn("credential was rejected", banner)
         self.assertNotIn("Primary gpt-test", self.answering(chain))
         self.assertIn("sign in again", chain)
 
     def test_one_healthy_key_is_enough(self):
         """Hermes rotates to the next key of the pool; one tired key is not an outage."""
-        banner, chain = self._pool({"last_status": "exhausted", "last_error_code": 429,
-                                    "last_error_reset_at": self.now + HOUR}, {"last_status": "ok"})
+        banner, chain = self._pool(hw.LIMIT.format(left="1h 0m"), "")
         self.assertEqual(banner, "")
         self.assertEqual(self.answering(chain), ["Primary gpt-test"])
 

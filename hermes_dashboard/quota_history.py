@@ -15,6 +15,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import provider_status
 from .common import atomic_write, cache_dir, parse_ts, primary_id, read_json
 from .config import current
 
@@ -37,14 +38,24 @@ def _path() -> Path:
     return cache_dir() / "dashboard-quota-history.csv"
 
 
-def cached() -> dict | None:
-    """The snapshot the collector left, None when there is none or it is of a provider that is no longer the main one."""
+def _latest() -> tuple[str, dict | None]:
+    """(the file it came from, the latest quota of the main provider): what Hermes told the build, or the file that
+    providers.primary.quota_cache names, which a script of the owner may refresh more often."""
     cfg = current()
-    rel = cfg.get("providers.primary.quota_cache", "")
-    data = read_json(cfg.path_in_home(rel)) if rel else None
-    if not data or not data.get("windows") or data.get("provider") not in (None, primary_id(cfg)):
-        return None
-    return data
+    pid, rel = primary_id(cfg), str(cfg.get("providers.primary.quota_cache") or "")
+    found = [("cache/" + provider_status.FILE, e.get("snapshot")) for p, e in provider_status.known(cfg) if p == pid]
+    found += [(rel, read_json(cfg.path_in_home(rel)))] if rel else []
+    found = [(f, d) for f, d in found if isinstance(d, dict) and d.get("windows") and d.get("provider") in (None, pid)]
+    return max(found, key=lambda x: parse_ts(x[1].get("fetched_at")) or 0, default=("", None))
+
+
+def cached() -> dict | None:
+    """The latest quota of the main provider, None when there is none or it is of another provider."""
+    return _latest()[1]
+
+
+def source() -> str:
+    return _latest()[0]
 
 
 def _snapshot() -> tuple[int | None, list[dict]] | None:

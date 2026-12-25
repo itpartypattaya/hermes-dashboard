@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent), str(Path(__file__).resolve().parent)]
 
+import hermes_words as hw
 from test_other_setups import DAY, HOUR, SetupCase, text  # noqa: E402
 
 from hermes_dashboard import build, gen_banner, gen_connectors, gen_cron, i18n  # noqa: E402
@@ -32,9 +33,7 @@ class WhoAnswers(SetupCase):
                   "  model: gpt-6.1-terra\n- provider: anthropic\n  model: claude-sonnet-5\n- provider: gemini\n  model: gemini-2.5-flash\n")
         self.use(self.SETTINGS)
         self.tables()
-        later = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-        (self.home / "auth.json").write_text(json.dumps({"credential_pool": {"openai-codex": [
-            {"last_status": "exhausted", "last_error_reset_at": later}]}}), encoding="utf-8")
+        hw.keys(self.home, openai_codex=[hw.LIMIT.format(left="1d 0h")])
 
     def shown(self) -> tuple[str, str]:
         return text(gen_banner.build()), text(gen_banner.chain_card(self.cfg, gen_banner.state()))
@@ -108,15 +107,12 @@ class CapabilityMap(SetupCase):
         self.assertEqual(cards["broken"]["ds"], "Custom plugin in plugins/.")
 
     def test_a_browser_of_ones_own_comes_before_the_cloud(self):
-        """Hermes goes to browser.cdp_url (or BROWSER_CDP_URL) first, whatever keys are there."""
-        env = self.home / ".env"
-        env.write_text("BROWSERBASE_API_KEY=secret-key\n", encoding="utf-8")
-        cards = self.cards(gen_connectors.build_web, {"browser": {"engine": "auto", "cdp_url": "http://127.0.0.1:9222"}})
+        """Hermes goes to browser.cdp_url first, whatever cloud is chosen."""
+        cloud = {"engine": "auto", "cloud_provider": "browserbase"}
+        cards = self.cards(gen_connectors.build_web, {"browser": {**cloud, "cdp_url": "http://127.0.0.1:9222"}})
         self.assertEqual((cards["Your own Chrome"]["status"], cards["Browserbase"]["status"]), ("ok", "avail"))
         self.assertNotIn("9222", str(cards), "an address is nobody's business on a page")
-        self.assertEqual(self.cards(gen_connectors.build_web, {"browser": {"engine": "auto", "cdp_url": ""}})["Browserbase"]["status"], "ok")
-        env.write_text("BROWSERBASE_API_KEY=secret-key\nBROWSER_CDP_URL=ws://10.0.0.5:1\n", encoding="utf-8")
-        self.assertEqual(self.cards(gen_connectors.build_web, {})["Browserbase"]["status"], "avail")
+        self.assertEqual(self.cards(gen_connectors.build_web, {"browser": {**cloud, "cdp_url": ""}})["Browserbase"]["status"], "ok")
 
 
 class MemoryCalls(SetupCase):

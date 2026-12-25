@@ -6,12 +6,11 @@ under the rows and keeps the block from turning green. Only names, numbers and a
 """
 from __future__ import annotations
 
-import json
 import time
 from datetime import datetime
 
-from . import gen_approvals, gen_cron_history, gen_memory_work, gen_rules, gen_security, gen_tool_failures
-from .common import duration, esc, fmt_age, home, parse_ts, tz
+from . import gen_approvals, gen_cron_history, gen_memory_work, gen_rules, gen_security, gen_tool_failures, provider_status
+from .common import duration, esc, fmt_age, parse_ts, tz
 from .config import current
 from .gen_cron import job_problems, read_jobs, strip_name
 from .gen_memory_map import pl
@@ -45,17 +44,8 @@ def collect(gateway: str, disk, ram, ledger, pending, tools, now: float | None =
     return {"now": now, "gateway": gateway, "disk": disk, "ram": ram, "jobs": found, "jobs_ok": jobs is not None,
             "ledger": ledger, "skipped": gen_cron_history.never_ran(ledger, jobs, now - SKIPPED_SHOWN_S),
             "scanner_set": tirith_set, "scanner": gen_security.tirith_failures_7d() if tirith_set else None,
-            "auth_ok": _auth_readable(), "pending": pending, "tools": tools, "quota": quota,
+            "auth_ok": provider_status.checked(), "bill_lost": provider_status.bill_without_key(), "pending": pending, "tools": tools, "quota": quota,
             "rules": rules, "memwork": memwork}
-
-
-def _auth_readable() -> bool:
-    """No auth.json: the key lives elsewhere, nothing to check. One that cannot be read hides a rejected key."""
-    path = home() / "auth.json"
-    try:
-        return not path.exists() or isinstance(json.loads(path.read_text(encoding="utf-8", errors="replace")), dict)
-    except (OSError, ValueError):
-        return False
 
 
 def _names(rows) -> str:
@@ -167,7 +157,9 @@ def unchecked(d: dict) -> list[str]:
     if d["scanner_set"] and d["scanner"] is None:
         out.append(_("command scanner (no logs)"))
     if not d["auth_ok"]:
-        out.append(_("the key of the primary model (auth.json)"))
+        out.append(_("the key of the primary model (hermes auth list)"))
+    if d.get("bill_lost"):
+        out.append(_("the real bill of the provider (the build has no ANTHROPIC_ADMIN_KEY in its environment)"))
     if d["pending"] is None:
         out.append(_("approval queue"))
     if d["tools"] is None:

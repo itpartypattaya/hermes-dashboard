@@ -171,8 +171,8 @@ the page builds, and stderr says why.
 |---|---|
 | **Config** view (engine defaults ↔ effective ↔ truth ref) | `paths.venv_python` = the agent's venv (imports the core's `DEFAULT_CONFIG` and PyYAML), the agent checkout at `$HERMES_HOME/hermes-agent`, and `git` for `config_map.truth_ref` (drift against `origin/main` needs a remote). `paths.node` is optional and only runs a self-check of the view's inline script. |
 | **Capability map** page | `paths.venv_python`, or PyYAML in the Python that builds the pages: without either, the map only shows what does not need `config.yaml`. |
-| **Subscription quota** card | `paths.venv_python` again (the collector calls the core's `account_usage` API for `providers.primary.id`) and `providers.primary.quota_cache` set. On Hermes 1.0 the core re-runs the collector under its own interpreter with `-I`, so run it by file path (`<python> hermes_dashboard/collectors/codex_quota.py --alert`), not with `-m`: the build does. |
-| **Real $ on a paid-provider card** | an Anthropic admin key in `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` (env or `.env`), **or** a Cost Report CSV in `cache/` (upload it from the settings page). Other providers stay on the estimate. |
+| **Subscription quota** and **Keys and balances** cards | the `hermes` command, version 0.21.4 or newer: the build runs `hermes auth list` and `hermes usage --provider X --json` for the main model and its reserves. It is found next to `paths.venv_python`, in `$HERMES_HOME/hermes-agent/venv`, in `~/.local/bin` or on `PATH`; name another one in `paths.hermes_cli`, or write `off` there to ask nothing. A copy of the quota for your own scripts goes to `providers.primary.quota_cache`. |
+| **Real $ on a paid-provider card** | an Anthropic admin key in `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` in the **environment of the build** (Hermes' `.env` is not read), **or** a Cost Report CSV in `cache/` (upload it from the settings page). Other providers stay on the estimate. |
 | **Memory map** tab | the holographic memory plugin with its `memory_map.py` exporter at `memory_map.plugin_dir`, and `views.memory_map: true`. The exporter runs in its own process with a timeout; the plugin decides what may be shown, the tab only draws it. A failed export leaves the tab saying so, never numbers. |
 | **Config descriptions** (the prose column of the Config view) | a hand-written JSON per language at `paths.config_descriptions.<lang>` — format in `examples/config-descriptions.en.json`. |
 | **Week-over-week deltas** | nothing, but they need history: the build appends one row per day to `paths.history_csv`, so deltas appear after the first week. |
@@ -196,10 +196,11 @@ the page builds, and stderr says why.
 | what background tasks cost | `state.db` → `session_model_usage.task`, priced like the cards; whether a model is set for the task, from `config.yaml` |
 | failed and most expensive answers | `state.db` → `state_meta` (`gateway.admission.result.v1.*`): how the answer ended, tokens and money. The text of the answer in the same record is not read |
 | skills nobody uses | `skills/.usage.json` and the front matter of `skills/**/SKILL.md` |
-| quota and its forecast | the collector's snapshot, and a CSV of its readings the dashboard keeps |
+| quota and its forecast, balances | `hermes usage --json`, kept in `cache/provider-status.json`, and a CSV of the quota readings the dashboard keeps |
+| whether a key works, and until when it rests | `hermes auth list`: states and times only, the names of the keys are dropped |
 | facts the agent can recall | the memory map's export (when the tab is on) |
 | cron timeline, job status, watchdogs, no-op economy | `cron/jobs.json` + `crontab -l` |
-| model chain, vision/STT/TTS, MCP servers, plugins, channels | `config.yaml` (+ `.env` **variable names** only — values are never read) |
+| model chain, vision/STT/TTS, MCP servers, plugins, channels | `config.yaml`; web search and the browser also by their calls in `state.db`. `.env` and `auth.json` are never opened |
 | gateway state, uptime, load, disk, RAM | systemd and `/proc` |
 | last sync and deploy | the autosync log and `git log` |
 | real $ | a billing export CSV or a provider Cost API, cached under `cache/` |
@@ -215,7 +216,7 @@ the settings page.
 | Group | What it controls |
 |---|---|
 | `agent` | name, glyph, host caption, footer line, favicon, tagline/description per language, people chips |
-| `paths` | `hermes_home`, `out_dir`, `venv_python`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
+| `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | default language and the list to build |
 | `timezone` | name, whole-hour UTC offset, short label |
 | `providers` | `primary` (billing type, subscription price, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) with `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records |
@@ -267,7 +268,7 @@ inject a key; numbers are validated (a typo is rejected, not silently stored as 
 `dashboard.json` and `budgets.env` are backed up before they are replaced; "rebuild" spawns
 one fixed command; uploads are size-capped and must look like a cost export. **What the
 programs the build runs and the files it writes are not up to the browser**:
-`paths.hermes_home`, `out_dir`, `venv_python`, `node`, `budgets_env`, `history_csv`,
+`paths.hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `history_csv`,
 `config_descriptions`, `memory_map.plugin_dir`, `python`, `store`, `config_map.truth_ref` and
 `security.log_files` change only in `dashboard.json` on the server; the page shows them
 read-only or not at all. An uploaded export always lands in `cache/`, and the icon has to be
@@ -284,6 +285,7 @@ change every other setting, including which tabs are built.
 | `HERMES_DASHBOARD_TRUTH_REF` | overrides `config_map.truth_ref` for one build |
 | `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | Cost API access for real $ |
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | explicit path of a Cost Report CSV instead of the newest one in `cache/` |
+| `HERMES_DASHBOARD_HERMES_CLI` | the `hermes` command to ask; overrides `paths.hermes_cli` |
 | `HERMES_DASHBOARD_QUOTA_ALERT_PCT` | threshold for the quota collector's `--alert` mode (also settable in `budgets.env`) |
 | `MODEL_MAIN` | name of the primary model when `config.yaml` does not declare `model.default` |
 | `HERMES_DASHBOARD_SCAN_EXTRA` | your own strings for the hygiene test |
@@ -459,11 +461,11 @@ To try the tab without an agent, `python tools/make_demo.py /tmp/demo` builds th
 * Reads a Hermes Agent installation's SQLite state — it is not a generic LLM-usage tool.
   Column names follow the core's `state.db` schema; a core release that renames them
   shows up as a section reading `unavailable`, not as wrong numbers.
-* Real-$ collector and quota collector exist for one provider each (Anthropic Cost
-  API/CSV; the core's `account_usage` for the subscription). Others: estimate only.
+* The real-$ collector exists for one provider (Anthropic Cost API/CSV). Others: estimate only.
+* Quotas and balances are what `hermes usage` knows: Codex, a Claude subscription, OpenRouter, OpenCode Zen. What is
+  left on an API account of Anthropic, OpenAI or Gemini those providers do not tell Hermes, and the page says so.
 * `timezone.offset_hours` is a whole-hour offset; no DST transitions.
-* The Config view and the quota collector need the agent's venv python; without it they
-  are skipped.
+* The Config view needs the agent's venv python; without it it is skipped.
 * Real money needs an export or a Cost API from your provider. A provider that publishes
   neither stays on an estimate — and the page says so.
 

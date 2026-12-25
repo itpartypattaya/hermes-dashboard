@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hermes_words as hw  # noqa: F401 — no build here starts the Hermes of this machine
 from test_honest_numbers import DAY, HOUR, PROVIDERS, HomeCase, text  # noqa: E402
 
 from hermes_dashboard import gen_tool_failures as tf  # noqa: E402

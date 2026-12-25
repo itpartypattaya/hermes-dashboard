@@ -596,7 +596,6 @@ def build_home(home: Path) -> None:
         "name: voice-replies\nkind: standalone\ndescription: Speaks short answers out loud.\n",
         encoding="utf-8")
     (home / ".gitignore").write_text("*\n!/skills/receipt-ocr/\n", encoding="utf-8")
-    (home / ".env").write_text("TAVILY_API_KEY=demo\nBROWSERBASE_API_KEY=demo\n", encoding="utf-8")
 
     # live quota + a fresh billing export cache
     now = time.time()
@@ -604,6 +603,12 @@ def build_home(home: Path) -> None:
         "fetched_at": ran(0), "plan": "Plus",
         "windows": [{"key": "session", "label": "session window", "remaining_percent": 63.0,
                      "reset_at": ran(-91.2)}]}), encoding="utf-8")
+    # what `hermes auth list` and `hermes usage` said about the main model and its reserves
+    (home / "cache" / "provider-status.json").write_text(json.dumps({"error": "", "providers": {
+        "openai-codex": {"state": "ok", "state_at": now, "snapshot": {
+            "fetched_at": ran(0), "provider": "openai-codex", "windows": [], "details": ["Credits balance: $4.10"]}},
+        "anthropic": {"state": "ok", "state_at": now, "silent_at": now},
+        "gemini": {"state": "cooldown", "state_at": now, "until": now + 5 * 3600, "silent_at": now}}}), encoding="utf-8")
     # 37% spent in 40 hours: at this pace the rest ends before the reset
     (home / "cache" / "dashboard-quota-history.csv").write_text("at,key,used,reset_at\n" + "".join(
         "%s,session,%.1f,%s\n" % (ran(h), 37 * (40 - h) / 40, ran(-91.2)) for h in range(40, 0, -2)), encoding="utf-8")

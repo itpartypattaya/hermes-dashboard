@@ -19,7 +19,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
-from .common import primary, env_key_names, esc, home, jobs_path, read_text_safe
+from .common import primary, esc, home, jobs_path, read_text_safe, rows
 from .config import Config, current
 from .i18n import _, set_lang
 from . import gen_memory, render, sysinfo
@@ -260,24 +260,32 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
     return cards
 
 
+# Hermes finds a browser in the cloud by the key alone; the settings name it when the owner has chosen one.
+_CLOUD_BROWSERS = {"browserbase": "Browserbase", "browser-use": "Browser Use", "browser_use": "Browser Use", "firecrawl": "Firecrawl"}
+
+
 def build_web(cfg: Config, y: dict, lang: str) -> list[dict]:
-    keys = env_key_names()
+    """Search and the browser: by config.yaml, and by the calls of the last 30 days where it says nothing — a tool may
+    work through a key alone, and the keys of Hermes are not looked at."""
+    used = {r["tool_name"].partition("_")[0] for r in rows(
+        "SELECT DISTINCT tool_name FROM messages WHERE (tool_name IN ('web_search','web_extract') OR substr(tool_name,1,8)='browser_') "
+        "AND timestamp >= strftime('%s','now','-30 days')")}
     cards = []
-    web = y.get("web") or {}
-    sb = web.get("search_backend") or ("tavily" if "TAVILY_API_KEY" in keys else ("auto" if keys & {"EXA_API_KEY", "FIRECRAWL_API_KEY", "PARALLEL_API_KEY"} else ""))
+    web, browser = y.get("web") or {}, y.get("browser") or {}
+    sb = web.get("search_backend") or web.get("backend") or ("auto" if "web" in used else "")
     if sb:
         cards.append({"nm": _("Web search"), "sv": sb, "status": "ok",
                       "ds": _desc(cfg, "web:search", lang, _("web_search / web_extract: internet search and page reading."))})
-    own = bool((y.get("browser") or {}).get("cdp_url")) or "BROWSER_CDP_URL" in keys     # Hermes goes there before any cloud
-    if own:
+    own, cloud = bool(browser.get("cdp_url")), str(browser.get("cloud_provider") or "").lower()
+    if own:                                             # Hermes goes there before any cloud
         cards.append({"nm": _("Your own Chrome"), "sv": "browser.cdp_url", "status": "ok",
                       "ds": _desc(cfg, "web:cdp", lang, _("The agent works in a browser you gave it: it opens pages, clicks, types and takes screenshots."))})
-    if "BROWSERBASE_API_KEY" in keys:
-        cards.append({"nm": "Browserbase", "sv": _("cloud browser"), "status": "avail" if own else "ok",
-                      "ds": _("The key is there, but the agent uses your own Chrome.") if own else
-                      _desc(cfg, "web:browserbase", lang, _("Real Chromium in the cloud driven by the agent (navigate/click/type/screenshot → vision)."))})
-    elif not own and (y.get("browser") or {}).get("engine"):
-        cards.append({"nm": _("Browser"), "sv": str((y.get("browser") or {}).get("engine")), "status": "ok",
+    if cloud and cloud not in ("local", "auto", "none"):
+        cards.append({"nm": _CLOUD_BROWSERS.get(cloud, cloud), "sv": _("cloud browser"), "status": "avail" if own else "ok",
+                      "ds": _("It is chosen in the settings, but the agent uses your own Chrome.") if own else
+                      _desc(cfg, f"web:{cloud}", lang, _("Real Chromium in the cloud driven by the agent (navigate/click/type/screenshot → vision)."))})
+    elif not own and (browser.get("engine") or "browser" in used):
+        cards.append({"nm": _("Browser"), "sv": str(browser.get("engine") or "auto"), "status": "ok",
                       "ds": _desc(cfg, "web:browser", lang, _("Browser tool of Hermes."))})
     return cards
 
