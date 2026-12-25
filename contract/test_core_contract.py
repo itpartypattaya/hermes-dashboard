@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hermes_dashboard import common, config, gen_cron, gen_cron_history, gen_models  # noqa: E402
-from hermes_dashboard import gen_tool_failures, gen_usage, i18n  # noqa: E402
+from hermes_dashboard import gen_helpers, gen_tool_failures, gen_turns, gen_usage, i18n  # noqa: E402
 from hermes_dashboard import build as dashboard_build  # noqa: E402
 
 # Per model call: 1200 prompt tokens of which 1000 came from the prompt cache, 30 completion tokens.
@@ -274,6 +274,17 @@ class CoreWrittenHome(unittest.TestCase):
         # with the helper calls (session titles), which the core may or may not have booked by now
         self.assertGreaterEqual(rows[0]["calls"], self.agent_calls)
         self.assertLessEqual(rows[0]["calls"], len(StubModel.calls))
+
+    def test_the_answer_of_the_one_shot_turn_is_counted(self):
+        turns = gen_turns.collect()
+        self.assertIsNotNone(turns, "state_meta / session_admissions have another schema")
+        self.assertEqual((turns["turns"], sum(turns["problems"].values())), (1, 0), "the cron run is not an answer")
+        top, = turns["top"]
+        self.assertEqual(top["out_tok"], COMPLETION * top["calls"])
+        self.assertEqual((top["in_tok"], top["cache"]), (FRESH * top["calls"], CACHED * top["calls"]))
+
+    def test_background_tasks_are_booked_apart(self):
+        self.assertTrue(gen_helpers.collect()["separated"])
 
     def test_cost_view(self):
         usage, analytics = gen_usage.build()

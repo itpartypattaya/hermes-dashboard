@@ -183,10 +183,11 @@ def _failure(tool: str, content) -> tuple | None:
         # a stub left by compaction ("[terminal] ran …") or a pointer to a file: the outcome is not here
         if re.match(r"\[[A-Za-z]|<persisted-output>", content):
             return None
-        marker = FAILURE_MARKER.search(content[:600])
+        # inside the wrapper this is somebody's page: `"error":` in its text is an example, not an outcome
+        marker = FAILURE_MARKER.search(content[:600]) if content.startswith("{") or not wrapped else None
         if marker and marker.start() < 500:
             return _kind(content[marker.start():][:1500], True), None
-        # inside the wrapper this is somebody's page, and "Error handling in Python" is its title
+        # and "Error handling in Python" is its title
         return (_kind(content, True), None) if content.startswith("Error") and not wrapped else None
     if data.get("guardrail_refusal") is True or data.get("declined") is True:
         return None
@@ -217,8 +218,10 @@ def collect(now: float | None = None) -> list[dict] | None:
                     "WHERE role='tool' AND coalesce(tool_name,'') <> '' AND timestamp >= ? ORDER BY id",
                     (now - WINDOW_DAYS * DAY,)):
                 # after compaction one call lives in several copies, also across sessions, and some
-                # of them are stubs. A short id ("call_0") is a counter that every session starts anew.
-                key = (rowid,) if not cid else (cid,) if len(cid) >= UNIQUE_ID_LEN else (session, cid)
+                # of them are stubs. A short id ("call_0") is a counter that starts anew in every session,
+                # and with some providers in every turn; a copy keeps the time of its original.
+                key = ((rowid,) if not cid else (cid,) if len(cid) >= UNIQUE_ID_LEN else
+                       (session, cid, int(ts)))
                 call = calls.setdefault((tool,) + key, [tool, ts, None])
                 call[1] = min(call[1], ts)
                 call[2] = call[2] or _failure(tool, content)

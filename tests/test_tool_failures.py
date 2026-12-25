@@ -290,6 +290,18 @@ class WhatRepeats(ToolCase):
             self.call(second, cid=f"call_x{i}", ago=HOUR + i * DAY)
         self.assertEqual([(r["kind"], r["count"], r["calls"]) for r in self.rows()], [("command_not_found", 3, 3)])
 
+    def test_a_counter_that_starts_anew_every_turn_of_one_long_chat(self):
+        for i in range(3):
+            for ago in (HOUR, 2 * HOUR):
+                self.call(self.BAD, cid="call_0", ago=ago + i * DAY)
+                self.call(self.BAD, cid="call_0", ago=ago + i * DAY)        # the copy compaction made
+        self.assertEqual([(r["count"], r["calls"]) for r in self.rows()], [(6, 6)])
+
+    def test_an_error_in_the_example_of_a_web_page_is_not_a_failure(self):
+        page = 'Our API answers a request without a key like this: "error": "Unauthorized"'
+        self.repeat(wrapped("web_extract", page), 5, "web_extract")
+        self.assertEqual(self.rows(), [])
+
     def test_calls_without_an_id_count_one_by_one(self):
         for i in range(3):
             self.call(self.BAD, cid=None, ago=HOUR + i * DAY)

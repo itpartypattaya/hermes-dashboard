@@ -16,46 +16,65 @@ ROWS = 8
 _SUMS = ("calls", "in_tok", "out_tok", "cache")
 
 
-def by_model(db, cond: str) -> list[dict]:
-    sql = AGG_SQL.replace("SELECT", "SELECT coalesce(model,'') model,", 1) + " GROUP BY 1"
+def usage_rows(db, cond: str, by: tuple) -> list[dict]:
+    """Sums of AGG_SQL for the calls that match `cond`, one row per value of the columns `by`."""
+    names = ", ".join(f"coalesce({c},'') {c}" for c in by)
+    sql = AGG_SQL.replace("SELECT", f"SELECT {names},", 1) + " GROUP BY " + ", ".join(str(n + 1) for n in range(len(by)))
     return [dict(r) for r in db.execute(sql.format(source=usage_from(), cond=cond, active=active(), since="started_at"),
                                         (f"-{DAYS} days",))]
 
 
-def collect(db) -> tuple[list[dict], list[dict]]:
-    """(rows, bills). A row has the sums of one model, "owner", "kind" and "usd" (None: not money we count).
-    A bill is a provider whose real invoice replaces the estimate: {"owner", "usd": invoice - estimates}."""
+def cut(db, by: tuple, only: str = "1") -> list[tuple]:
+    """[(entry of providers.paid or None, rows)]: the usage of 30 days as the cards divide it, cut by the columns `by`.
+    A row has the sums, "owner" (empty for a free key and an unknown provider), "kind" and "usd" (None: not money
+    we count). `only` narrows the rows and never the price: that is decided for the entry as a whole."""
     cfg = current()
-    out: list[dict] = []
-    bills: list[dict] = []
     prim = cfg.get("providers.primary", {})
     pid = primary_id(cfg)
     own = "billing_provider=" + sql_str(pid)
     kind = "subscription" if prim.get("billing", "subscription") == "subscription" else "usage"
-    out += [dict(r, owner=str(prim.get("label") or pid), kind=kind, usd=None) for r in by_model(db, own)]
+
+    def part(cond: str) -> list[dict]:
+        return usage_rows(db, f"({cond}) AND ({only})", by)
+
+    out = [(None, [dict(r, owner=str(prim.get("label") or pid), kind=kind, usd=None) for r in part(own)])]
     known = [own]
     for p in cfg.get("providers.paid", []):
         if not p.get("id"):
             continue
         cond = provider_cond(p)
         known.append(cond)
-        label = str(p.get("label") or p["id"])
-        # the card prices the entry as a whole; decided per model, the sum would drift away from it
+        # the card prices the entry as a whole; decided per row, the sum would drift away from it
         flat = tariff_only(agg_where(db, DAYS, cond))
-        rows = [dict(r, owner=label, kind="paid", usd=usd_of(r, p, flat)) for r in by_model(db, cond)]
-        out += rows
-        bill = fresh_bill(p)
-        if bill:
-            bills.append({"owner": label, "usd": float(bill["usd_30d"]) - sum(r["usd"] for r in rows)})
+        out.append((p, [dict(r, owner=str(p.get("label") or p["id"]), kind="paid", usd=usd_of(r, p, flat)) for r in part(cond)]))
     free = free_cond(cfg)
-    out += [dict(r, owner=_("free key"), kind="free", usd=None) for r in by_model(db, free)]
+    out.append((None, [dict(r, owner="", kind="free", usd=None) for r in part(free)]))
     known.append(free)
     rest = "coalesce((" + " OR ".join(known) + "), 0) = 0"
-    out += [dict(r, owner="", kind="unknown", usd=None) for r in by_model(db, rest)]
+    out.append((None, [dict(r, owner="", kind="unknown", usd=None) for r in part(rest)]))
+    return out
+
+
+def collect(db) -> tuple[list[dict], list[dict]]:
+    """(rows, bills). A row has the sums of one model, "owner", "kind" and "usd", see cut().
+    A bill is a provider whose real invoice replaces the estimate: {"owner", "usd": invoice - estimates}."""
+    out: list[dict] = []
+    bills: list[dict] = []
+    for entry, rows in cut(db, ("model",)):
+        out += rows
+        bill = fresh_bill(entry) if entry else None
+        if bill:
+            bills.append({"owner": str(entry.get("label") or entry["id"]),
+                          "usd": float(bill["usd_30d"]) - sum(r["usd"] for r in rows)})
     return sorted(out, key=lambda r: (-r["calls"], r["model"])), bills
 
 
-def _money(kind: str, usd) -> str:
+def model_cell(r: dict) -> str:
+    owner = r["owner"] or (_("free key") if r["kind"] == "free" else _("not described in the settings"))
+    return f'{esc(r["model"] or _("model not named"))}<span class="sm">{esc(owner)}</span>'
+
+
+def money(kind: str, usd) -> str:
     if usd is not None:
         return "≈" + fmt_usd(usd)
     return {"subscription": _("in the subscription"), "free": _("free"),
@@ -82,8 +101,7 @@ def build() -> str:
         return {k: sum(r[k] for r in part) for k in _SUMS}
 
     top, rest = rows[:ROWS], rows[ROWS:]
-    body = "".join(line(f'{esc(r["model"] or _("model not named"))}<span class="sm">{esc(r["owner"] or _("not described in the settings"))}</span>',
-                        r, _money(r["kind"], r["usd"])) for r in top)
+    body = "".join(line(model_cell(r), r, money(r["kind"], r["usd"])) for r in top)
     if rest:
         paid = [r["usd"] for r in rest if r["usd"] is not None]
         body += line(f'<span class="muted">{_("…{n} more models").format(n=len(rest))}</span>', summed(rest),

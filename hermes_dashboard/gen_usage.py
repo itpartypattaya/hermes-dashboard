@@ -16,7 +16,7 @@ import re
 import time
 from datetime import datetime, timedelta
 
-from . import gen_chats
+from . import gen_chats, quota_history
 from .common import (
     active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
     forced_fallback_of, local_day, metrics, num, parse_ts, primary_id, primary_model, provider_cond,
@@ -25,7 +25,9 @@ from .common import (
     simple_bar, sql_str, today, tz, ubar, usage_from, yaml_get,
 )
 from .config import current
+from .gen_cron import dow_label
 from .i18n import _, date_fmt
+from .quota_history import QUOTA_FRESH_S
 
 # ── queries ─────────────────────────────────────────────────────────────
 
@@ -133,9 +135,27 @@ def pretty_tool(n: str) -> str:
     return n.replace("mcp_", "").replace("_", " ")
 
 
-# The build refreshes the quota on every run. A snapshot older than this was not
-# refreshed by several builds in a row, so it no longer says anything about "now".
-QUOTA_FRESH_S = 3 * 3600
+def _forecast_line(f: dict, now: float) -> str:
+    """Will this window last until its reset; empty when it is already used up, which the bar shows."""
+    def moment(ts: float) -> str:
+        d = datetime.fromtimestamp(ts, tz())
+        return f"{dow_label(d.strftime('%w'))} {d.strftime('%d.%m %H:%M')}"
+
+    end, reset = f["runs_out"], f["reset"]
+    if end is not None and end <= now:
+        return _("At the pace of the last reading it should have run out by now. This is a projection, not a measurement.")
+    if end is not None:
+        return _("At the current pace it runs out on {t}, {d} before the reset. This is a projection, not a promise.").format(
+            t=moment(end), d=duration(reset - end))
+    if f["enough"]:
+        return _("At the current pace it is enough until the reset. This is a projection, not a promise.")
+    if f["enough"] is False:
+        return ""
+    if reset is None or reset <= now:
+        return _("No forecast: the time of the next reset is not known.")
+    if f["since"] is None:
+        return _("No forecast: the history of readings cannot be read.")
+    return _("Too early to forecast: the history of this window has been collected since {t}.").format(t=moment(f["since"]))
 
 
 def quota_card() -> str:
@@ -155,7 +175,7 @@ def quota_card() -> str:
     fetched = parse_ts(data.get("fetched_at"))
     fresh = fetched is not None and now - fetched <= QUOTA_FRESH_S
     bars = ""
-    for w in data["windows"]:
+    for w, f in zip(data["windows"], quota_history.forecast(now)):
         rem = float(w.get("remaining_percent", 0))
         reset = parse_ts(w.get("reset_at"))
         name = esc(_(str(w.get("label", ""))))
@@ -167,12 +187,14 @@ def quota_card() -> str:
         if reset is not None and reset > now:
             sub = (_("resets {t}").format(t=datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"))
                    + " · " + _("in {t}").format(t=duration(reset - now)))
+        line = _forecast_line(f, now) if fresh else ""
         bars += (
             f'<div class="ubar"><div class="ubh"><span>{name}</span>'
             f'<b>{esc(_("{n}% free").format(n=f"{rem:.0f}"))}</b></div>'
             f'<div class="ubt"><span class="ubf" style="width:{max(2,min(100,rem)):.0f}%;'
             f'background:{remain_color(rem) if fresh else "var(--ink3)"}"></span></div>'
-            f'<div class="ubp">{sub}</div></div>'
+            f'<div class="ubp">{sub}</div>'
+            + (f'<div class="ubp">{esc(line)}</div>' if line else "") + '</div>'
         )
     label = cfg.get("providers.primary.label", "")
     if fresh:
@@ -184,7 +206,7 @@ def quota_card() -> str:
         pill = f'<span class="pill p-part">{esc(when)}</span>'
         stale = _("The collector has not received a new reading since then; the build log says why.") + " "
     return (
-        f'<div class="card full"><div class="uhead"><h3>{esc(title.format(p=label))}</h3>{pill}</div>'
+        f'<div class="card full" id="quota"><div class="uhead"><h3>{esc(title.format(p=label))}</h3>{pill}</div>'
         + bars
         + f'<div class="algo" style="margin-top:12px">{esc(stale)}{esc(_("Remainder of the subscription quota (the provider usage API). As many windows as upstream returns are shown; the window length is not labelled by hand — the horizon is computed from the reset time. When a window hits zero, answers are forced onto the paid fallback."))}</div></div>'
     )

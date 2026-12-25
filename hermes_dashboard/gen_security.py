@@ -37,12 +37,9 @@ def tirith_failures_7d() -> tuple[int, float | None] | None:
     line_re = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
     n, last, seen, unread = 0, None, False, False
     for name in cfg.get("security.log_files", []):
-        p = home() / name
-        if not p.is_file():
-            continue
         at = None               # a line without a date continues the record above it
         try:
-            with p.open(encoding="utf-8", errors="ignore") as fh:
+            with (home() / name).open(encoding="utf-8", errors="ignore") as fh:
                 seen = True
                 for line in fh:
                     m = line_re.match(line)
@@ -56,6 +53,8 @@ def tirith_failures_7d() -> tuple[int, float | None] | None:
                     if at is not None:
                         last = max(last or 0.0, at.timestamp())
                     n += 1
+        except FileNotFoundError:
+            continue
         except OSError:
             unread = True
     return (n, last) if n or (seen and not unread) else None

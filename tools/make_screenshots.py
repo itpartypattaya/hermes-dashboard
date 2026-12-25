@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Redraw the README pictures from the demo agent.
 
-    pip install playwright pillow        # only for this script; uses your installed Chrome
+    pip install playwright pillow pyyaml # only for this script; uses your installed Chrome
     python tools/make_screenshots.py     # writes docs/screenshots/<name>.<lang>.webp
     python tools/make_screenshots.py ru  # one language only
 
@@ -25,7 +25,7 @@ LAPTOP, PHONE = (1440, 900), (390, 844)
 # name, address inside the page, element to scroll to, theme, window
 SHOTS = [
     ("overview", "index", "", "", "light", LAPTOP),
-    ("cost", "index", "cost", "#models", "dark", LAPTOP),
+    ("cost", "index", "cost", "", "dark", LAPTOP),
     ("memory-map", "index", "mmap/graph", "", "light", LAPTOP),
     ("automation", "index", "cron", "", "light", LAPTOP),
     ("capability-map", "connectors", "", "", "dark", LAPTOP),
@@ -50,6 +50,7 @@ def build(out: Path) -> None:
     sysinfo.last_sync = lambda: "%s 09:30" % sysinfo.datetime.now(sysinfo.tz()).strftime("%Y-%m-%d")
     sysinfo.crontab_lines = lambda: ["*/30 * * * * hermes-dashboard build"]
     gen_cron.load_system_jobs = lambda: ([], [])
+    engine.run_collectors = lambda cfg: None    # with a key in the environment they would bring a real bill
     engine.main(["--config", str(home / "dashboard" / "dashboard.json"), "--out", str(out)])
 
 
@@ -67,7 +68,8 @@ def main(argv=None) -> int:
             for name, page_name, view, anchor, theme, (w, h) in SHOTS:
                 # a context per picture: the page remembers its theme and language in localStorage
                 ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1.5,
-                                          color_scheme=theme, locale=lang)
+                                          color_scheme=theme, locale=lang,
+                                          reduced_motion="reduce")
                 page = ctx.new_page()
                 url = (Path(tmp) / (page_name + suffix + ".html")).as_uri()
                 page.goto(url + ("#" + view if view else ""), wait_until="load")

@@ -230,10 +230,13 @@ class SqlTests(unittest.TestCase):
 
 
 class I18nTests(unittest.TestCase):
-    def test_ru_locale_complete(self):
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "extract_strings.py"), "ru"],
-                           capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(r.returncode, 0, "missing ru translations:\n" + r.stdout)
+    def test_every_locale_is_complete(self):
+        codes = [p.stem for p in (ROOT / "hermes_dashboard" / "locales").glob("*.json")]
+        self.assertIn("ru", codes)
+        for code in codes:
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "extract_strings.py"), code],
+                               capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, f"missing {code} translations:\n" + r.stdout)
 
     def test_fallback_to_english(self):
         i18n.set_lang("xx")

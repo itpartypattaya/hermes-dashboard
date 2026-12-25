@@ -27,7 +27,10 @@ def collect(now: float | None = None) -> dict | None:
     for kind in KINDS:
         folder, born = home() / "pending" / kind, []
         try:
-            files = [p for p in folder.iterdir() if p.suffix == ".json"] if folder.exists() else []
+            try:
+                files = [p for p in folder.iterdir() if p.suffix == ".json"]
+            except FileNotFoundError:
+                files = []
             for p in files:
                 try:
                     created = float(json.loads(p.read_text(encoding="utf-8-sig"))["created_at"])
