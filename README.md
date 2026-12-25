@@ -1,5 +1,7 @@
 # hermes-dashboard
 
+**English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
+
 [![Hermes Agent: Dashboard](https://img.shields.io/badge/Hermes%20Agent-Dashboard-purple)](https://github.com/NousResearch/hermes-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 [![Tests](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml)
@@ -14,7 +16,9 @@ Everything comes from the agent's own telemetry: `state.db`, `memory_store.db`,
 `cron/jobs.json`, `config.yaml`, systemd, git. **Nothing is typed in by hand — if a
 number cannot be collected automatically, it is not on the page.**
 
-`MIT` · `Python ≥ 3.9` · stdlib only · no build step, no runtime on the page, no network calls except the web fonts (`views.web_fonts: false` removes those too)
+`MIT` · `Python ≥ 3.9` · stdlib only · nothing to compile, no framework on the page · an open page requests nothing but its web fonts (`views.web_fonts: false` removes those too)
+
+![Overview: what needs attention, then the state of the server and of the agent](docs/screenshots/overview.en.webp)
 
 ---
 
@@ -29,7 +33,59 @@ xdg-open /tmp/demo/index.html            # or: open /tmp/demo/index.html
 
 `make_demo.py` builds a throwaway `HERMES_HOME` (sessions, chats, cron jobs, memory
 files, a billing export) and runs the normal build against it, so the demo goes through
-exactly the same code as production. Nothing in it is real.
+exactly the same code as production. Nothing in it is real, except the host tiles: disk,
+RAM and load are those of the machine you build it on (off Linux most of them show `—`).
+
+## Screenshots
+
+All pictures show the demo agent; the names, chats and sums are invented.
+
+| Cost: spend by model, economics | Memory map: what is connected with what |
+|---|---|
+| [![Cost view, dark theme](docs/screenshots/cost.en.webp)](docs/screenshots/cost.en.webp) | [![Memory map, connections](docs/screenshots/memory-map.en.webp)](docs/screenshots/memory-map.en.webp) |
+| **Automation: the day of every cron job** | **Capability map: what the agent can do** |
+| [![Automation view](docs/screenshots/automation.en.webp)](docs/screenshots/automation.en.webp) | [![Capability map, dark theme](docs/screenshots/capability-map.en.webp)](docs/screenshots/capability-map.en.webp) |
+
+<details>
+<summary>On a phone</summary>
+
+<img src="docs/screenshots/phone.en.webp" width="320" alt="Overview on a phone, dark theme">
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart LR
+    settings["<b>Settings page</b><br>127.0.0.1:8648"]
+    conf["<b>Your settings</b><br>dashboard.json<br>budgets.env"]
+    agent[("<b>Agent home</b><br>state.db, memory_store.db<br>cron/, config.yaml, logs")]
+    host["<b>Host</b><br>systemd, /proc<br>crontab, git"]
+    bill["<b>Provider</b><br>Cost API or CSV<br>subscription quota"]
+    cron(["cron"])
+    build["<b>build</b><br>collect<br>count<br>draw"]
+    pages["<b>Static HTML</b><br>per language"]
+    you(["You"])
+
+    settings -- "saves" --> conf --> build
+    agent -- "read-only" --> build
+    host --> build
+    bill --> build
+    cron -- "every 30 min" --> build
+    build --> pages -- "TLS + password" --> you
+```
+
+1. **Cron starts the build.** It is a short program, not a service: it usually takes seconds and exits.
+2. **The build reads what is already there.** The agent's databases are opened read-only; the agent is not asked
+   anything and does not know about the dashboard. Collectors fetch the bill and the quota, if you set them up, and
+   keep the last answer in `cache/`.
+3. **Every card is counted on its own.** If one fails, the page comes out without it, and the log says why.
+4. **The result is plain HTML files.** Each is replaced whole, so nobody sees half a page. Any web server can give
+   them out; the password is its job.
+5. **The settings page is the only part that keeps running**, and it is optional: everything it does can be done by
+   editing the files on the server.
+
+The dashboard writes only its own files: the pages, `cache/`, the week-over-week history and its settings.
 
 ## What you get
 
@@ -104,7 +160,7 @@ want the settings server running as a service.
 
 **Requirements.** A Linux host (host tiles read systemd, `/proc` and `crontab -l`; on
 anything else the pages still build and those tiles show `—`) and a stdlib-only
-Python ≥ 3.9 (syntax-checked for 3.9, run daily on 3.11). Nothing to `pip install`.
+Python ≥ 3.9 (CI runs the tests on 3.9, 3.11 and 3.13). Nothing to `pip install`.
 
 **Optional features and what each one needs** — everything below fails open: if the
 prerequisite is missing, the section is skipped or reads its previous cache, the rest of
@@ -232,6 +288,10 @@ list the code in `i18n.languages`, and fill in whatever
 `python tools/extract_strings.py <code>` prints as missing — the test suite fails while a
 locale is incomplete.
 
+This README is translated too: [Русский](README.ru.md), [简体中文](README.zh-CN.md). English is the source; when they
+disagree, trust the English one. The dashboard itself speaks English and Russian. The pictures are redrawn from the
+demo by `python tools/make_screenshots.py` (needs `playwright`, `pillow` and Chrome; nothing else in the repo does).
+
 ## Deployment notes
 
 * Regenerate from cron (`examples/crontab`). A build takes seconds and writes atomically,
@@ -263,7 +323,8 @@ bin/hermes-dashboard check
 Runs against a synthetic `HERMES_HOME`: config validation, SQL classification (including
 that a `{}` config never guesses traffic is paid), i18n coverage, a full build on an
 empty home and on a fake `state.db` (div balance, no non-English text on the English
-page), the settings-form round-trip (unknown fields ignored, empty rows dropped, comments
+page), the "Needs attention" block when its sources cannot be read, cron statuses, text
+contrast and size, the settings-form round-trip (unknown fields ignored, empty rows dropped, comments
 preserved in the budget file, the page rendering inside the design system), and a hygiene
 scan for classes of leaked identifiers. To check your own installation's strings too:
 

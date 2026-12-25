@@ -1,0 +1,365 @@
+# hermes-dashboard
+
+[English](README.md) · [Русский](README.ru.md) · **简体中文**
+
+[![Hermes Agent: Dashboard](https://img.shields.io/badge/Hermes%20Agent-Dashboard-purple)](https://github.com/NousResearch/hermes-agent)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![Tests](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-dashboard)](https://github.com/itpartypattaya/hermes-dashboard/releases/latest)
+
+为 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 打造的**静态系统仪表盘**：主机实时状态、安全看门狗、
+模型路由、带有**真实成本**的 API 用量、记忆健康度、cron 开销以及能力地图。全部由一个 cron 任务渲染成自包含的
+HTML 页面，配置几种语言就生成几种语言。
+
+所有数据都来自智能体自身的遥测：`state.db`、`memory_store.db`、`cron/jobs.json`、`config.yaml`、systemd、git。
+**没有任何手工填写的内容：无法自动采集的数字，就不会出现在页面上。**
+
+`MIT` · `Python ≥ 3.9` · 仅用标准库 · 无需编译，页面不含框架 · 打开页面时只会请求网络字体（`views.web_fonts: false` 可将其一并去掉）
+
+![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.en.webp)
+
+> 仪表盘界面目前只有英文和俄文，因此本页使用英文界面的截图；文中的界面名称保留英文，并附中文说明。
+
+---
+
+## 安装之前先看看
+
+```bash
+git clone https://github.com/itpartypattaya/hermes-dashboard
+cd hermes-dashboard
+python tools/make_demo.py /tmp/demo      # 虚构一个智能体：30 天的假遥测数据
+xdg-open /tmp/demo/index.html            # 或者：open /tmp/demo/index.html
+```
+
+`make_demo.py` 会创建一个一次性的 `HERMES_HOME`（会话、聊天、cron 任务、记忆文件、账单导出），并在其上运行正常的构建，
+所以演示走的代码与生产环境完全相同。其中没有任何真实内容，唯一的例外是主机卡片：磁盘、内存和负载取自执行构建的那台机器
+（在非 Linux 系统上，大多显示 `—`）。
+
+## 截图
+
+所有图片展示的都是演示智能体；人名、聊天和金额均为虚构。
+
+| Cost（成本）：按模型统计的支出与经济性 | Memory map（记忆地图）：什么与什么相关联 |
+|---|---|
+| [![Cost 视图，深色主题](docs/screenshots/cost.en.webp)](docs/screenshots/cost.en.webp) | [![记忆地图，关联图](docs/screenshots/memory-map.en.webp)](docs/screenshots/memory-map.en.webp) |
+| **Automation（自动化）：所有 cron 任务的一天** | **Capability map（能力地图）：智能体会做什么** |
+| [![Automation 视图](docs/screenshots/automation.en.webp)](docs/screenshots/automation.en.webp) | [![能力地图，深色主题](docs/screenshots/capability-map.en.webp)](docs/screenshots/capability-map.en.webp) |
+
+<details>
+<summary>手机上的样子</summary>
+
+<img src="docs/screenshots/phone.en.webp" width="320" alt="手机上的总览，深色主题">
+
+</details>
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    settings["<b>设置页面</b><br>127.0.0.1:8648"]
+    conf["<b>你的配置</b><br>dashboard.json<br>budgets.env"]
+    agent[("<b>智能体目录</b><br>state.db, memory_store.db<br>cron/, config.yaml, 日志")]
+    host["<b>主机</b><br>systemd, /proc<br>crontab, git"]
+    bill["<b>服务商</b><br>Cost API 或 CSV<br>订阅配额"]
+    cron(["cron"])
+    build["<b>build</b><br>采集<br>计算<br>绘制"]
+    pages["<b>静态 HTML</b><br>每种语言一套"]
+    you(["你"])
+
+    settings -- "保存" --> conf --> build
+    agent -- "只读" --> build
+    host --> build
+    bill --> build
+    cron -- "每 30 分钟" --> build
+    build --> pages -- "TLS + 密码" --> you
+```
+
+1. **由 cron 启动构建。** 它是一个短小的程序，而不是常驻服务：通常几秒钟就运行完并退出。
+2. **构建读取已有的数据。** 智能体的数据库以只读方式打开；不会向智能体发出任何请求，它也不知道仪表盘的存在。
+   如果你配置了采集器，它们会获取账单和配额，并把最近一次的结果保存在 `cache/` 中。
+3. **每张卡片独立计算。** 某一张出错时，页面照常生成，只是少了这张卡片，原因会写入日志。
+4. **产物是普通的 HTML 文件。** 每个文件都是整体替换，所以没有人会看到半张页面。任何 Web 服务器都能提供这些文件；
+   密码保护由它负责。
+5. **唯一持续运行的部分是设置页面**，而且它是可选的：它能做的一切，都可以通过编辑服务器上的文件来完成。
+
+仪表盘只写入自己的文件：页面、`cache/`、用于周环比的历史记录，以及自己的配置。
+
+## 页面内容
+
+| 视图 | 内容 |
+|---|---|
+| **Overview**（总览） | 最先是 **Needs attention**（需要关注）：最多五行，说明发生了什么、多久以前、去哪里查看，以及哪些内容未能检查；然后是 Gateway、运行时长、负载、磁盘、内存，带周环比的会话数与回退指标，标出*当前*生效环节的路由链，精选事件流，安全卡片（扫描器失败放行、看门狗状态、规则文件日期、evals 数量） |
+| **Cost**（成本） | 主模型卡片（每周预算条、缓存命中率、推理占比、会话来源），实时订阅配额，每个**付费**服务商一张卡片，金额分三个可信层级，免费额度，OAuth 连接器，辅助服务商；**按模型统计的支出**，与各卡片总和一致；随后是分析：经济性、路由健康度、每日 token（不含缓存，带刻度）、活跃度、常用工具、按聊天统计的请求；**反复失败的工具** |
+| **Memory**（记忆） | 持久事实（存储了多少、智能体还能回忆起多少）及其增长，**等待你批准**的记忆和技能修改（只显示数量和等待时间，绝不显示文本），有上限的文件与其限额的对比，记忆工具调用，消息总数，记忆流水线示意图 |
+| **Memory map**（记忆地图）*（实验性）* | *默认关闭*（`views.memory_map`）；风险见[记忆地图（实验性）](#记忆地图实验性)。展示智能体实际记住的内容，来自 holographic 插件的只读导出：按月份以普通句子列出事实本身，最近一条新事实的时间，以及搜索已经找不到的内容；关联图；每个名字和每条事实一张卡片（来源、用文字表述的可信度、版本）；需要你处理的事项，引用双方原文并给出回复方式；最近一周，以及已遗忘和已关闭的内容（被遗忘的事实只剩编号和日期） |
+| **Automation**（自动化） | 所有 cron 任务（智能体 cron + 系统 crontab）的一日时间轴，空运行节省，按计费方式分组的任务，每个任务的 token 用量，**运行历史**：失败、跳过和未送达的运行 |
+| **Config**（配置） | 实时配置对照：引擎默认值 ↔ 生效的 `config.yaml` ↔ git 中的基准引用，带 **drift**（漂移）列和人工撰写的说明 |
+| **Capability map**（能力地图） | 独立页面：MCP 连接器、渠道、插件、模型链、网络访问、自定义技能、内置技能包，全部读取自真实配置 |
+| **Settings**（设置） | 采用同一设计体系的独立页面：每项设置一个字段，逐项编辑预算文件，上传账单 CSV，立即重建，查看构建日志 |
+
+支持深色/浅色主题切换、打印友好（`@media print` 会展开所有视图）、手机端标签栏，使用 Google Fonts（Unbounded / Onest /
+JetBrains Mono）。浏览器标签页图标默认使用 `assets/favicon.ico` 中的 Hermes Agent 标志（MIT，© Nous Research，见
+`assets/NOTICE`）；可将 `agent.favicon` 指向你自己的文件，或设为 `""` 以不显示图标。图标以 `data:` URI 内嵌，因此从不同路径提供的
+静态页面和设置服务器会显示同一图标，且无需额外请求。
+
+## 内置的诚实原则
+
+这是本仪表盘的立场，决定了各项数字的含义。
+
+* **会话指的是调用过模型的会话。** 群聊会为每个观察到的话题创建会话，但模型调用次数为零；这些会话单独列为 “no answer”
+  （无回复），绝不算作活跃度。（在一个真实的安装中，它们占了四分之一。）
+* **付费还是免费，由 `billing_provider` *加上*对模型的正向匹配决定。** 同一个服务商 id 可能既有付费通道又有免费密钥，而旧的
+  cron 回退会把主模型名留在其他服务商名下。反向规则（“除免费模型以外的一切”）会凭空造出从未花过的钱。
+* **被迫回退是指来自交互来源的付费会话**（默认为 `telegram`、`cron`、`line`）。用付费密钥运行 CLI 是有意为之，不是事故。
+* **金额会标明其来源层级：** 优先使用账单导出或 Cost API 的真实美元金额，*但仅限于数据仍覆盖该时间窗口时*；否则使用核心的估算
+  （`estimated_cost_usd`）；再否则使用单价 × token。数据的时效在构建页面时计算，而不是取自缓存，因此停止运行的采集器无法让旧金额看起来是新的。
+* **钱算在实际作答的模型上，而不是聊天开始时的模型上。** token、成本和回退取自 `session_model_usage`，Hermes 在其中按服务商记录每次
+  调用；仅看 `sessions` 会掩盖聊天中途的切换。辅助调用（标题、图片）同样计费，但不算回退。Hermes 对每个聊天和模型只保留一个累计值，
+  不按天拆分：回退计入最近一次发生的日期，而 token 和金额计入该聊天首次使用该模型的日期。
+* **“无法检查”不等于“一切正常”。** 缺失或损坏的文件会在区块中点名，且区块不会变绿。
+* **没人收到的结果是问题；有人主动停止的运行不是。** `delivery_failed`、滞留的 `delivery_queued` 和未发出的提醒会计入；`cancelled`
+  和仍在进行中的发送不计入。
+* **运行历史覆盖 Hermes 保留的范围：** 所有任务最近 1000 次已结束的运行，因此页面显示的是该时段的真实起点，而不是“7 天”。
+* **“正常”必须是最近的。** 落后于自身计划的 cron 任务或看门狗会显示为逾期；超过三小时的配额快照会被标为旧快照。
+* **来自日志的指标显示日志的真实时间范围**，而不是笼统的“30 天”。
+* **没有检测手段，就没有指标。** 无人测量的东西不会出现，而不是永远显示为零。
+* **没有手工读数。** 手工填写的余额会在页面上悄悄过时，所以引擎根本不提供填写的地方。
+
+## 安装
+
+```bash
+git clone https://github.com/itpartypattaya/hermes-dashboard ~/.hermes/hermes-dashboard
+mkdir -p ~/.hermes/dashboard
+cp ~/.hermes/hermes-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
+cp ~/.hermes/hermes-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
+$EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、聊天、out_dir …
+~/.hermes/hermes-dashboard/bin/hermes-dashboard build --config ~/.hermes/dashboard/dashboard.json
+```
+
+然后完成接入：`examples/crontab` 用于定期重建，`examples/nginx.conf` 为输出目录（和设置页面）加上 basic-auth，
+如果希望设置服务器作为服务运行，请看 `examples/systemd/`。
+
+**环境要求。** 一台 Linux 主机（主机卡片读取 systemd、`/proc` 和 `crontab -l`；在其他系统上页面仍可构建，这些卡片显示 `—`），
+以及 Python ≥ 3.9，仅需标准库（CI 在 3.9、3.11 和 3.13 上运行测试）。无需 `pip install` 任何东西。
+
+**可选功能及其所需条件。** 以下功能在失败时都不影响整体：缺少前提条件时，该部分会被跳过或读取之前的缓存，页面其余部分照常构建，
+原因写入 stderr。
+
+| 功能 | 需要 |
+|---|---|
+| **Config** 视图（引擎默认值 ↔ 生效值 ↔ 基准引用） | `paths.venv_python` = 智能体的 venv（导入核心的 `DEFAULT_CONFIG` 和 PyYAML），位于 `$HERMES_HOME/hermes-agent` 的智能体代码，以及用于 `config_map.truth_ref` 的 `git`（与 `origin/main` 比较需要有远程仓库）。`paths.node` 可选，仅用于自检该视图的内联脚本。 |
+| **订阅配额**卡片 | 同样需要 `paths.venv_python`（采集器会针对 `providers.primary.id` 调用核心的 `account_usage` API），并设置 `providers.primary.quota_cache`。在 Hermes 1.0 上，核心会用自己的解释器加 `-I` 重新运行采集器，因此请按文件路径运行（`<python> hermes_dashboard/collectors/codex_quota.py --alert`），不要用 `-m`；构建本身就是这样做的。 |
+| **付费服务商卡片上的真实 $** | 在 `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY`（环境变量或 `.env`）中提供 Anthropic 管理员密钥，**或者**在 `cache/` 中放入 Cost Report CSV（可从设置页面上传）。其他服务商仍使用估算值。 |
+| **Memory map** 标签页 | holographic 记忆插件，其 `memory_map.py` 导出程序位于 `memory_map.plugin_dir`，并设置 `views.memory_map: true`。导出程序在独立进程中运行并有超时限制；可以展示什么由插件决定，标签页只负责绘制。导出失败时，标签页会如实说明，绝不显示数字。 |
+| **配置说明**（Config 视图的文字列） | 每种语言一个手写 JSON，路径为 `paths.config_descriptions.<lang>`；格式见 `examples/config-descriptions.en.json`。 |
+| **周环比** | 无需任何东西，但需要历史数据：构建每天向 `paths.history_csv` 追加一行，因此一周后才会出现对比。 |
+
+## 数字从哪里来
+
+| 页面上的内容 | 来源 |
+|---|---|
+| 按服务商统计的 token、成本、回退 | `state.db` → `session_model_usage`（其中没有记录的对话使用 `sessions`） |
+| 会话、聊天 | `state.db` → `sessions` |
+| 工具调用、记忆工具使用、OAuth 连接器 | `state.db` → `messages.tool_name` |
+| 持久事实数量 | `memory_store.db` → `facts` |
+| 记忆地图（开启时） | holographic 插件对单个存储执行的 `memory_map.py --json`（以及夜间审查中关于该存储的文件） |
+| 有上限的记忆文件占用 | `memories/*.md` 与 `config.yaml` 中的限额对比 |
+| 跳过、未送达和失败的运行 | `cron/executions.db` → `executions`、`cron_incidents` |
+| 批准队列 | `pending/memory`、`pending/skills`：仅文件数量和 `created_at` |
+| 反复出现的工具失败 | `state.db` → `messages.content`，按 Hermes 自身的失败规则判断；对外只输出工具、类型和次数 |
+| 智能体能回忆起的事实 | 记忆地图的导出（标签页开启时） |
+| cron 时间轴、任务状态、看门狗、空运行节省 | `cron/jobs.json` + `crontab -l` |
+| 模型链、视觉/STT/TTS、MCP 服务器、插件、渠道 | `config.yaml`（以及 `.env` 中的**变量名**，绝不读取其值） |
+| Gateway 状态、运行时长、负载、磁盘、内存 | systemd 和 `/proc` |
+| 最近的同步和部署 | 自动同步日志和 `git log` |
+| 真实 $ | 账单导出 CSV 或服务商的 Cost API，缓存在 `cache/` 下 |
+| 周环比 | 仪表盘自行追加的 CSV，每天一行 |
+
+## 配置 — `dashboard.json`
+
+引擎对你的智能体不作任何假设：服务商、价格、聊天和限额都没有写死。缺失的键会使用中性默认值，因此 `{}` 也是有效配置
+（页面能够生成，只是没有标签）。请参考 `dashboard.example.json`，或直接在设置页面中编辑全部内容。
+
+| 分组 | 控制内容 |
+|---|---|
+| `agent` | 名称、图形符号、主机说明、页脚、图标、各语言的标语/描述、人员标签 |
+| `paths` | `hermes_home`、`out_dir`、`venv_python`、`node`、`budgets_env`、各语言的 `config_descriptions`、`settings_url`、`gateway_unit` |
+| `i18n` | 默认语言和要构建的语言列表 |
+| `timezone` | 名称、以整小时表示的 UTC 偏移、简短标签 |
+| `providers` | `primary`（计费类型、订阅价格、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`fallback_sources`、`cost_fresh_days` |
+| `chats`、`sources` | chat_id → 名称，`sessions.source` → 说明 |
+| `usage` | OAuth 分组（SQL LIKE）、工具名称分组、STT 日志匹配模式 |
+| `cron` | 夜间记忆整理任务的 id、看门狗卡片、要去除的所有者前缀、时间轴类别、要绘制的系统 crontab 行 |
+| `security` | 规则文件、evals 文件、各语言的要点、扫描器正则、告警渠道标签 |
+| `memory` | 有上限的文件路径、备用限额、备份分支标签 |
+| `connectors` | 能力地图中按键编写的说明和精选的附加卡片 |
+| `views` | 是否构建配置对照和能力地图；`memory_map`（默认关闭）控制记忆地图标签页；`web_fonts`（默认开启）控制 Google Fonts 链接 |
+| `memory_map` | `plugin_dir`（含 `memory_map.py` 的文件夹）、`store`、`python`、`timeout_s`、`dreaming`（读取夜间审查中关于该存储的问题） |
+
+## 设置页面
+
+```bash
+hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
+```
+
+它绑定到 **127.0.0.1**，应与页面置于同一个 basic-auth 之后。它以普通仪表盘视图的形式呈现（相同的样式表、侧边栏、标签和主题），
+由以下部分组成：
+
+* **Data and rebuild**（数据与重建）：上传账单导出 CSV（会存到付费服务商卡片读取的位置），立即重建，查看构建日志。
+* **Budget file**（预算文件）：逐项显示 `budgets.env`，每项都标明单位和实际影响。它是由 `KEY=value` 行组成的普通 shell 文件；
+  构建会将其加载到环境中（已导出的变量优先），因此仪表盘和任何 `source` 该文件的告警 cron 使用的是同一组数字。这些值是**参考值，
+  不是限额**，不会限制智能体。优先级：每周预算条和订阅价格以 `dashboard.json` 为准；仅当配置中的数字为 `0` 时，才使用
+  `CODEX_WEEKLY_INPUT_BUDGET` / `CODEX_SUB_USD_MO`；`HERMES_DASHBOARD_QUOTA_ALERT_PCT` 由配额采集器的 `--alert` 模式读取。
+  保存时只改写值：注释、顺序和未知的键都会保留，也可以从表单追加新变量。浏览器只能保存普通数字，且不能使用 shell 自身使用的名称
+  （`PATH`、`HOME`…），因为任何 `source` 该文件的程序都会执行它。
+* **五个配置部分**：智能体身份；路径、语言和时区；服务商与费用；遥测标签；自动化与安全。每项设置都有独立字段，并附有说明该值*后果*的提示
+  （“0 会隐藏进度条”，“来自这些来源的付费会话算作事故”）。可重复的内容（付费服务商、聊天、看门狗、cron 类别、工具分组）以行的形式
+  添加和删除。每个部分单独保存。
+* **Raw file**（原始文件）：完整的 `dashboard.json`，用于表单未涵盖的内容。
+
+安全性：每个 POST 都需要启动时生成的 CSRF 令牌和同主机的 Origin；**只会写入表单架构中声明的路径**，因此未知字段名无法注入键；
+数字会经过校验（输入错误会被拒绝，而不是悄悄存成 `0`）；`dashboard.json` 和 `budgets.env` 在被替换前会先备份；“重建”只运行一条固定命令；
+上传有大小限制，且内容必须像成本导出文件。**构建运行哪些程序、写入哪些文件，不由浏览器决定**：`paths.hermes_home`、`out_dir`、
+`venv_python`、`node`、`budgets_env`、`history_csv`、`config_descriptions`、`memory_map.plugin_dir`、`python`、`store`、
+`config_map.truth_ref` 和 `security.log_files` 只能在服务器上的 `dashboard.json` 中修改；页面上它们为只读或根本不显示。上传的导出文件始终
+存入 `cache/`，图标必须是位于智能体目录或引擎内的图片。持有仪表盘密码的人仍可更改其他所有设置，包括构建哪些标签页。
+
+## 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `HERMES_HOME` | 智能体目录；覆盖 `paths.hermes_home` |
+| `HERMES_DASHBOARD_CONFIG` | 未提供 `--config` 时 `dashboard.json` 的路径（再缺省则为 `$HERMES_HOME/dashboard/dashboard.json`） |
+| `HERMES_DASHBOARD_PYTHON` | `bin/hermes-dashboard` 使用的解释器（默认 `python3`） |
+| `HERMES_DASHBOARD_TRUTH_REF` | 在单次构建中覆盖 `config_map.truth_ref` |
+| `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | 用于获取真实 $ 的 Cost API 访问权限 |
+| `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | 明确指定 Cost Report CSV 的路径，而不使用 `cache/` 中最新的文件 |
+| `HERMES_DASHBOARD_QUOTA_ALERT_PCT` | 配额采集器 `--alert` 模式的阈值（也可在 `budgets.env` 中设置） |
+| `MODEL_MAIN` | `config.yaml` 未声明 `model.default` 时的主模型名称 |
+| `HERMES_DASHBOARD_SCAN_EXTRA` | 供泄漏检查测试使用的自定义字符串 |
+
+## 语言
+
+键就是英文字符串；`hermes_dashboard/locales/ru.json` 提供对应翻译，缺少的条目回退为英文。每种语言是单独的静态文件
+（`index.html`、`index.ru.html`，能力地图同理）；侧边栏中的切换器会记住选择。要添加语言：把 `locales/<code>.json` 放在 `ru.json` 旁边，
+在 `i18n.languages` 中列出该代码，并补全 `python tools/extract_strings.py <code>` 报告的缺失条目；翻译不完整时测试会失败。
+
+本 README 也有译本：[English](README.md)、[Русский](README.ru.md)。以英文版为准；如有出入，请相信英文版。仪表盘本身支持英文和俄文。
+截图由 `python tools/make_screenshots.py` 根据演示数据重新生成（需要 `playwright`、`pillow` 和 Chrome；仓库的其他部分都不需要它们）。
+
+## 部署说明
+
+* 通过 cron 重新生成（`examples/crontab`）。构建只需几秒，并以原子方式写入，因此读者绝不会看到半张页面。
+* 页面在设计上是私有的：`noindex`、无页面框架、无密钥，只有汇总数据；**但记忆地图标签页除外**，开启后它会显示智能体所记关于他人的事实文本。
+  请将页面置于 TLS 上的 basic-auth 之后（`examples/nginx.conf`）；开启记忆地图时，这是必要条件，而不是锦上添花。
+* **默认仍保留一个外部请求：** 字体来自 `fonts.googleapis.com`，因此每次浏览都会让 Google 得知 IP 和时间。如果不希望任何人知道你在看这个仪表盘，
+  请设置 `views.web_fonts: false`：布局会改用系统字体，页面除你自己的服务器外不再访问任何地方。
+* 不要把生成的 HTML 放进 git；但请把 `dashboard.json`、`budgets.env` 和配置说明文件纳入 git。
+* stderr 很重要：抛出异常的部分会被捕获，记录为 `[section] <name> failed: …` 并从页面中省略，其余部分照常构建，因为少一张卡片的仪表盘
+  总好过没有仪表盘。采集器的行为相同（`[collector] …`），并保留之前的缓存。这些都不会改变退出码，所以请把 cron 输出发送到你偶尔会看的地方。
+* 两个构建同时运行时（你点击“重建”时 cron 正好触发），由输出目录中的锁文件串行处理；后到者写入日志后退出。无论如何，每个文件的写入都是原子的。
+
+## 测试
+
+```bash
+bin/hermes-dashboard check
+```
+
+测试在合成的 `HERMES_HOME` 上运行：配置校验、SQL 分类（包括确认 `{}` 配置绝不会把流量猜成付费）、翻译完整性、在空目录和伪造的 `state.db`
+上的完整构建（div 平衡、英文页面上没有非英文文本）、数据源无法读取时的 “Needs attention” 区块、cron 状态、文字对比度与字号、设置表单的往返
+（忽略未知字段、去除空行、保留预算文件中的注释、页面在设计体系内渲染），以及针对各类泄漏标识符的检查。如需同时检查你自己安装中的字符串：
+
+```bash
+HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-dashboard check
+```
+
+CI 还会针对最新的 Hermes 版本运行 `contract/`，因为合成目录无法发现 Hermes 更改了自身格式：核心会写出一个真实目录（`hermes config set`、
+由 `hermes cron` 创建并运行的 cron 任务、对 127.0.0.1 上模拟模型的一次性对话，因此不需要网络和密钥），而仪表盘必须显示其中的数字：会话、token、
+cron 卡片、按任务统计的遥测、记忆工具调用。这需要在同一 Python 中安装 Hermes 核心：
+
+```bash
+python -m unittest discover -s contract -v
+```
+
+## 记忆地图（实验性）
+
+**Memory map** 标签页是新的实验性功能：它的内容、措辞及其背后的导出格式可能随版本变化。除非 `views.memory_map` 为 `true`，否则它处于关闭状态。
+请先阅读下文的风险。
+
+### 它展示什么
+
+* **Memory**（记忆）：智能体仍能找到的每条事实，以句子形式呈现，最新月份在前：涉及哪些名字、谁说的、被提起的频率。最近一年每月一根柱子；最近一条新事实的日期
+  与页面构建时间并列（记忆安静不代表页面过时）；低于搜索阈值的事实单独列出：它们仍被存储，但智能体不会主动想起。
+* **Connections**（关联）：名字是圆圈，事实是与相关名字相连的点；琥珀色的线连接两条互相矛盾或重复的事实。点击名字或点，图旁的列表会显示文本。
+  由 `assets/memory-map.js` 在浏览器中绘制，不用任何库，也不发请求；禁用脚本时列表仍在。最多绘制 52 个名字、8 组无名字的事实和 400 条事实，
+  如果只是一部分，页面会说明。
+* **Needed from you**（需要你处理）：矛盾、重复项和夜间审查提出的问题，附双方原文以及应在聊天中写什么；其下是不紧急的内容，即智能体不太确定的记录。
+* **What changed**（有何变化）：最近 7 天，然后是被遗忘、关闭、合并或隐藏的内容。
+* **About the map**（关于地图）：其中包含什么，边界在哪里。
+
+### 如何开启
+
+1. 为智能体安装 holographic 记忆插件 0.24.0 或更高版本（其中包含 `memory_map.py`）：`hermes plugins install holographic`。
+   仪表盘不会复制或导入该插件，而是运行其导出程序。
+2. 在 `dashboard.json` 中启用该视图，并指明插件和存储的位置（路径相对于智能体目录）：
+
+   ```json
+   "views": { "memory_map": true },
+   "memory_map": {
+     "plugin_dir": "plugins/holographic",
+     "store": "memory_store.db",
+     "python": "",
+     "timeout_s": 60,
+     "dreaming": true
+   }
+   ```
+
+   `store` 是单个文件：该配置档的 `memory_store.db`，或某个作用域的 `.db`，用于单个用户或聊天的地图（作用域绝不混合）。`python` 为空时使用
+   `paths.venv_python`。`dreaming` 会加入夜间审查（[hermes-dreaming](https://github.com/itpartypattaya/hermes-dreaming)）针对该存储提出的问题。
+3. 手动构建一次（`bin/hermes-dashboard build --config <你的 dashboard.json>`），然后打开 **Memory map** 标签页。“Memory map unavailable”
+   会说明原因（没有插件、没有存储、导出程序不支持 `--config`、超时）；构建日志中会有 `[section] memory-map failed: …`。
+4. 确认页面受密码保护：不带凭据的请求必须得到 `401`（`curl -s -o /dev/null -w "%{http_code}" https://your-host/`）。
+   `examples/crontab` 中的 cron 条目会将它与其他页面一起重建。
+
+想在没有智能体的情况下试用该标签页，可运行 `python tools/make_demo.py /tmp/demo`，它会构建已开启此功能的演示站点（一个虚构的家庭）。
+
+### 开启之前
+
+* **它会显示个人数据。** 与仪表盘其余部分（汇总数据）不同，该标签页会把智能体所记内容的文本（姓名、家庭、计划、习惯）写入生成的 HTML。
+  **只能在 TLS 上的 basic-auth 之后**提供（`examples/nginx.conf`）；绝不要放在公开 URL 上，绝不要放进仓库，绝不要转发。别人保存或转发的副本
+  不会受到之后“忘记”操作的影响：只能由对方自行删除。
+* **除非你关闭目录权限，否则服务器上的每个本地账户都能读取它。** basic-auth 只保护 Web 访问。页面以所有人可读的权限（0644）写入，因此在共享主机上
+  （主机面板、其他网站的 PHP），只要从 `/` 到 `out_dir` 的每个目录都允许他人进入，任何本地用户都能访问。开启该标签页后，构建日志会提示这一点
+  （`[section] memory-map: every local user can read the pages…`）。请将目录对 Web 服务器所在组以外的所有人关闭，并让新文件保持该组：
+  `sudo chgrp www-data <out_dir> && sudo chmod 2750 <out_dir>`（执行构建的用户仍以所有者身份写入；如果你的 Web 服务器组不是 `www-data`，请替换）。
+* **导出程序得不到任何凭据。** 它运行时使用智能体目录和仪表盘的环境，但去除了一切形似密钥的内容，以及用量采集器读取的 Anthropic 管理员密钥。
+  构建日志中的失败行只写错误类型，绝不写错误消息（消息可能引用已存储的文本）。在 Linux 上，超时会终止导出程序的整个进程组，因此
+  `memory_map.python` 中的包装脚本不会让它继续运行。
+* **它是最近一次构建的快照。** 该标签页由 cron 与其他页面一起重新生成（`examples/crontab`：每 30 分钟），因此最多可能滞后这么久：
+  一分钟前被遗忘的事实，在下次构建之前仍可能显示其文本。
+* **它需要带有 `memory_map.py` 及其 `--config` 选项的 holographic 插件**，即 holographic 0.24.0 或更高版本。只要文件存在，仪表盘就会传入
+  `--config <home>/config.yaml`，不支持该选项的导出程序会报错退出：此时标签页显示 “Memory map unavailable”，构建日志中出现
+  `[section] memory-map failed`。
+* **单个存储，只读。** 导出程序以只读方式打开一个存储，并自行应用所有隐私规则（被遗忘的事实只剩编号和日期，被更正的旧版本以及安全筛查隐藏的内容
+  不带文本）；标签页只绘制它得到的内容。夜间审查的文件只读取与该存储有关的部分。这些文件中导出程序不认识的记录会被略去，其数量显示在
+  “About the map” 中。
+* **它的解读范围有限。** “人物”或“主题”来自名字旁边一份简短封闭的词表（大多数名字两者都没有，其卡片也不会提及）；“智能体依据哪条事实”只对与两条事实
+  同样契合的问题成立，且在启用 reranker 时没有意义；矛盾判断是插件的启发式结果。目前还没有使用日志。全部限制见插件的 `docs/memory-map.md`。
+* **整张地图都在 `index.html` 中。** 每次访问任何标签页都会下载它：40 条事实约有 50 KB 的导出数据，但在含 10,000 条事实和 1,000 个名字的测试存储上，
+  页面增大到约 26 MB，每种语言的绘制耗时 8 秒。从 holographic 0.25.0 起，导出最多保留 1000 条事实和 300 个名字（先是问题和本周的事实，然后是最新的），
+  标签页会说明显示了多少；更旧的插件没有上限。
+* **构建会等待导出完成**（`memory_map.timeout_s`，默认 60 秒）。对于 rollback-journal 模式的存储，智能体的写入会在其读取期间等待
+  （在 3,000 条事实的测试存储上不到一秒）。
+
+## 局限
+
+* 它读取 Hermes Agent 安装的 SQLite 状态，不是通用的 LLM 用量工具。列名遵循核心的 `state.db` 架构；如果核心版本重命名了它们，
+  对应部分会显示 `unavailable`，而不是错误的数字。
+* 真实 $ 采集器和配额采集器各只支持一个服务商（Anthropic Cost API/CSV；订阅使用核心的 `account_usage`）。其他服务商只有估算。
+* `timezone.offset_hours` 是整小时偏移；不处理夏令时切换。
+* Config 视图和配额采集器需要智能体 venv 的 python；没有则跳过。
+* 真实金额需要服务商提供导出文件或 Cost API。两者都不提供的服务商只能使用估算，页面也会如实说明。
+
+## 由来
+
+提取自一个家庭 Hermes 智能体的私有仪表盘；那个私有仓库现在使用本引擎，只保留自己的 `dashboard.json`。MIT。

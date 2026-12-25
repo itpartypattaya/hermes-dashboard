@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**README with pictures, in three languages.** Screenshots of the demo agent, a diagram of how a build goes from the
+agent's files to the page, and full Russian and Simplified Chinese translations. `tools/make_screenshots.py` redraws the
+pictures; the host tiles on them are invented, not read from the machine that draws. The dashboard itself is unchanged.
+
 ## v0.9.0 — 2026-12-25
 
 **The page starts with what needs you.** A new block on top of the overview lists at most five things, the
