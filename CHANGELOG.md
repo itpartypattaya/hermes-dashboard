@@ -8,7 +8,9 @@ lists its languages keeps exactly those, and `"zh"` in `i18n.languages` adds the
 characters from the fonts of the system and does without the letter-spacing made for Latin capitals.
 
 **Fixed:** the units on the settings page (tokens, days, characters) were shown in English in every language; on a phone
-the buttons of the language switch now fit the width of their words.
+the buttons of the language switch now fit the width of their words. Saving the settings form dropped the captions of
+watchdogs, timeline categories and system jobs in the languages that are not being built. A hint that names
+`index.<lang>.html` or `<b>` showed "index..html" and nothing.
 
 ## v0.10.0 — 2026-12-25
 

@@ -6,6 +6,7 @@ the English page outside agent data, settings CSRF gate.
 """
 from __future__ import annotations
 
+import html as html_lib
 import json
 import os
 import re
@@ -1202,6 +1203,49 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(len(saved["providers"]["paid"]), 1, "row without the primary field is dropped")
         self.assertEqual(saved["providers"]["paid"][0]["exclude_models"], ["a-model", "b-model"])
         self.assertEqual(saved["agent"]["tagline"]["en"], "Hello")
+
+    HOST = {"dot": "var(--ok)", "gwt": "running", "sync": "-", "sha": "abc", "commit": "abc x"}
+
+    def _sent(self, page: str) -> dict[str, str]:
+        """What a browser would post from the page: the named inputs with their values, without the row templates."""
+        page = re.sub(r"<template>.*?</template>", "", page, flags=re.S)
+        sent = {}
+        for tag in re.findall(r"<input[^>]*>", page):
+            a = {k: html_lib.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', tag)}
+            if "name" in a and " disabled" not in tag and (a.get("type") != "checkbox" or " checked" in tag):
+                sent[a["name"]] = a.get("value", "")
+        for name, body in re.findall(r'<select name="([^"]+)">(.*?)</select>', page, re.S):
+            sent[name] = re.search(r'value="([^"]*)" selected', body).group(1)
+        return sent
+
+    def test_a_save_keeps_the_captions_of_languages_that_are_off(self):
+        """The form shows the languages being built. The Chinese caption of a watchdog is not on it, and a save of
+        something else, or the removal of the row above, must neither lose it nor give it to another watchdog."""
+        def dog(ident, word):
+            return {"id": ident, "label": {"en": f"{word} watch", "zh": f"{word} 看门狗"}, "schedule": {"en": "hourly", "zh": f"{word} 每小时"}}
+        settings, st, home, cfgp = self._state({"i18n": {"default": "en", "languages": ["en", "ru"]},
+                                                "cron": {"watchdogs": [dog("a1", "disk"), dog("b2", "mail")]}})
+        form = self._sent(settings.build_page(st, "en", self.HOST))
+        self.assertEqual(form["cron.watchdogs.label.1.en"], "mail watch")
+        self.assertNotIn("cron.watchdogs.label.1.zh", form)
+        form = {k: v for k, v in form.items() if not re.match(r"cron\.watchdogs\.\w+\.0(\.|$)", k)}
+        form.update({"cron.watchdogs.id.1": "b3", "cron.watchdogs.label.1.en": "post watch",
+                     "cron.watchdogs.id.2": "c4", "cron.watchdogs.label.2.en": "new"})
+        self.assertIsNone(st.save_settings(form))
+        saved = json.loads(cfgp.read_text(encoding="utf-8"))["cron"]
+        self.assertEqual(saved["watchdogs"], [
+            {"id": "b3", "label": {"en": "post watch", "zh": "mail 看门狗"}, "schedule": {"en": "hourly", "zh": "mail 每小时"}},
+            {"id": "c4", "label": {"en": "new"}}])
+        # the same for the rows the engine ships: the file had none, the form wrote them down
+        self.assertEqual([c["legend"].get("zh") for c in saved["categories"]], ["记忆整理", "分析与报告"])
+
+    def test_a_hint_shows_the_angle_brackets_it_names(self):
+        """"index.<lang>.html" stood on the page as "index..html": the browser took <lang> for a tag."""
+        settings, st, _home, _cfgp = self._state()
+        page = settings.build_page(st, "en", self.HOST)
+        hints = [html_lib.unescape(re.sub(r"<[^>]+>", "", h)) for h in re.findall(r'<div class="fhint">(.*?)</div>', page, re.S)]
+        for words in ("the others to index.<lang>.html.", "!/skills/<name>/", "Simple HTML like <b> is allowed."):
+            self.assertTrue(any(words in h for h in hints), words)
 
     def test_number_field_rejects_text(self):
         settings, st, home, cfgp = self._state()
