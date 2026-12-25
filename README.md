@@ -288,16 +288,21 @@ change every other setting, including which tabs are built.
 
 ## Languages
 
-English strings are the keys; `hermes_dashboard/locales/ru.json` maps them and a missing
+The pages come in English, Russian and Simplified Chinese; the switch in the sidebar remembers the choice. A
+`dashboard.json` that lists its languages gets those and no others: to have Chinese as well, add its code to the list
+(`"i18n": {"default": "en", "languages": ["en", "ru", "zh"]}`) and rebuild. Your own texts (tagline, description,
+captions) take a `"zh"` beside `"en"`; without one the page shows the English text, or the engine's own Chinese one
+where it ships it (tagline, description, legend of the timeline).
+
+English strings are the keys; `hermes_dashboard/locales/<code>.json` maps them and a missing
 entry falls back to English. Each language is a separate static file (`index.html`,
-`index.ru.html`, and the same for the capability map); the switch in the sidebar
-remembers the choice. To add a language: drop `locales/<code>.json` next to `ru.json`,
+`index.ru.html`, `index.zh.html`, and the same for the capability map). To add a language: drop `locales/<code>.json` next to `ru.json`,
 list the code in `i18n.languages`, and fill in whatever
 `python tools/extract_strings.py <code>` prints as missing — the test suite fails while a
 locale is incomplete.
 
 This README is translated too: [Русский](README.ru.md), [简体中文](README.zh-CN.md). English is the source; when they
-disagree, trust the English one. The dashboard itself speaks English and Russian. The pictures are redrawn from the
+disagree, trust the English one. The pictures are redrawn from the
 demo by `python tools/make_screenshots.py` (needs `playwright`, `pillow`, `pyyaml` and Chrome; nothing else in the repo does).
 
 ## Deployment notes

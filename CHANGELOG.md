@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased: Chinese interface
+
+**The dashboard speaks Simplified Chinese.** Every view, the memory map, the capability map and the settings page, with a
+third button, 中文, in the language switch. New installations get English, Russian and Chinese; a `dashboard.json` that
+lists its languages keeps exactly those, and `"zh"` in `i18n.languages` adds the new one. The Chinese page takes its
+characters from the fonts of the system and does without the letter-spacing made for Latin capitals.
+
+**Fixed:** the units on the settings page (tokens, days, characters) were shown in English in every language; on a phone
+the buttons of the language switch now fit the width of their words.
+
 ## v0.10.0 — 2026-12-25
 
 **README with pictures, in three languages.** Screenshots of the demo agent, a diagram of how a build goes from the
