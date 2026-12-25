@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.12.0 — 2026-12-26
 
 **The dashboard no longer opens the files with the keys of Hermes** (`.env`, `auth.json`). It asks Hermes instead, with two of
 its own commands: `hermes auth list` and `hermes usage --json`.
