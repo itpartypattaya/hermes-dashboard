@@ -16,9 +16,9 @@ HTML 页面，配置几种语言就生成几种语言。
 
 `MIT` · `Python ≥ 3.9` · 仅用标准库 · 无需编译，页面不含框架 · 打开页面时只会请求网络字体（`views.web_fonts: false` 可将其一并去掉）
 
-![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.en.webp)
+![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.zh.webp)
 
-> 仪表盘界面目前只有英文和俄文，因此本页使用英文界面的截图；文中的界面名称保留英文，并附中文说明。
+> 仪表盘有中文界面，本页的截图就取自中文界面。文中的界面名称先写英文，括号里是中文界面上的名称。
 
 ---
 
@@ -28,7 +28,7 @@ HTML 页面，配置几种语言就生成几种语言。
 git clone https://github.com/itpartypattaya/hermes-dashboard
 cd hermes-dashboard
 python tools/make_demo.py /tmp/demo      # 虚构一个智能体：30 天的假遥测数据
-xdg-open /tmp/demo/index.html            # 或者：open /tmp/demo/index.html
+xdg-open /tmp/demo/index.zh.html         # 或者：open /tmp/demo/index.zh.html
 ```
 
 `make_demo.py` 会创建一个一次性的 `HERMES_HOME`（会话、聊天、cron 任务、记忆文件、账单导出），并在其上运行正常的构建，
@@ -41,14 +41,14 @@ xdg-open /tmp/demo/index.html            # 或者：open /tmp/demo/index.html
 
 | Cost（成本）：可以改什么、主模型 | Memory map（记忆地图）：什么与什么相关联 |
 |---|---|
-| [![Cost 视图，深色主题](docs/screenshots/cost.en.webp)](docs/screenshots/cost.en.webp) | [![记忆地图，关联图](docs/screenshots/memory-map.en.webp)](docs/screenshots/memory-map.en.webp) |
+| [![Cost 视图，深色主题](docs/screenshots/cost.zh.webp)](docs/screenshots/cost.zh.webp) | [![记忆地图，关联图](docs/screenshots/memory-map.zh.webp)](docs/screenshots/memory-map.zh.webp) |
 | **Automation（自动化）：所有 cron 任务的一天** | **Capability map（能力地图）：智能体会做什么** |
-| [![Automation 视图](docs/screenshots/automation.en.webp)](docs/screenshots/automation.en.webp) | [![能力地图，深色主题](docs/screenshots/capability-map.en.webp)](docs/screenshots/capability-map.en.webp) |
+| [![Automation 视图](docs/screenshots/automation.zh.webp)](docs/screenshots/automation.zh.webp) | [![能力地图，深色主题](docs/screenshots/capability-map.zh.webp)](docs/screenshots/capability-map.zh.webp) |
 
 <details>
 <summary>手机上的样子</summary>
 
-<img src="docs/screenshots/phone.en.webp" width="320" alt="手机上的总览，深色主题">
+<img src="docs/screenshots/phone.zh.webp" width="320" alt="手机上的总览，深色主题">
 
 </details>
 
@@ -249,11 +249,15 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 
 ## 语言
 
-键就是英文字符串；`hermes_dashboard/locales/ru.json` 提供对应翻译，缺少的条目回退为英文。每种语言是单独的静态文件
-（`index.html`、`index.ru.html`，能力地图同理）；侧边栏中的切换器会记住选择。要添加语言：把 `locales/<code>.json` 放在 `ru.json` 旁边，
+页面有英文、俄文和简体中文三种语言；侧边栏中的切换器会记住选择。如果你的 `dashboard.json` 里已经列出语言，就只会构建列出的那些：
+要加上中文，请把它的代码加入列表（`"i18n": {"default": "en", "languages": ["en", "ru", "zh"]}`），然后重建。你自己的文字（标语、描述、
+说明文字）可以在 `"en"` 旁边加上 `"zh"`；没有的话，页面显示英文，而引擎自带中文的地方（标语、描述、时间轴图例）则显示内置的中文。
+
+键就是英文字符串；`hermes_dashboard/locales/<code>.json` 提供对应翻译，缺少的条目回退为英文。每种语言是单独的静态文件
+（`index.html`、`index.ru.html`、`index.zh.html`，能力地图同理）。要添加语言：把 `locales/<code>.json` 放在 `ru.json` 旁边，
 在 `i18n.languages` 中列出该代码，并补全 `python tools/extract_strings.py <code>` 报告的缺失条目；翻译不完整时测试会失败。
 
-本 README 也有译本：[English](README.md)、[Русский](README.ru.md)。以英文版为准；如有出入，请相信英文版。仪表盘本身支持英文和俄文。
+本 README 还有其他语言版本：[English](README.md)、[Русский](README.ru.md)。英文版为原文；如有出入，请以英文版为准。
 截图由 `python tools/make_screenshots.py` 根据演示数据重新生成（需要 `playwright`、`pillow`、`pyyaml` 和 Chrome；仓库的其他部分都不需要它们）。
 
 ## 部署说明
@@ -297,7 +301,7 @@ python -m unittest discover -s contract -v
 
 ### 它展示什么
 
-* **Memory**（记忆）：智能体仍能找到的每条事实，以句子形式呈现，最新月份在前：涉及哪些名字、谁说的、被提起的频率。最近一年每月一根柱子；最近一条新事实的日期
+* **Memory**（记忆）：智能体仍能找到的每条事实，以句子形式呈现，最新月份在前，标明涉及哪些名字、谁说的、被用到的频率。最近一年每月一根柱子；最近一条新事实的日期
   与页面构建时间并列（记忆安静不代表页面过时）；低于搜索阈值的事实单独列出：它们仍被存储，但智能体不会主动想起。
 * **Connections**（关联）：名字是圆圈，事实是与相关名字相连的点；琥珀色的线连接两条互相矛盾或重复的事实。点击名字或点，图旁的列表会显示文本。
   由 `assets/memory-map.js` 在浏览器中绘制，不用任何库，也不发请求；禁用脚本时列表仍在。最多绘制 52 个名字、8 组无名字的事实和 400 条事实，

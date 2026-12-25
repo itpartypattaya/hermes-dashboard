@@ -148,7 +148,7 @@ SCHEMA = [
                 {"path": "i18n.default", "kind": "text", "label": "Default language", "narrow": True,
                  "help": "This language is written to index.html; the others to index.<lang>.html."},
                 {"path": "i18n.languages", "kind": "csv", "label": "Languages to build",
-                 "help": "Codes of shipped locales (en, ru). An unknown code falls back to English text."},
+                 "help": "Codes of shipped locales (en, ru, zh). An unknown code falls back to English text."},
                 {"path": "timezone.name", "kind": "text", "label": "Timezone name",
                  "help": "Printed on the cron axis; must match the agent's timezone."},
                 {"path": "timezone.offset_hours", "kind": "int", "label": "UTC offset, hours", "narrow": True,

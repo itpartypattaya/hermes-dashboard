@@ -85,16 +85,17 @@ def schema_keys() -> set[str]:
                 for opt in ("help", "add_label", "key_label", "val_label"):
                     if f.get(opt):
                         out.add(f[opt])
+                out.add(f.get("unit", ""))
                 for _v, text in f.get("options", []):
                     out.add(text)
                 for sub in f.get("item", []):
                     out.add(sub["label"])
                     for _v, text in sub.get("options", []):
                         out.add(text)
-    for _unit, help_txt in BUDGET_HELP.values():
-        if help_txt:
-            out.add(help_txt)
-    return out
+    for unit, help_txt in BUDGET_HELP.values():
+        out.update([unit, help_txt])
+    # "" is a field without a unit; "%" and "$/1M" read the same in every language
+    return {text for text in out if re.search("[a-z]", text)}
 
 
 def main() -> int:

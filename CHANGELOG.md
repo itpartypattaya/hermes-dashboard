@@ -28,6 +28,11 @@ problem first, then its numbers, then what to do. Repeating tool failures and cr
 tiles say what is left ("49 GB free of 80") and whether that is enough. A coloured edge now means a verdict; plain numbers
 have a grey one. On a phone the language switch is no longer squeezed, and what needs attention comes first.
 
+**The dashboard speaks Simplified Chinese.** Every view, the memory map, the capability map and the settings page, with a
+third button, 中文, in the language switch. New installations get English, Russian and Chinese; a `dashboard.json` that
+lists its languages keeps exactly those, and `"zh"` in `i18n.languages` adds the new one. The Chinese page takes its
+characters from the fonts of the system and does without the letter-spacing made for Latin capitals.
+
 **Fixed:** Google tool groups were empty on Hermes 1.x; a switch to a reserve in Discord, WhatsApp or Slack was not counted;
 a chat with an empty token counter was lost from the list; the capability map called every memory "SQLite + FTS5"; a renamed chat
 stood in "Requests by chat" twice, and its numbers broke over three lines; on a phone the rows of the settings page had no
@@ -35,6 +40,11 @@ field names, and the page was wider than the screen; a cron job with a model of 
 the capability map opened the overview when the reader had chosen another language.
 
 **Faster on a big history:** 210 MB of chats in two languages took 33 s to build, now 7-9 s.
+
+**Fixed on the settings page:** the units on the settings page (tokens, days, characters) were shown in English in every language; on a phone
+the buttons of the language switch now fit the width of their words. Saving the settings form dropped the captions of
+watchdogs, timeline categories and system jobs in the languages that are not being built. A hint that names
+`index.<lang>.html` or `<b>` showed "index..html" and nothing.
 
 ## v0.10.0 — 2026-12-25
 

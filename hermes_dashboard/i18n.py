@@ -14,6 +14,10 @@ import json
 from pathlib import Path
 
 LOCALES = Path(__file__).parent / "locales"
+# What the switcher shows, for a language whose code says nothing to its reader; the others show the code
+NAMES = {"zh": "中文"}
+# The value of <html lang>, where the code alone does not say which script: a browser picks the glyphs by it
+HTML_LANG = {"zh": "zh-CN"}
 _lang = "en"
 _table: dict[str, str] = {}
 _missing: set[str] = set()
@@ -53,6 +57,11 @@ def set_lang(lang: str, allowed: list[str] | None = None, default: str = "en") -
 
 def lang() -> str:
     return _lang
+
+
+def name(code: str) -> str:
+    """The language as the switcher and the settings form call it: EN, RU, 中文."""
+    return NAMES.get(code, code.upper())
 
 
 def _(s: str) -> str:
