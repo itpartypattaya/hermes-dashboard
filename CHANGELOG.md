@@ -29,9 +29,10 @@ tiles say what is left ("49 GB free of 80") and whether that is enough. A colour
 have a grey one. On a phone the language switch is no longer squeezed, and what needs attention comes first.
 
 **The dashboard speaks Simplified Chinese.** Every view, the memory map, the capability map and the settings page, with a
-third button, 中文, in the language switch. New installations get English, Russian and Chinese; a `dashboard.json` that
-lists its languages keeps exactly those, and `"zh"` in `i18n.languages` adds the new one. The Chinese page takes its
-characters from the fonts of the system and does without the letter-spacing made for Latin capitals.
+third button, 中文, in the language switch. English, Russian and Chinese are built when `dashboard.json` does not name its
+languages; one that lists them keeps exactly those, and `"zh"` (or `"zh-CN"`) in `i18n.languages` adds the new one. The
+Chinese page takes its characters from the fonts of the system, writes dates as 12-24 and 2026-12-24 and puts Chinese
+marks between phrases; facts, code and settings are shown as they are kept.
 
 **Fixed:** Google tool groups were empty on Hermes 1.x; a switch to a reserve in Discord, WhatsApp or Slack was not counted;
 a chat with an empty token counter was lost from the list; the capability map called every memory "SQLite + FTS5"; a renamed chat
@@ -41,8 +42,7 @@ the capability map opened the overview when the reader had chosen another langua
 
 **Faster on a big history:** 210 MB of chats in two languages took 33 s to build, now 7-9 s.
 
-**Fixed on the settings page:** the units on the settings page (tokens, days, characters) were shown in English in every language; on a phone
-the buttons of the language switch now fit the width of their words. Saving the settings form dropped the captions of
+**Fixed on the settings page:** the units (tokens, days, characters) were shown in English in every language. Saving the settings form dropped the captions of
 watchdogs, timeline categories and system jobs in the languages that are not being built. A hint that names
 `index.<lang>.html` or `<b>` showed "index..html" and nothing.
 

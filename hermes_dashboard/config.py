@@ -19,6 +19,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .i18n import canonical
+
 DEFAULTS: dict[str, Any] = {
     "agent": {
         "name": "Hermes",
@@ -310,9 +312,9 @@ class Config:
 
     @property
     def languages(self) -> list[str]:
-        langs = list(self.raw["i18n"].get("languages") or ["en"])
-        d = self.raw["i18n"].get("default") or langs[0]
-        return [d] + [l for l in langs if l != d]
+        langs = [canonical(l) for l in self.raw["i18n"].get("languages") or ["en"]]
+        d = canonical(self.raw["i18n"].get("default") or langs[0])
+        return [d] + [l for i, l in enumerate(langs) if l != d and l not in langs[:i]]
 
     @property
     def default_lang(self) -> str:
@@ -380,7 +382,7 @@ class Config:
                     re.compile(str(pat))
                 except re.error as e:
                     errs.append(f"{key} is not a valid regular expression ({e})")
-        for lang in self.raw["i18n"].get("languages") or []:
+        for lang in map(canonical, self.raw["i18n"].get("languages") or []):
             # A language code becomes part of a filename (index.<lang>.html) and
             # part of a JS object key, so restrict the charset rather than the
             # length: the old length-only check let "../x" and 'a"b' through and

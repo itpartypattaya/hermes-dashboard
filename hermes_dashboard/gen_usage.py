@@ -172,7 +172,7 @@ def _forecast_line(f: dict, now: float) -> str:
     """Will this window last until its reset; empty when it is already used up, which the bar shows."""
     def moment(ts: float) -> str:
         d = datetime.fromtimestamp(ts, tz())
-        return f"{dow_label(d.strftime('%w'))} {d.strftime('%d.%m %H:%M')}"
+        return f"{dow_label(d.strftime('%w'))} {date_fmt(d, '%d.%m %H:%M')}"
 
     end, reset = f["runs_out"], f["reset"]
     if end is not None and end <= now:
@@ -216,7 +216,7 @@ def quota_card() -> str:
             continue
         sub = _("quota window")
         if reset is not None and reset > now:
-            sub = (_("resets {t}").format(t=datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"))
+            sub = (_("resets {t}").format(t=date_fmt(datetime.fromtimestamp(reset, tz()), "%d.%m %H:%M"))
                    + " · " + _("in {t}").format(t=duration(reset - now)))
         line = _forecast_line(f, now) if fresh else ""
         bars += (
@@ -232,7 +232,7 @@ def quota_card() -> str:
         title, pill, stale = _("{p} limits right now"), f'<span class="pill p-ok">{esc(_("plan"))} {esc(plan)}</span>', ""
     else:
         title = _("{p} limits — old snapshot")
-        when = (_("as of {t} · {a} ago").format(t=datetime.fromtimestamp(fetched, tz()).strftime("%d.%m %H:%M"),
+        when = (_("as of {t} · {a} ago").format(t=date_fmt(datetime.fromtimestamp(fetched, tz()), "%d.%m %H:%M"),
                                                 a=duration(now - fetched)) if fetched is not None else _("age unknown"))
         pill = f'<span class="pill p-part">{esc(when)}</span>'
         stale = _("The collector has not received a new reading since then; the build log says why.") + " "

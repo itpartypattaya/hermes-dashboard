@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from .common import esc, home, metrics, parse_ts, tz
 from .gen_cron import read_jobs, strip_name
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 from .strip import day_strip
 
 LEDGER_LIMIT = 1000          # MAX_TERMINAL_EXECUTIONS in the core's cron/executions.py
@@ -32,7 +32,7 @@ _ONE_OFF = "one-shot"        # and Hermes deletes the job itself, so jobs.json h
 
 
 def when(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, tz()).strftime("%d.%m %H:%M")
+    return date_fmt(datetime.fromtimestamp(epoch, tz()), "%d.%m %H:%M")
 
 
 def read_ledger() -> dict | None:
@@ -115,7 +115,7 @@ def _strips(runs: list[dict], name, now: float) -> str:
     for _share, _busy, jid, days, total, bad in sorted(rows)[:ROWS]:
         cells = [None if day < known_from else
                  {"n": days.get(day, (0, 0))[0], "bad": days.get(day, (0, 0))[1],
-                  "title": f'{day.strftime("%d.%m")}: ' + (words.format(n=days[day][0], b=days[day][1]) if day in days else _("no runs"))}
+                  "title": f'{date_fmt(day)}: ' + (words.format(n=days[day][0], b=days[day][1]) if day in days else _("no runs"))}
                  for day in dates]
         # never 100% beside a failure, never 0% beside a success
         pct = 100 if not bad else 0 if bad == total else min(99, max(1, round((total - bad) * 100 / total)))

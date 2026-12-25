@@ -1683,5 +1683,6 @@
   "The main model has not answered in these 30 days.": "За эти 30 дней основная модель не отвечала.",
   "It is not known which model is the main one.": "Неизвестно, какая модель основная.",
   "To count them, set their price in providers.prices.": "Чтобы их посчитать, задай цену в providers.prices.",
-  "Other subscriptions": "Другие подписки"
+  "Other subscriptions": "Другие подписки",
+  "{date} {year}": "{date} {year}"
 }

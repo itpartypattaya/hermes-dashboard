@@ -27,7 +27,7 @@ from .gen_banner import chain_card, fallback_words
 from .gen_memory import (MEMORY_UNKNOWN, facts_tile, facts_total, holo_store, _memory_dict, facts_caption, memory_facts, pct_txt, s,  # noqa: F401
                          view_memory)
 from .config import Config, child_environment, load_budgets_env, load_config, set_current
-from .i18n import _, set_lang
+from .i18n import _, punctuate, set_lang
 
 
 # ── data that does not depend on the language ─────────────────────────
@@ -292,7 +292,6 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
         "facts": k.get("FACTS"), "input7d": k.get("TOK7_IN"),
         "fallback7": k.get("FALLBACK7"), "sess7": k.get("SESS7"),
     }), {})
-    chain = _safe("chain", gen_banner.state, {})
     gw = _safe("gateway", sysinfo.gateway_state, "")
     sha, commit = _safe("git", sysinfo.git_head, ("—", "—"))
     _text, diskp = _safe("disk", sysinfo.disk, ("—", None))
@@ -347,7 +346,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             "sync_at": _safe("sync-at", lambda: sysinfo.cron_hhmm("autosync"), ""),
             "sha": sha, "commit": commit,
             "freq": _("every {n} min").format(n=every) if every else _("on schedule"),
-            "skilln": len(skills), "chain": chain,
+            "skilln": len(skills), "chain": _safe("chain", gen_banner.state, {}),
             "events": _safe("events", lambda: gen_events.build(skipped)),
             "security": _safe("security", gen_security.build),
             "recall": recall, "m": m,
@@ -385,13 +384,13 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                 + '</div></main>' + render.bottom_tabs(cfg, lang, "over") + render.script(built, every)
                 + (gen_memory_map.script() if mmap_on else "") + '</body></html>')
         target = out_dir / render.page_name(lang, cfg)
-        _atomic_write(target, page)
+        _atomic_write(target, punctuate(page))
         written.append(target)
         if cfg.get("views.connectors", True):
             ctarget = out_dir / render.page_name(lang, cfg, "connectors")
             chtml = _safe("connectors", lambda: gen_connectors.build_page(cfg, lang, host))
             if chtml:
-                _atomic_write(ctarget, chtml)
+                _atomic_write(ctarget, punctuate(chtml))
                 written.append(ctarget)
     return written
 

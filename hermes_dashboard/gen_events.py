@@ -19,7 +19,7 @@ from .common import (connect_ro, duration, esc, fallback, home, paid_label, pars
                      usage_from)
 from .config import current
 from .gen_cron import failed_status, job_problems, overdue, read_jobs, strip_name, undelivered_text
-from .i18n import _
+from .i18n import _, date_fmt
 
 MAX_EVENTS = 8
 
@@ -142,7 +142,7 @@ def build(skipped=()) -> str:
                  f'<span class="ets">{_("now")}</span>'
                  f'<span class="etx"><b>{_("No incidents")}</b> — {_("cron, sync and providers are nominal")}</span></div>')
     for e in events:
-        when = datetime.fromtimestamp(e["t"], tz()).strftime("%d.%m %H:%M")
+        when = date_fmt(datetime.fromtimestamp(e["t"], tz()), "%d.%m %H:%M")
         rows += (f'<div class="evt"><span class="edot" style="background:{e["color"]}"></span>'
                  f'<span class="ets">{when}</span><span class="etx">{e["html"]}</span></div>')
     return (

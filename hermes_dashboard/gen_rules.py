@@ -26,7 +26,7 @@ from .common import connect_ro, esc, home, num, tz, yaml_get
 from .gen_memory import provider
 from .gen_memory_map import pl
 from .gen_prompt import DEFAULT_PERSONA, HELP, LABEL, newest, split
-from .i18n import _
+from .i18n import _, date_fmt
 
 CHATS = 5                   # so many of the newest chats are looked through for one that loads its files
 CUT = re.compile(r"\n\n\[\.\.\.truncated ([^\n]+?): kept (\d+)\+(\d+) of (\d+) chars\.")
@@ -375,6 +375,6 @@ def card(data: dict | None) -> str:
         notes.append(_("There are no rules of a project (AGENTS.md, CLAUDE.md and the like) in the working folder. That is fine if you did not write any."))
     if provider():
         notes.append(_("Facts of the memory plugin are not here: Hermes adds them to single messages."))
-    when = datetime.fromtimestamp(data["began"], tz()).strftime("%d.%m.%Y %H:%M")
+    when = date_fmt(datetime.fromtimestamp(data["began"], tz()), "%d.%m.%Y %H:%M")
     notes.append(_("Compared with what the model really got in the newest conversation, begun {t}. A conversation keeps the edition it began with. Scheduled jobs and helpers are not looked at: they leave some of the files out on purpose.").format(t=when))
     return head + f'<span class="pill {pill[0]}">{esc(pill[1])}</span></div>{body}<div class="algo" style="margin-top:12px">{" ".join(notes)}</div></div>'

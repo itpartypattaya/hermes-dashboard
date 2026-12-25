@@ -27,7 +27,7 @@ from .common import connect_ro, esc, fmt_tok, home, num, read_text_safe, tz
 from .config import current
 from .gen_memory import provider
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 
 NOT_CHATS = ("cron", "subagent", "tool", "kanban", "oneshot", "curator")   # nobody talks to the agent there
 # 20 000 characters, the most Hermes lets one instruction file take with a small model (CONTEXT_FILE_MAX_CHARS),
@@ -247,7 +247,7 @@ def card(data: dict | None) -> str:
         f'background:var(--{"ink3" if k in own else "brand"})"></span></span><span class="bval">≈{fmt_tok(p["tokens"])}</span></div>'
         for k, p in sorted(parts.items(), key=lambda kv: (kv[0] == "other", -kv[1]["tokens"])) if p["chars"])
     label = str(current().get("sources", {}).get(d["source"], d["source"]))
-    when = datetime.fromtimestamp(d["started"], tz()).strftime("%d.%m.%Y %H:%M")
+    when = date_fmt(datetime.fromtimestamp(d["started"], tz()), "%d.%m.%Y %H:%M")
     intro = _("Before the first word of a message the model gets this, with every request. Taken from the newest conversation: {s}, {t}.").format(s=_(label), t=when)
     body = f'<div style="font-size:12.5px;margin-bottom:12px">{esc(intro)}</div>{bars}{_advice(d, parts)}'
 

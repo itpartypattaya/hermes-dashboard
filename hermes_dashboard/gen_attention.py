@@ -15,7 +15,7 @@ from .common import duration, esc, fmt_age, home, parse_ts, tz
 from .config import current
 from .gen_cron import job_problems, read_jobs, strip_name
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 
 SHOWN = 5
 SKIPPED_SHOWN_S = 3 * 86400      # nothing clears a skipped run, so it leaves by itself
@@ -125,7 +125,7 @@ def items(d: dict) -> list[dict]:
     if empty:
         w = max(empty, key=lambda w: w["reset"] or 0)
         add("quota", AMBER, _("<b>The subscription quota is used up</b> ({w})").format(w=esc(_(w["label"])))
-            + ("; " + _("it resets on <b>{t}</b>").format(t=datetime.fromtimestamp(w["reset"], tz()).strftime("%d.%m %H:%M")) if w["reset"] else ""),
+            + ("; " + _("it resets on <b>{t}</b>").format(t=date_fmt(datetime.fromtimestamp(w["reset"], tz()), "%d.%m %H:%M")) if w["reset"] else ""),
             "cost", "quota", _("subscription quota"))
     ending = [] if empty else [w for w in d["quota"] or [] if w["runs_out"] is not None]
     if ending:
@@ -133,7 +133,7 @@ def items(d: dict) -> list[dict]:
         late = w["runs_out"] <= d["now"]                       # the last reading is up to three hours old
         add("quota", AMBER, _("At its last pace the subscription quota should have run out by now") if late else
             _("At this pace the subscription quota ({w}) runs out on <b>{t}</b>, {b} before it resets").format(
-                w=esc(_(w["label"])), t=datetime.fromtimestamp(w["runs_out"], tz()).strftime("%d.%m %H:%M"), b=duration(w["reset"] - w["runs_out"])),
+                w=esc(_(w["label"])), t=date_fmt(datetime.fromtimestamp(w["runs_out"], tz()), "%d.%m %H:%M"), b=duration(w["reset"] - w["runs_out"])),
             "cost", "quota", _("subscription quota"))
     waiting = gen_approvals.total(d["pending"])
     if waiting:

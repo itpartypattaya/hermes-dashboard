@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from . import gen_usage
 from .common import connect_ro, esc, tz
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 from .strip import day_strip
 
 DAY = 86400
@@ -249,7 +249,7 @@ def collect(now: float | None = None) -> list[dict] | None:
         broken = ((kind in ENVIRONMENT and len(times) >= LOUD_COUNT)
                   or (kind not in OF_THE_REQUEST and len(times) * 2 >= total[tool]))
         out.append({"tool": tool, "kind": kind, "code": code, "count": len(times), "days": days,
-                    "by_day": [(day.strftime("%d.%m"), on.count(day)) for day in dates], "first": min(times), "last": max(times), "calls": total[tool],
+                    "by_day": [(day, on.count(day)) for day in dates], "first": min(times), "last": max(times), "calls": total[tool],
                     "loud": broken and now - max(times) < LOUD_DAYS * DAY})
     return sorted(out, key=lambda r: (-r["count"], -r["last"], r["tool"]))
 
@@ -269,7 +269,7 @@ def line(row: dict) -> str:
 def _by_day(row: dict) -> str:
     """Whether it is over or still going on, at a glance."""
     on = pl(row["days"], _("on {n} day|on {n} days"))
-    return (day_strip([{"n": n, "bad": n, "title": f"{day}: {n}"} for day, n in row["by_day"]], on)
+    return (day_strip([{"n": n, "bad": n, "title": f"{date_fmt(day)}: {n}"} for day, n in row["by_day"]], on)
             + f' <span class="pill {"p-part" if row["loud"] else "p-avail"}">{esc(on)}</span>')
 
 
@@ -291,7 +291,7 @@ def card(rows: list[dict] | None) -> str:
             f'<tr><td title="{esc(r["tool"])}">{esc(gen_usage.pretty_tool(r["tool"]))}</td>'
             f'<td style="text-align:left">{esc(kind_label(r["kind"], r["code"]))}</td>'
             f'<td><b>{r["count"]}</b></td><td>{esc(_share(r["count"], r["calls"]))}</td>'
-            f'<td class="muted">{datetime.fromtimestamp(r["last"], tz()).strftime("%d.%m %H:%M")}</td>'
+            f'<td class="muted">{date_fmt(datetime.fromtimestamp(r["last"], tz()), "%d.%m %H:%M")}</td>'
             f'<td style="white-space:nowrap">{_by_day(r)}</td></tr>'
             for r in rows[:TOP_N])
         if len(rows) > TOP_N:

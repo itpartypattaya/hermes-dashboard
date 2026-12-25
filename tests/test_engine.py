@@ -1241,6 +1241,8 @@ class SettingsTests(unittest.TestCase):
 
     def test_a_hint_shows_the_angle_brackets_it_names(self):
         """"index.<lang>.html" stood on the page as "index..html": the browser took <lang> for a tag."""
+        self.addCleanup(i18n.set_lang, i18n.lang())
+        i18n.set_lang("en")
         settings, st, _home, _cfgp = self._state()
         page = settings.build_page(st, "en", self.HOST)
         hints = [html_lib.unescape(re.sub(r"<[^>]+>", "", h)) for h in re.findall(r'<div class="fhint">(.*?)</div>', page, re.S)]

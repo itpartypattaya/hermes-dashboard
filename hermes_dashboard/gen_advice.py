@@ -14,7 +14,7 @@ from .common import active, esc, fmt_usd, is_free_row, num, primary, primary_id,
 from .gen_cron import read_jobs
 from .gen_skill_use import SMALL
 from .gen_tool_failures import WINDOW_DAYS, kind_label
-from .i18n import _
+from .i18n import _, date_fmt
 
 SHOWN = 3
 HELPER_USD = 1.0            # a month; below this the change is not worth the effort
@@ -98,7 +98,7 @@ def collect(helpers, tools, skills, turns, quota) -> dict:
 
 
 def _moment(ts: float) -> str:
-    return datetime.fromtimestamp(ts, tz()).strftime("%d.%m %H:%M")
+    return date_fmt(datetime.fromtimestamp(ts, tz()), "%d.%m %H:%M")
 
 
 def _tool_action(kind: str) -> str:

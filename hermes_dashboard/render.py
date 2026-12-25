@@ -311,7 +311,7 @@ SCRIPT = r"""
 
 def stale_note(built: str) -> str:
     """Hidden until the script finds that the build has stopped: a file from last week looks as healthy as a new one."""
-    return (f'<div class="stale" id="stale" hidden><b>{esc(_("This page is out of date"))}</b> (<span data-fresh></span>). '
+    return (f'<div class="stale" id="stale" hidden><b>{esc(_("This page is out of date"))}</b>: <span data-fresh></span>' + _(". ")
             + esc(_("The build stopped, so everything below is as of {t}. See the dashboard log and the cron job that builds it.").format(t=built))
             + '</div>')
 

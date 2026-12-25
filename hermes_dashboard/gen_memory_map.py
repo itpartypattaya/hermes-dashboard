@@ -282,7 +282,7 @@ class _Ctx:
             return "—"
         name = _("{d} January|{d} February|{d} March|{d} April|{d} May|{d} June|{d} July|{d} August|{d} September|"
                  "{d} October|{d} November|{d} December").split("|")[day.month - 1].format(d=day.day)
-        return name if day.year == self.year else f"{name} {day.year}"
+        return name if day.year == self.year else _("{date} {year}").format(date=name, year=day.year)
 
     def built(self) -> str:
         made = str(self.snap.get("made") or "")
@@ -715,7 +715,7 @@ def panel_home(c: _Ctx) -> str:
         rows = ""
         for p in c.questions[:ASKED_ON_OVERVIEW]:
             q = question(c, p)
-            quote = " ↔ ".join(re.sub(r"</?a\b[^>]*>", "", text) for _label, text, _meta in q["sides"]) or q["title"]
+            quote = " ↔ ".join("<bdi>" + re.sub(r"</?a\b[^>]*>", "", text) + "</bdi>" for _label, text, _meta in q["sides"]) or q["title"]
             rows += f'<a href="#mmap/pending"><b>{q["kind"]}</b>{quote}</a>'
         if n > ASKED_ON_OVERVIEW:
             rows += f'<a class="mm-more" href="#mmap/pending">{_("All questions")} →</a>'

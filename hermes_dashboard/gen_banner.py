@@ -18,7 +18,7 @@ from datetime import datetime
 from .common import (active, connect_ro, esc, home, is_free_row, is_paid_row, paid_label, parse_ts, primary, primary_id,
                      primary_model, provider_name, read_text_safe, reserves, reserves_stated, src_in, switched, tz, usage_from, yaml_get)
 from .config import Config
-from .i18n import _
+from .i18n import _, date_fmt
 
 
 def _src_in() -> str:
@@ -55,7 +55,7 @@ def _entry_problem(e: dict) -> tuple[str, str, float] | None:
     # reset means "can answer again", not "still out".
     reset, since = when("last_error_reset_at"), when("last_status_at")
     if reset:
-        return (("cooldown", datetime.fromtimestamp(reset, tz()).strftime("%d.%m %H:%M"), reset)
+        return (("cooldown", date_fmt(datetime.fromtimestamp(reset, tz()), "%d.%m %H:%M"), reset)
                 if reset > time.time() else None)
     if since and since + _COOLDOWN_WITHOUT_RESET < time.time():
         return None
@@ -106,7 +106,7 @@ def latest_paid_session():
     row = _latest_row("model, billing_provider, base_url, last_seen, (" + switched() + ") p")
     if not row or not row["p"]:
         return None
-    return paid_label(row["billing_provider"], row["model"], url=row["base_url"]), datetime.fromtimestamp(float(row["last_seen"]), tz()).strftime("%d.%m %H:%M")
+    return paid_label(row["billing_provider"], row["model"], url=row["base_url"]), date_fmt(datetime.fromtimestamp(float(row["last_seen"]), tz()), "%d.%m %H:%M")
 
 
 def _reserve_first() -> dict | None:

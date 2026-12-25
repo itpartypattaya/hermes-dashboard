@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -400,7 +400,7 @@ class CouldNotCheck(ToolCase):
 class ThePage(ToolCase):
     def row(self, **kw):
         return {"tool": "terminal", "kind": "file_not_found", "code": None, "count": 25, "days": 6,
-                "by_day": [("24.12", 5), ("25.12", 20)],
+                "by_day": [(date(2026, 12, 24), 5), (date(2026, 12, 25), 20)],
                 "first": self.now - 7 * DAY, "last": self.now, "calls": 50, "loud": True, **kw}
 
     def test_line(self):

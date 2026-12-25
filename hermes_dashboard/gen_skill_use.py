@@ -25,7 +25,7 @@ from pathlib import Path
 from . import gen_connectors, gen_cron
 from .common import esc, home, jobs_path, num, parse_ts, read_text_safe, tz, yaml_get
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 
 DAY = 86400
 UNUSED_DAYS = 60
@@ -147,7 +147,7 @@ def collect(now: float | None = None) -> dict | None:
 
 
 def _date(t: float) -> str:
-    return datetime.fromtimestamp(t, tz()).strftime("%d.%m.%Y")
+    return date_fmt(datetime.fromtimestamp(t, tz()), "%d.%m.%Y")
 
 
 def card(data: dict | None) -> str:

@@ -1318,7 +1318,7 @@
   "tools": "工具",
   "updated just now": "刚刚更新",
   "updated {t} ago": "{t}前更新",
-  "{free} GB\nfree of {total}": "{free} GB\n可用，共 {total}",
+  "{free} GB\nfree of {total}": "{free} GB\n可用 / {total}",
   "<b>state.db</b> — transcripts of all conversations and token telemetry": "<b>state.db</b>：所有对话的记录和 token 统计",
   "MEMORY.md is switched off in config.yaml": "已在 config.yaml 中关闭 MEMORY.md",
   "The built-in memory files are switched off in config.yaml.": "内置的记忆文件已在 config.yaml 中关闭。",
@@ -1673,5 +1673,6 @@
   "The night left a warning: read the agent's report of that night in the chat.": "那次夜间审查留下了警告：请在聊天中查看智能体当次的报告。",
   "To count them, set their price in providers.prices.": "要计入它们，请在 providers.prices 中设置价格。",
   "does not run": "未运行",
-  "it resets on <b>{t}</b>": "将于 <b>{t}</b> 重置"
+  "it resets on <b>{t}</b>": "将于 <b>{t}</b> 重置",
+  "{date} {year}": "{year} 年 {date}"
 }

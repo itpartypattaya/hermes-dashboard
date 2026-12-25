@@ -199,8 +199,8 @@ class ToolsByDay(ToolCase):
         self.repeat(terminal("x: command not found", 127), times=4, newest=0)
         row, = self.rows()
         self.assertEqual(sum(n for _day, n in row["by_day"]), 4)
-        self.assertEqual(row["by_day"][-1], (datetime.fromtimestamp(self.now, tz()).strftime("%d.%m"), 1))
-        self.assertEqual(row["by_day"][0][0], (datetime.fromtimestamp(self.now, tz()) - timedelta(days=14)).strftime("%d.%m"))
+        self.assertEqual(row["by_day"][-1], (datetime.fromtimestamp(self.now, tz()).date(), 1))
+        self.assertEqual(row["by_day"][0][0], (datetime.fromtimestamp(self.now, tz()) - timedelta(days=14)).date())
         self.assertIn("on 4 days", text(gen_tool_failures.card([row])))
 
 

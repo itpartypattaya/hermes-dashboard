@@ -7,9 +7,11 @@ not only the words of a list.
 from __future__ import annotations
 
 import copy
+import html as html_lib
 import json
 import re
 import sys
+import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -170,6 +172,74 @@ class ChineseLocaleTests(unittest.TestCase):
         self.assertEqual(broken, [])
 
 
+INLINE = re.compile(r"</?(?:b|i|em|code|strong|a|span|small)\b[^>]*>")
+GLUE = re.compile(r"[\u4e00-\u9fff”）][,.;:](?=\s|$|[\u4e00-\u9fff“])|[。，；：！？] (?!·)|[,;:] (?=[\u4e00-\u9fff“])|[\u4e00-\u9fff] ?\(| （")
+DOTTED = re.compile(r"\b[0-3]\d\.(?:0\d|1[0-2])(?:\.20\d\d)?(?= |$|:)")
+
+
+def sentences(html: str) -> list[str]:
+    """The lines a reader sees, whole: a phrase is glued across <b> and <code>."""
+    html = re.sub(r"<(script|style)\b.*?</\1>", "", html, flags=re.S)
+    titles = re.findall(r'(?:title|aria-label)="([^"]*)"', html)
+    return [" ".join(html_lib.unescape(t).split()) for t in re.sub(r"<[^>]+>", "\n", INLINE.sub("", html)).split("\n") + titles if t.strip()]
+
+
+class ChineseTypographyTests(PageCase):
+    """The words were Chinese and what stood between them was not: "3, 辅助请求：12. 长聊天"."""
+    conf = chinese_conf()
+    lang = "zh"
+    own = ("Василиса",)
+
+    def test_the_marks_between_the_words_are_chinese(self):
+        found = [f"{m.group(0)!r} — {t[max(0, m.start() - 30):m.end() + 30]}" for t in sentences(self.page()) for m in GLUE.finditer(t)]
+        self.assertEqual(sorted(set(found)), [])
+
+    def test_the_memory_map_too_but_not_the_words_of_the_owner(self):
+        """A fact is shown as it is kept, and a line to copy into the chat is copied as it is kept."""
+        home, own = mmap.new_home(), "喜欢茶, 咖啡 (不加糖). 很好"
+        self.addCleanup(mmap.tearDownModule)
+        data = mmap.rich_snapshot()
+        data["FACTS"][0]["text"] = own
+        data["ENT"][0]["aliases"] = ["Dima"]
+        i18n.set_lang("zh")
+        html = i18n.punctuate(build.gen_memory_map.view(mmap.cfg_for(home), data))
+        self.assertIn(f">{own}</a>", html)
+        self.assertNotIn(own.replace(", ", "，"), html)
+        found = [t for t in sentences(html) if GLUE.search(t.replace(own, ""))]
+        self.assertEqual(found, [])
+
+    def test_code_settings_and_other_languages_are_left_alone(self):
+        i18n.set_lang("zh")
+        kept = ('<code>键: 值, 二</code>', '<script>var a = {"名": "一, 二"}</script>', '<p class="mm-t">茶, 咖啡</p>',
+                '<section class="view" id="v-cfg"><td>你好, 世界</td></section>', "<p>运行 10:30, 3.5M token</p>", "<li>1. 打开页面</li>")
+        for html in kept:
+            self.assertEqual(i18n.punctuate(html), html)
+        self.assertEqual(i18n.punctuate("<b>不同</b>: 只有 <b>3</b>, 其他 (2 个). 完"), "<b>不同</b>：只有 <b>3</b>，其他（2 个）。完")
+        i18n.set_lang("ru")
+        self.assertEqual(i18n.punctuate("<p>да, 茶, 咖啡</p>"), "<p>да, 茶, 咖啡</p>")
+
+    def test_a_date_is_written_the_way_it_is_read(self):
+        """24.12 reads as a number to a Chinese reader; the pages of one build do not share a format."""
+        self.assertEqual(sorted({t[:60] for t in sentences(self.page()) if DOTTED.search(t)}), [])
+        self.use({**self.conf, "i18n": {"default": "en", "languages": ["en", "zh"]}})
+        self.write("auth.json", json.dumps({"credential_pool": {"openai-codex": [     # resting: its card names the hour it is back
+            {"last_status": "exhausted", "last_error_reset_at": time.time() + DAY}]}}))
+        i18n.set_lang("en")     # as in a process that has just started
+        with mock.patch.object(build, "run_collectors"), mock.patch.object(build.sysinfo, "gateway_state", return_value="active"):
+            build.build_all(self.cfg, None, self.home / "public")
+        pages = [(self.home / "public" / n).read_text(encoding="utf-8") for n in ("index.html", "index.zh.html")]
+        self.assertTrue(any(DOTTED.search(t) for t in sentences(pages[0])), "English keeps day.month")
+        self.assertEqual(sorted({t[:60] for t in sentences(pages[1]) if DOTTED.search(t)}), [])
+
+    def test_the_year_comes_before_the_day(self):
+        self.addCleanup(mmap.tearDownModule)
+        i18n.set_lang("zh")
+        c = build.gen_memory_map._Ctx(mmap.cfg_for(mmap.new_home()), mmap.rich_snapshot())
+        self.assertEqual(c.d("2025-12-20"), "2025 年 12 月 20 日")
+        i18n.set_lang("en")
+        self.assertEqual(c.d("2025-12-20"), "20 December 2025")
+
+
 class ThreeLanguagesTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(i18n.set_lang, "en")
@@ -195,6 +265,12 @@ class ThreeLanguagesTests(unittest.TestCase):
             hrefs = re.findall(r'<a class="lsw[^"]*" data-lang="\w+" href="([^"]+)"', html)
             self.assertEqual(len(hrefs), 3, name)
             self.assertLessEqual(set(hrefs), set(pages), name)
+
+    def test_the_longer_names_of_chinese_mean_chinese(self):
+        """README.zh-CN.md shows the code that people will write; it gave an English page that called itself zh-CN."""
+        for code in ("zh-CN", "zh_CN", "ZH", "zh-Hans"):
+            cfg = config.Config({"i18n": {"default": code, "languages": ["en", code]}})
+            self.assertEqual((cfg.languages, cfg.validate()), (["zh", "en"], []), code)
 
     def test_two_languages_asked_for_stay_two(self):
         cfg = config.Config({"i18n": {"default": "en", "languages": ["en", "ru"]}})

@@ -28,7 +28,7 @@ from .gen_cron_history import never_ran, read_ledger, when
 from .gen_memory import (NAMES, STORE, dream_role, dreaming_home, has_dreaming, holo_stores, is_on, open_store, store_name,
                          provider, provider_name)
 from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, date_fmt
 from .strip import day_strip
 
 DAY = 86400
@@ -397,11 +397,11 @@ def _strip(title: str, days: list, note: str) -> str:
 
 
 def _titled(days: list[dict | None], words: str) -> list[dict | None]:
-    return [d and {"n": d["n"], "title": f'{d["day"]:%d.%m}: ' + pl(d["n"], words)} for d in days]
+    return [d and {"n": d["n"], "title": f'{date_fmt(d["day"])}: ' + pl(d["n"], words)} for d in days]
 
 
 def _date(t: float) -> str:
-    return datetime.fromtimestamp(t, tz()).strftime("%d.%m.%Y")
+    return date_fmt(datetime.fromtimestamp(t, tz()), "%d.%m.%Y")
 
 
 def _holo_card(d: dict, see_map: bool, dream: dict | None) -> str:
@@ -533,8 +533,8 @@ def _dream_card(d: dict, see_map: bool) -> str:
     if any(state for _d, state in nights):
         tally = [f'{label}: {n}' for state, label in names.items() for n in [sum(1 for _d, x in nights if x == state)] if n]
         first = next(day for day, state in nights if state)
-        body += _strip(_("Nights"), [state and {"n": int(state != "quiet"), "bad": int(state in ("failed", "missed")), "title": f"{day:%d.%m}: {names[state]}"} for day, state in nights],
-                       " · ".join(tally) + " · " + _("known since {d}").format(d=f"{first:%d.%m}"))
+        body += _strip(_("Nights"), [state and {"n": int(state != "quiet"), "bad": int(state in ("failed", "missed")), "title": f"{date_fmt(day)}: {names[state]}"} for day, state in nights],
+                       " · ".join(tally) + " · " + _("known since {d}").format(d=date_fmt(first)))
     notes = []
     if d["open"]:
         text = pl(d["open"], _("{n} question about repeated facts waits for your answer|{n} questions about repeated facts wait for your answer"))
