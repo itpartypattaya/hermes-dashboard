@@ -360,7 +360,6 @@
   "STT log pattern": "STT 日志匹配模式",
   "STT · speech · log {s}": "STT · 语音识别 · 日志 {s}",
   "Sat": "周六",
-  "Sat, Sun": "周六、周日",
   "Save budget file": "保存预算文件",
   "Save raw JSON": "保存原始 JSON",
   "Save this section": "保存这个部分",
@@ -1107,7 +1106,6 @@
   "in {n} day|in {n} days": "· {n} 天内",
   "it was due {t}, and Hermes has already removed it": "原定于 {t} 运行，Hermes 已将它移除",
   "the latest was due {t}; Hermes has already removed them": "最近一个原定于 {t} 运行；Hermes 已将它们移除",
-  "memory tool": "记忆工具",
   "model not named": "未注明模型",
   "not described in the settings": "设置中没有描述",
   "model or provider": "模型或服务商",
@@ -1674,5 +1672,12 @@
   "To count them, set their price in providers.prices.": "要计入它们，请在 providers.prices 中设置价格。",
   "does not run": "未运行",
   "it resets on <b>{t}</b>": "将于 <b>{t}</b> 重置",
-  "{date} {year}": "{year} 年 {date}"
+  "{date} {year}": "{year} 年 {date}",
+  "every hour at :{m}": "每小时的第 {m} 分",
+  "memory tools": "记忆工具",
+  "Your own Chrome": "你自己的 Chrome",
+  "The agent works in a browser you gave it: it opens pages, clicks, types and takes screenshots.": "智能体在你提供的浏览器中工作：打开页面、点击、输入、截图。",
+  "The key is there, but the agent uses your own Chrome.": "密钥已配置，但智能体使用的是你自己的 Chrome。",
+  "answered last": "最近一次由它回答",
+  "next in line": "下一个由它回答"
 }

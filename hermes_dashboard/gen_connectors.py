@@ -155,20 +155,40 @@ def build_channels(cfg: Config, y: dict, lang: str) -> list[dict]:
     return cards
 
 
+def _manifest(folder: Path) -> Path | None:
+    return next((folder / n for n in ("plugin.yaml", "plugin.json") if (folder / n).is_file()), None)
+
+
+def _plugin_names(pdir: Path) -> list[str]:
+    """As plugins.enabled spells them: "name", or "category/name" for a folder that only holds plugins (image_gen, stt)."""
+    try:
+        folders = lambda d: sorted(x for x in os.listdir(d) if (d / x).is_dir() and not x.startswith(("_", ".")))  # noqa: E731
+        out = []
+        for n in folders(pdir):
+            inside = [] if _manifest(pdir / n) else [f"{n}/{c}" for c in folders(pdir / n) if _manifest(pdir / n / c)]
+            out += inside or [n]
+        return out
+    except OSError:
+        return []
+
+
 def build_plugins(cfg: Config, y: dict, lang: str) -> list[dict]:
     cards = []
     pl = y.get("plugins") or {}
     enabled = set(pl.get("enabled") or [])
     disabled = set(pl.get("disabled") or [])
     pdir = home() / "plugins"
-    try:
-        names = sorted(d for d in os.listdir(pdir) if (pdir / d).is_dir() and not d.startswith(("_", ".")))
-    except OSError:
-        names = []
-    for n in names:
+    memory = gen_memory.provider()         # switched on by memory.provider, whatever plugins.enabled says
+    for n in _plugin_names(pdir):
         desc, kind = "", ""
-        manifest = pdir / n / "plugin.yaml"
-        if manifest.is_file():
+        manifest = _manifest(pdir / n)
+        if manifest and manifest.suffix == ".json":
+            try:
+                said = json.loads(read_text_safe(manifest, "{}"))
+                desc = re.split(r"(?<=[.!?])\s", str(said.get("description") or "").strip(), 1)[0][:220] if isinstance(said, dict) else ""
+            except ValueError:
+                pass
+        elif manifest:
             try:
                 txt = read_text_safe(manifest)
                 m = re.search(r"^description:\s*(.*)$", txt, re.M)
@@ -187,7 +207,7 @@ def build_plugins(cfg: Config, y: dict, lang: str) -> list[dict]:
                 kind = k.group(1) if k else ""
             except OSError:
                 pass
-        status = "ok" if (n in enabled or (not enabled and n not in disabled)) else "avail"
+        status = "ok" if (n in enabled or (not enabled and n not in disabled) or (memory and n == memory)) else "avail"
         cards.append({"nm": n, "sv": (_("plugin") + (f" · {kind}" if kind else "")), "status": status,
                       "ds": _desc(cfg, f"plugin:{n}", lang, desc or _("Custom plugin in plugins/."))})
     return cards
@@ -248,10 +268,15 @@ def build_web(cfg: Config, y: dict, lang: str) -> list[dict]:
     if sb:
         cards.append({"nm": _("Web search"), "sv": sb, "status": "ok",
                       "ds": _desc(cfg, "web:search", lang, _("web_search / web_extract: internet search and page reading."))})
+    own = bool((y.get("browser") or {}).get("cdp_url")) or "BROWSER_CDP_URL" in keys     # Hermes goes there before any cloud
+    if own:
+        cards.append({"nm": _("Your own Chrome"), "sv": "browser.cdp_url", "status": "ok",
+                      "ds": _desc(cfg, "web:cdp", lang, _("The agent works in a browser you gave it: it opens pages, clicks, types and takes screenshots."))})
     if "BROWSERBASE_API_KEY" in keys:
-        cards.append({"nm": "Browserbase", "sv": _("cloud browser"), "status": "ok",
-                      "ds": _desc(cfg, "web:browserbase", lang, _("Real Chromium in the cloud driven by the agent (navigate/click/type/screenshot → vision)."))})
-    elif (y.get("browser") or {}).get("engine"):
+        cards.append({"nm": "Browserbase", "sv": _("cloud browser"), "status": "avail" if own else "ok",
+                      "ds": _("The key is there, but the agent uses your own Chrome.") if own else
+                      _desc(cfg, "web:browserbase", lang, _("Real Chromium in the cloud driven by the agent (navigate/click/type/screenshot → vision)."))})
+    elif not own and (y.get("browser") or {}).get("engine"):
         cards.append({"nm": _("Browser"), "sv": str((y.get("browser") or {}).get("engine")), "status": "ok",
                       "ds": _desc(cfg, "web:browser", lang, _("Browser tool of Hermes."))})
     return cards
