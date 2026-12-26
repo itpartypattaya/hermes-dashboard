@@ -135,6 +135,31 @@ class ReplacedReserve(PeriodCase):
         for d in PERIODS:
             self.assertEqual(usd(r"(?:real money|incomplete) ≈ \$([\d.]+)", self.page(d)), sums[d])
 
+    def test_the_money_stays_when_no_reserve_is_left(self):
+        """The main model is not on a subscription, and the owner has taken the only reserve out of the chain."""
+        self.config(("xai", "grok-5"))
+        self.built(10)
+        self.config()
+        self.built(2)
+        self.answer("during", 5, "xai", "grok-5", 1.5, calls=3)
+        for billing in ("usage", "free", "local"):
+            with self.subTest(billing):
+                self.use({"providers": {"primary": {**MAIN, "billing": billing, "subscription_usd_month": 0}}})
+                page = self.page()
+                self.assertAlmostEqual(usd(r"Total ≈\$([\d.]+) \d", page), 1.5, msg="the table of models")
+                self.assertAlmostEqual(usd(r"Economics · 30 days \w+ ≈ \$([\d.]+)", page), 1.5, msg="the big number")
+                self.assertAlmostEqual(usd(r"Reserve models ≈\$([\d.]+)", page), 1.5)
+                self.assertRegex(page, r"Main model — \d+ Reserve models — 3 ", "who answered then")
+                self.assertIn("No reserve model is set", page, "and how it is today")
+
+    def test_without_a_reserve_ever_the_card_says_so(self):
+        self.config()
+        self.built(10)
+        self.use({"providers": {"primary": {**MAIN, "billing": "usage", "subscription_usd_month": 0}}})
+        page = self.page()
+        self.assertIn("Reserve models not configured", page)
+        self.assertNotIn("Reserve models —", page)
+
     def test_the_copies_of_the_settings_that_hermes_keeps_are_read(self):
         """hermes_cli/config_backups.py: backups/config/config.yaml.good.<when it was read>, the last five."""
         folder = self.home / "backups" / "config"
