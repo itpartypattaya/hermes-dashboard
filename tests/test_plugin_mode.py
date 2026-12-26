@@ -183,36 +183,114 @@ class TheBuild(Case):
 
     @unittest.skipUnless(shutil.which("node"), "the script of the page needs node to run")
     def test_what_the_page_says_and_whom_it_obeys(self):
-        """The words beside the title and the height of the frame come from the page, the theme and the tab from the plugin only."""
+        """The words beside the title and the height of the frame come from the page, the theme and the tab from the plugin only.
+        The page names a view when a link in it leads there, and never repeats what it was told: the reader may be further by then."""
         stub = """
-const said = [], heard = {}, attributes = {}, opened = [];
+const said = [], heard = {}, attributes = {"data-view": "cost"}, clicked = {};
 const parent = {postMessage: m => said.push(m)};
 const root = {style: {}, setAttribute: (k, v) => attributes[k] = v, getAttribute: k => attributes[k] || null, getBoundingClientRect: () => ({top: 0})};
-const view = {id: "v-cost", classList: {toggle: (c, on) => on && opened.push("cost")}, querySelectorAll: () => []};
+const section = id => { const on = new Set(); return {id, on, classList: {toggle: (c, yes) => yes ? on.add(c) : on.delete(c), contains: c => on.has(c)}, querySelectorAll: () => []}; };
+const views = [section("v-over"), section("v-cost")];
+views[0].on.add("on");
+const link = {dataset: {go: "over", at: "card"}, addEventListener: (n, f) => clicked[n] = f};
+const card = {getBoundingClientRect: () => ({top: 321})};
 const document = {documentElement: root, body: {getBoundingClientRect: () => ({top: 0, height: 1234.2})}, addEventListener() {},
-  getElementById: id => id === "v-cost" ? view : null, querySelector: () => null, querySelectorAll: q => q === ".view" ? [view] : []};
+  getElementById: id => id === "card" ? card : views.find(v => v.id === id) || null, querySelector: () => null,
+  querySelectorAll: q => q === ".view" ? views : q === "a[data-go]" ? [link] : []};
 class ResizeObserver { constructor(f) { this.f = f; } observe() { this.f(); } }
 const addEventListener = (name, f) => heard[name] = f, matchMedia = () => ({matches: false}), location = {hash: ""}, history = {replaceState() {}};
 const setInterval = () => 0;
 var window = globalThis;
 new Function("parent", "document", "ResizeObserver", "addEventListener", "matchMedia", "location", "history", "setInterval", CODE)(
   parent, document, ResizeObserver, addEventListener, matchMedia, location, history, setInterval);
+const open = () => views.filter(v => v.on.has("on")).map(v => v.id).join();
+const steps = [open()];
 heard.message({source: {}, data: {type: "hd-theme", theme: "light"}});
-heard.message({source: {}, data: {type: "hd-view", view: "cost"}});
-const strangers = [attributes["data-theme"] || "", opened.length];
+heard.message({source: {}, data: {type: "hd-view", view: "over"}});
+steps.push(attributes["data-theme"] || "", open());
 heard.message({source: parent, data: {type: "hd-theme", theme: "dark"}});
+heard.message({source: parent, data: {type: "hd-view", view: "over"}});
+steps.push(attributes["data-theme"], open());
 heard.message({source: parent, data: {type: "hd-view", view: "gone"}});
 heard.message({source: parent, data: {type: "hd-view", view: "cost"}});
-console.log(JSON.stringify({said: Object.assign({}, ...said), strangers, theme: attributes["data-theme"], opened}));
+steps.push(open());
+const before = Object.assign({}, ...said), named = said.filter(m => "view" in m).length;
+clicked.click({preventDefault() {}});
+console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open()}));
 """
         for name, html in self.build().items():
             code = re.search(r"<script nonce[^>]*>(.*?)</script>", html, re.S).group(1)
             ran = subprocess.run(["node", "-e", stub.replace("CODE", json.dumps(code))], capture_output=True, text=True, encoding="utf-8", timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
             got = json.loads(ran.stdout)
-            self.assertEqual(got["said"]["fresh"], {"ru": "обновлено только что", "zh": "刚刚更新"}.get(name.split(".")[1], "updated just now"), name)
-            self.assertEqual((got["said"]["height"], got["said"]["view"], len(got["said"]["tabs"])), (1235, "cost", 5), name)
-            self.assertEqual((got["strangers"], got["theme"], got["opened"]), (["", 0], "dark", ["cost"]), name)
+            self.assertEqual(got["before"]["fresh"], {"ru": "обновлено только что", "zh": "刚刚更新"}.get(name.split(".")[1], "updated just now"), name)
+            self.assertEqual((got["before"]["height"], len(got["before"]["tabs"])), (1235, 5), name)
+            self.assertEqual(got["steps"], ["v-cost", "", "v-cost", "dark", "v-over", "v-cost"], name)
+            self.assertEqual(got["named"], 0, f"{name}: an echo takes the reader back to a tab already left")
+            self.assertEqual(got["link"], {"type": "hd-page", "view": "over", "at": 321, "height": 1235}, name)
+            self.assertEqual(got["after"], "v-over", name)
+
+    def plugin(self, scenario: str):
+        """plugin.js itself, with the clicks, the answers of the backend and the messages of the page in the order of the scenario."""
+        ran = subprocess.run(["node", str(ROOT / "tests" / "plugin_stand.mjs"), str(ROOT / "plugin" / "desktop" / "plugin.js")], input=scenario,
+                             capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
+        return json.loads(ran.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_the_tab_and_the_page_under_it_agree_after_quick_clicks(self):
+        """To the map and on to the cost before the map has come: the document stays the one it was, and has to be told."""
+        tab, same, view = self.plugin("""
+            const before = ui.document();
+            ui.click('connectors'); ui.click('cost');
+            await ui.answer('/page/index', index);
+            return [ui.tab(), ui.document() === before, ui.view()];""")
+        self.assertEqual((tab, same, view), ("cost", True, "cost"))
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_tab_chosen_while_the_page_loads_is_opened_when_it_has(self):
+        """A document that is still loading hears nothing."""
+        self.assertEqual(self.plugin("""
+            ui.click('connectors'); await ui.answer('/page/connectors', map);
+            ui.click('over'); await ui.answer('/page/index', {...index, html: '<html>new</html>'});
+            ui.click('cost');
+            const told = ui.forget();
+            ui.loaded();
+            return [told, ui.tab(), ui.view()];"""), ["cost", "cost", "cost"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_link_in_the_page_moves_the_tab_and_the_scrollbar(self):
+        got = self.plugin("""
+            const steps = [];
+            ui.say({view: 'cost', at: 900, height: 4000}); steps.push(ui.tab(), ui.scrolled());
+            ui.say({page: 'connectors', view: ''}); await ui.answer('/page/connectors', map); steps.push(ui.tab(), ui.document() !== '');
+            ui.say({page: 'index', view: 'cost'}); steps.push(ui.tab());
+            ui.say({page: 'index', view: ''}); steps.push(ui.tab());
+            return steps;""")
+        self.assertEqual(got, ["cost", 884, "connectors", True, "cost", "over"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_message_that_makes_no_sense_changes_nothing(self):
+        """The frame is foreign content for Hermes: an odd message may not take the page of the plugin down."""
+        self.assertEqual(self.plugin("""
+            const odd = {toString: null};
+            ui.click('cost');
+            for (const one of [{tabs: [[odd, 'x']]}, {tabs: [['x', odd]]}, {view: odd}, {view: ['over']}, {page: 'index', view: odd}, {page: odd}, {at: null}, {at: []}, {at: odd},
+                               {height: odd}, {height: '9'}, {height: Infinity}, {fresh: odd}]) ui.say(one);
+            await ui.answer('/page/index', {...index, html: '<html>new</html>'});
+            return [ui.tab(), ui.scrolled(), ui.panel().style.height];"""), ["cost", 0, "60vh"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_very_long_page_is_shown_to_its_end(self):
+        """The page has no scrollbar of its own: what is below the edge of the frame cannot be reached."""
+        self.assertEqual(self.plugin("ui.say({height: 250000}); return ui.panel().style.height;"), 250000)
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_screen_reader_finds_the_page_of_a_tab(self):
+        panel, tabs = self.plugin("ui.click('cost'); return [ui.panel(), ui.triggers()];")
+        self.assertEqual(panel["role"], "tabpanel")
+        self.assertEqual([tab["aria-controls"] for tab in tabs], [panel["id"]] * 3)
+        self.assertEqual([tab["value"] for tab in tabs if tab["id"] == panel["aria-labelledby"]], ["cost"])
 
     def test_what_a_view_is_about_stays(self):
         """Only the title moved out: where the numbers come from is still said."""
@@ -227,7 +305,9 @@ console.log(JSON.stringify({said: Object.assign({}, ...said), strangers, theme: 
             html = (out / name).read_text(encoding="utf-8")
             for own in ('class="rail"', 'class="segs"', "<h1", 'class="hasrail"', 'class="kick"'):
                 self.assertIn(own, html, name)
-            self.assertNotIn("The page inside Hermes", html, name)
+            for rule in (ROOT / "assets" / "embedded.css").read_text(encoding="utf-8").splitlines():
+                if rule.startswith("html["):
+                    self.assertNotIn(rule, html, name)
             self.assertNotIn("hd-page", html, name)
 
     def test_a_separate_installation_keeps_its_switches(self):

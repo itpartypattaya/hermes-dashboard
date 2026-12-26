@@ -1,8 +1,8 @@
 /* The Agent pages in Hermes Desktop and in the Webapp. The page is a finished document from the backend of this
  * plugin (dashboard/plugin_api.py), shown in the frame Hermes has for foreign content: no origin, no storage, no
  * access to the app. The title, the tabs and the scrolling are of Hermes; the frame is see-through and as tall as its
- * page. The two talk by messages: the frame says which tabs there are, which is open and how tall it is, and is told
- * the theme and the tab to open. See FRAME_JS in hermes_dashboard/render.py. */
+ * page. The two talk by messages: the frame says which tabs there are, how tall it is and where a link in it leads, and
+ * is told the theme and the tab to open. See FRAME_JS in hermes_dashboard/render.py. */
 import {
   Button, ErrorState, ROUTES_AREA, SIDEBAR_NAV_AREA, SandboxedFrame, StatusDot, Tabs, TabsList, TabsTrigger, useGatewayActivationEpoch, useI18n, usePluginI18n, useTheme
 } from '@hermes/plugin-sdk'
@@ -14,7 +14,7 @@ const PATH = '/agent-pages'
 const POLL_MS = 2000
 const LONGEST = 2 * 1024 * 1024    // the longest address Chromium opens; past it the frame stays blank and says nothing
 const GIVE_UP = 5       // answers in a row that are errors: the plugin was switched off, the login has ended
-const TALLEST = 100000
+const PANEL = ID + '-panel'
 
 // The look of the pages of Hermes itself. Sizes and faces only the redesigned interface has fall back to plain ones.
 const COLUMN = { boxSizing: 'content-box', margin: '0 auto', maxWidth: 'var(--portal-column-page, 72rem)', padding: '0 clamp(1rem, 4vw, 2.5rem)' }
@@ -29,7 +29,10 @@ const LIST = {
   background: 'none', borderBottom: '1px solid var(--ui-stroke-tertiary)', borderRadius: 0, display: 'flex', gap: '1.5rem', height: 'auto', justifyContent: 'flex-start',
   overflowX: 'auto', overflowY: 'hidden', padding: 0, scrollbarWidth: 'none'
 }
+// The classes of a plugin have no rules in the style sheet of Hermes, so the pill of a chosen tab goes by its variables. The
+// ring of the keyboard is a shadow too: it stays, drawn inwards, because the list cuts off what is outside of it.
 const tabStyle = on => ({
+  '--tw-ring-inset': 'inset', '--tw-shadow': '0 0 #0000', background: 'transparent',
   borderBottom: `2px solid ${on ? 'var(--ui-text-primary)' : 'transparent'}`, borderRadius: 0, color: on ? 'var(--ui-text-primary)' : 'var(--ui-text-secondary)',
   flex: 'none', fontWeight: on ? 500 : 400, height: '3rem', padding: 0
 })
@@ -52,6 +55,7 @@ const STRINGS = {
   }
 }
 
+const isKey = said => typeof said === 'string' && /^\w+$/.test(said)
 const message = error => String(error?.message || error)
 
 /** The theme and the view go into the document itself: a frame without an origin remembers neither. */
@@ -86,7 +90,7 @@ function Pages({ ctx }) {
   const scroller = useRef(null)
   const box = useRef(null)
   const bar = useRef(null)
-  const view = useRef('')
+  const view = useRef('over')
   const theme = useRef(renderedMode)
   const tried = useRef(false)
   theme.current = renderedMode
@@ -147,26 +151,29 @@ function Pages({ ctx }) {
     const hear = event => {
       const said = event.data
       if (!frame.current || event.source !== frame.current.contentWindow || said?.type !== 'hd-page') return
-      if (Array.isArray(said.tabs)) {
-        const tabs = said.tabs.filter(one => Array.isArray(one) && /^\w+$/.test(one[0])).map(one => [one[0], String(one[1])])
-        setHead(old => ({ ...old, tabs, about: String(said.about || ''), ok: said.ok === true }))
+      if (Array.isArray(said.tabs) && said.tabs.every(one => Array.isArray(one) && isKey(one[0]) && typeof one[1] === 'string')) {
+        setHead(old => ({ ...old, tabs: said.tabs, about: typeof said.about === 'string' ? said.about : '', ok: said.ok === true }))
       }
       if (typeof said.fresh === 'string') setHead(old => ({ ...old, fresh: said.fresh }))
-      if (said.height > 0) setHeight(Math.min(said.height, TALLEST))
+      if (Number.isFinite(said.height) && said.height > 0) setHeight(said.height)
       if (said.page === 'connectors') setTab('connectors')
-      else if (said.page === 'index' || /^\w+$/.test(said.view || '')) {
+      else if (isKey(said.view) || (said.page === 'index' && !said.view)) {
         view.current = said.view || 'over'
         setTab(view.current)
       }
-      if (said.at >= 0) setJump({ at: said.at })
+      if (Number.isFinite(said.at)) setJump({ at: said.at })
     }
     window.addEventListener('message', hear)
     return () => window.removeEventListener('message', hear)
   }, [])
 
-  // Also when the document has loaded: the theme may have changed while it did.
-  const tellTheme = () => frame.current?.contentWindow?.postMessage({ type: 'hd-theme', theme: theme.current }, '*')
-  useEffect(() => { tellTheme() }, [renderedMode])
+  // Also when the document has loaded: while it did it heard nothing. The map has no views, and does nothing about one.
+  const tell = () => {
+    const guest = frame.current?.contentWindow
+    guest?.postMessage({ type: 'hd-theme', theme: theme.current }, '*')
+    guest?.postMessage({ type: 'hd-view', view: view.current }, '*')
+  }
+  useEffect(tell, [renderedMode, tab])
 
   // Only Hermes can scroll to a card in the frame: the page in it has no scrollbar, and may not move the one around it.
   useLayoutEffect(() => {
@@ -176,10 +183,7 @@ function Pages({ ctx }) {
   }, [jump])
 
   const open = key => {
-    if (key !== 'connectors') {
-      view.current = key
-      if (page === 'index') frame.current?.contentWindow?.postMessage({ type: 'hd-view', view: key }, '*')
-    }
+    if (key !== 'connectors') view.current = key
     setTab(key)
     // The next tab starts at its top. The title that was scrolled away stays away.
     const edge = bar.current.parentElement.offsetTop
@@ -216,12 +220,11 @@ function Pages({ ctx }) {
     jsxs('div', { style: { marginTop: '0.75rem' }, children: [
       jsx('div', { ref: bar, style: pinned ? PINNED : BAR, children: head.tabs.length ? jsx(Tabs, { onValueChange: open, value: tab, children:
         jsx(TabsList, { style: LIST, children: head.tabs.map(([key, label]) => jsx(TabsTrigger, {
-          // the pill of a chosen tab goes, the ring of the keyboard stays: it is a shadow too
-          className: 'data-[state=active]:bg-transparent data-[state=active]:shadow-none', style: tabStyle(key === tab), value: key, children: label
+          'aria-controls': PANEL, id: `${ID}-tab-${key}`, style: tabStyle(key === tab), value: key, children: label
         }, key)) }) }) : null }),
       // light in every theme, as the page in it says (assets/embedded.css): a frame of another scheme is not see-through
-      src && !large ? jsx('div', { ref: box, style: { colorScheme: 'light', height: height || '60vh' }, children:
-        jsx(SandboxedFrame, { src, title: head.tabs.find(([key]) => key === tab)?.[1] || t('title'), ref: frame, onLoad: tellTheme }) }) : null
+      src && !large ? jsx('div', { 'aria-labelledby': `${ID}-tab-${tab}`, id: PANEL, ref: box, role: 'tabpanel', style: { colorScheme: 'light', height: height || '60vh' }, children:
+        jsx(SandboxedFrame, { src, title: head.tabs.find(([key]) => key === tab)?.[1] || t('title'), ref: frame, onLoad: tell }) }) : null
     ] })
   ] }) })
 }

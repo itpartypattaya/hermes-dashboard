@@ -1,0 +1,92 @@
+/* The page of the plugin without Hermes and without a browser: plugin/desktop/plugin.js as it is, on a React small enough
+ * to read (state, refs, effects after each render). It answers the questions of a test on standard output.
+ *   node plugin_stand.mjs plugin.js < scenario.js     the scenario is the body of an async function with `ui` */
+import fs from 'node:fs'
+
+const SDK = ['Button', 'ErrorState', 'ROUTES_AREA', 'SIDEBAR_NAV_AREA', 'SandboxedFrame', 'StatusDot', 'Tabs', 'TabsList', 'TabsTrigger']
+const cells = []
+let at = 0, dirty = false, effects = [], tree = null
+
+const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]))
+const cell = make => { const i = at++; return cells[i] || (cells[i] = make()) }
+const useState = first => {
+  const c = cell(() => {
+    const own = { value: typeof first === 'function' ? first() : first }
+    own.set = next => {
+      const value = typeof next === 'function' ? next(own.value) : next
+      if (!Object.is(value, own.value)) { own.value = value; dirty = true }
+    }
+    return own
+  })
+  return [c.value, c.set]
+}
+const useRef = first => cell(() => ({ current: first }))
+const useMemo = (make, deps) => { const c = cell(() => ({})); if (!same(c.deps, deps)) { c.deps = deps; c.value = make() } return c.value }
+const useCallback = (f, deps) => useMemo(() => f, deps)
+const useEffect = (run, deps) => { const c = cell(() => ({})); if (!same(c.deps, deps)) effects.push(() => { c.stop?.(); c.deps = deps; c.stop = run() }) }
+
+const jsx = (type, props, key) => ({ type, props: props || {}, key })
+const listeners = new Set()
+const given = {
+  ...Object.fromEntries(SDK.map(name => [name, name])),
+  useGatewayActivationEpoch: () => 0, useI18n: () => ({ locale: 'en' }), usePluginI18n: () => key => key, useTheme: () => ({ renderedMode: 'light' }),
+  useCallback, useEffect, useLayoutEffect: useEffect, useMemo, useRef, useState, jsx, jsxs: jsx,
+  window: { addEventListener: (_name, f) => listeners.add(f), removeEventListener: (_name, f) => listeners.delete(f) }
+}
+const code = fs.readFileSync(process.argv[2], 'utf8').replace(/^import \{[^}]*\} from '[^']+'$/gm, '').replace('export default', 'return')
+const plugin = new Function(...Object.keys(given), code)(...Object.values(given))
+
+const asked = [], told = [], elements = new Map()
+let Pages = null
+const ctx = {
+  i18n: { register() {}, t: key => key },
+  rest: path => new Promise(done => asked.push({ path, done })),
+  registerMany: list => { const outer = list[0].render(); Pages = outer.type(outer.props) }
+}
+plugin.register(ctx)
+
+const all = (node, wanted, out = []) => {
+  if (Array.isArray(node)) node.forEach(one => all(one, wanted, out))
+  else if (node?.props) { if (wanted(node)) out.push(node); all(node.props.children, wanted, out) }
+  return out
+}
+const find = type => all(tree, node => node.type === type)
+const guest = { postMessage: message => told.push(message) }
+const element = () => ({ contentWindow: guest, getBoundingClientRect: () => ({ top: 0 }), offsetHeight: 0, offsetTop: 0, parentElement: { offsetTop: 0 }, scrollTop: 0 })
+const render = () => {
+  do {
+    dirty = false
+    at = 0
+    tree = Pages.type(Pages.props)
+    for (const node of all(tree, one => one.props.ref)) {
+      if (!elements.has(node.props.ref)) elements.set(node.props.ref, element())
+      node.props.ref.current = elements.get(node.props.ref)
+    }
+    const now = effects
+    effects = []
+    now.forEach(run => run())
+  } while (dirty)
+}
+
+const ui = {
+  /** The backend answers the last question for this path. */
+  answer: async (path, got) => { asked.findLast(one => one.path.startsWith(path)).done(got); await new Promise(done => setTimeout(done)); render() },
+  /** The page in the frame says something. */
+  say: message => { [...listeners].forEach(hear => hear({ source: guest, data: { type: 'hd-page', ...message } })); render() },
+  loaded: () => { find('SandboxedFrame')[0].props.onLoad(); render() },
+  click: key => { find('Tabs')[0].props.onValueChange(key); render() },
+  tab: () => find('Tabs')[0].props.value,
+  document: () => find('SandboxedFrame')[0].props.src,
+  view: () => told.filter(one => one.type === 'hd-view').at(-1)?.view,       // the last one the page was told to open
+  /** What it was told so far, and from here on only what comes next: a document that is replaced takes it along. */
+  forget: () => { const last = ui.view(); told.length = 0; return last },
+  triggers: () => find('TabsTrigger').map(one => one.props),
+  panel: () => all(tree, one => one.props.children?.type === 'SandboxedFrame')[0].props,
+  scrolled: () => tree.props.ref.current.scrollTop
+}
+render()
+const index = { html: '<html>index</html>', built_at: 1 }, map = { html: '<html>map</html>', built_at: 1 }
+await ui.answer('/page/index', index)
+ui.say({ tabs: [['over', 'Overview'], ['cost', 'Cost'], ['connectors', 'Map']] })
+const scenario = new (async () => {}).constructor('ui', 'index', 'map', fs.readFileSync(0, 'utf8'))
+console.log(JSON.stringify(await scenario(ui, index, map)))

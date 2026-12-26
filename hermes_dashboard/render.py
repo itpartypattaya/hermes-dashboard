@@ -300,7 +300,6 @@ SCRIPT = r"""
     views.forEach(function(v){ v.classList.toggle("on", v.id === "v-" + key); });
     buttons.forEach(function(b){ b.classList.toggle("on", b.dataset.v === key); });
     replay(document.getElementById("v-" + key));
-    if(window.hdFrame) hdFrame.shown(key);
     try{ history.replaceState(null, "", "#" + key); }catch(e){}
   }
   buttons.forEach(function(b){
@@ -318,21 +317,21 @@ SCRIPT = r"""
       e.preventDefault();
       show(a.dataset.go);
       var at = document.getElementById(a.dataset.at);
-      if(window.hdFrame) hdFrame.at(at || document.body);
+      if(window.hdFrame) hdFrame.went(a.dataset.go, at || document.body);
       else if(at) at.scrollIntoView({block:"start", behavior:"instant"}); else scrollTo(0, 0);
     });
   });
   var h = (location.hash || "").replace("#","") || document.documentElement.getAttribute("data-view");
   if(h && document.getElementById("v-" + h)) show(h);
-  if(window.hdFrame) hdFrame.show = function(key){ if(document.getElementById("v-" + key)) show(key); };
+  if(window.hdFrame) hdFrame.show = function(key){ var v = document.getElementById("v-" + key); if(v && !v.classList.contains("on")) show(key); };
   replay(document.querySelector(".view.on"));
 })();
 """
 
 
 # Inside Hermes the page has no address, no menu and no scrollbar of its own. It tells the plugin around the frame which tabs
-# there are, which one is open, how tall it is and where a link leads, and asks for the other page; it is told the theme and
-# the tab to open. See plugin/desktop/plugin.js.
+# there are, how tall it is and where a link in it leads; it is told the theme and the tab to open. It does not repeat what it
+# was told: by then the reader may have chosen another tab. See plugin/desktop/plugin.js.
 FRAME_JS = r"""
 (function(){
   var page = __PAGE__;
@@ -340,8 +339,7 @@ FRAME_JS = r"""
   function tell(m){ m.type = "hd-page"; parent.postMessage(m, "*"); }
   function height(){ return Math.ceil(document.body.getBoundingClientRect().height); }
   window.hdFrame = {
-    shown: function(key){ tell({view: key}); },
-    at: function(el){ tell({at: Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top), height: height()}); },
+    went: function(key, el){ tell({view: key, at: Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top), height: height()}); },
     fresh: function(words){ tell({fresh: words}); }
   };
   tell(page);
