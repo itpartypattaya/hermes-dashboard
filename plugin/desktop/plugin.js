@@ -58,9 +58,11 @@ const STRINGS = {
 const isKey = said => typeof said === 'string' && /^\w+$/.test(said)
 const message = error => String(error?.message || error)
 
-/** The theme and the view go into the document itself: a frame without an origin remembers neither. */
-function dataUrl(html, theme, view) {
-  const attributes = ` data-theme="${theme === 'dark' ? 'dark' : 'light'}"` + (/^[\w-]+$/.test(view) ? ` data-view="${view}"` : '')
+const isPeriod = said => typeof said === 'string' && /^(7|30|0)$/.test(said)
+
+/** The theme, the view and the period go into the document itself: a frame without an origin remembers none of them. */
+function dataUrl(html, theme, view, period) {
+  const attributes = ` data-theme="${theme === 'dark' ? 'dark' : 'light'}"` + (/^[\w-]+$/.test(view) ? ` data-view="${view}"` : '') + (isPeriod(period) ? ` data-period="${period}"` : '')
   const bytes = new TextEncoder().encode(html.replace('<html', () => '<html' + attributes))
   let text = ''
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
@@ -92,6 +94,7 @@ function Pages({ ctx }) {
   const bar = useRef(null)
   const view = useRef('over')
   const theme = useRef(renderedMode)
+  const period = useRef(ctx.storage?.get('period', ''))
   const tried = useRef(false)
   theme.current = renderedMode
 
@@ -156,12 +159,17 @@ function Pages({ ctx }) {
         setHead(old => ({ ...old, tabs, about: typeof said.about === 'string' ? said.about : '', ok: said.ok === true }))
       }
       if (typeof said.fresh === 'string') setHead(old => ({ ...old, fresh: said.fresh }))
+      if (isPeriod(said.period)) {
+        period.current = said.period
+        ctx.storage?.set('period', said.period)
+      }
       if (Number.isFinite(said.height) && said.height > 0) setHeight(said.height)
       if (said.page === 'connectors') setTab('connectors')
       else if (isKey(said.view) || (said.page === 'index' && said.view === '')) {
         view.current = said.view || 'over'
         setTab(view.current)
       }
+      if (Number.isFinite(said.shift)) setJump({ shift: said.shift })     // the page changed above what the reader pressed
       if (Number.isFinite(said.at) && said.at >= 0) setJump({ at: said.at })
     }
     window.addEventListener('message', hear)
@@ -179,6 +187,7 @@ function Pages({ ctx }) {
   // Only Hermes can scroll to a card in the frame: the page in it has no scrollbar, and may not move the one around it.
   useLayoutEffect(() => {
     if (!jump || !scroller.current || !box.current) return
+    if (jump.shift !== undefined) { scroller.current.scrollTop += jump.shift; return }
     const top = box.current.getBoundingClientRect().top - scroller.current.getBoundingClientRect().top + scroller.current.scrollTop
     scroller.current.scrollTop = top + jump.at - bar.current.offsetHeight - 16
   }, [jump])
@@ -192,7 +201,7 @@ function Pages({ ctx }) {
   }
 
   const html = state?.html || ''
-  const src = useMemo(() => (html ? dataUrl(html, theme.current, view.current) : ''), [html])
+  const src = useMemo(() => (html ? dataUrl(html, theme.current, view.current, period.current) : ''), [html])
 
   if (problem && !html) {
     // 404 and 409: the backend of this agent has no such plugin, or it is off there

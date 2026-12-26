@@ -4,7 +4,7 @@ A page inside Hermes Desktop and the Webapp that shows how your agent is doing: 
 quota, what it remembers, what failed, and what to change. Read-only: it changes nothing in Hermes.
 
 - **Overview**: what needs attention, the state of the gateway and of the machine, the model chain
-- **Cost**: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
+- **Cost**: for 7 days, 30 days or all time: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
 - **Memory**: how full the notes are, what the memory did, the rules the agent is given, and, with the Holographic memory
   plugin, a map of the facts themselves: what the agent remembers, who said it, what argues with what
 - **Automation**: every cron job, when it runs and what it costs
@@ -61,7 +61,8 @@ process of its own, usually for less than a minute and for ten at most, and goes
 
 **Reads**, in the home of the agent you are looking at: `state.db`, `cron/` (jobs and the ledger of runs), `config.yaml`,
 `SOUL.md`, `memories/`, the databases of the memory plugins and what a nightly memory review left in `cache/`, `skills/`,
-`plugins/`, `pending/`, `logs/` and `.gitignore`. Outside it: the rule files Hermes itself would load in the working folder
+`plugins/`, `pending/`, `logs/` and `.gitignore`. Of the copies of `config.yaml` in `backups/config/` only the
+chain of the reserve models is read. Outside it: the rule files Hermes itself would load in the working folder
 of the agent and above it (`.hermes.md`, `HERMES.md`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/`), and `/proc`
 (load, memory, uptime). It never opens `.env` or `auth.json`.
 
@@ -93,15 +94,19 @@ from Anthropic, the build gets that key in its environment and a second Python p
 real bill.
 
 **Keeps**, all in `plugin-data/hermes-agent-dashboard/` in the home of the agent: the pages, the log of the last build
-(`build.log`), daily totals and quota readings (`cache/`), and the plan, limits and state of the keys as Hermes tells them, without
+(`build.log`), daily totals and quota readings (`cache/`), the counters of every conversation
+(`cache/dashboard-usage.db`: model, tokens, money, the name of the chat, the names of the tools, no text), and the plan, limits and state of the keys as Hermes tells them, without
 the keys and their names. The pages hold names of chats and jobs and, with the map, facts from the memory, so on Linux and macOS the folder is closed to other users of the machine.
+
+A conversation you delete in Hermes keeps its tokens and money on the Cost tab, and with them the name of its chat. To forget it
+here as well, delete `cache/dashboard-usage.db`: the next build starts it anew from what Hermes still has.
 
 **The page** is shown in the sandboxed frame of Hermes. Its policy lets it load nothing from the network, send no
 request, and run no script but its own.
 
 ## Settings
 
-None are needed. To name the agent, set a subscription price or another time zone, put a `dashboard.json` into the data folder;
+None are needed. To name the agent, set a subscription price, the day the subscription began or another time zone, put a `dashboard.json` into the data folder;
 the fields are described in the [documentation of the dashboard](https://github.com/itpartypattaya/hermes-agent-dashboard#configuration--dashboardjson).
 
 ## What is not here

@@ -123,7 +123,7 @@ class MoneyTests(HomeCase):
                    cost_status="estimated")
         self.usage("job", calls=50, input_tokens=500_000, cost_status="included")
         usage, analytics = gen_usage.build()
-        self.assertIn("Input · 7d 500K", text(usage))
+        self.assertIn("7 days Input 500K", text(usage))
         self.assertIn("Paid fallback — 1", text(analytics))
         self.assertEqual(build.collect_kpis(self.cfg)["TOK7_IN"], 510_000)
 
@@ -219,9 +219,9 @@ class MoneyTests(HomeCase):
         self.session("r", calls=1, input_tokens=1_000_000, output_tokens=500_000, reasoning_tokens=300_000)
         self.usage("r", input_tokens=1_000_000, output_tokens=500_000, reasoning_tokens=300_000)
         usage, analytics = gen_usage.build()
-        self.assertIn("Processed · 30d 1.5M", text(usage))
+        self.assertIn("Processed 1.5M", text(usage))
         self.assertIn("Covered by subscription ≈$6.00", text(analytics))
-        self.assertIn("Total with cache · 30d 1.5M", text(analytics))
+        self.assertIn("Total with cache 1.5M", text(analytics))
         self.assertNotIn("1.8M", text(usage + analytics))
 
 

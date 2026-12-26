@@ -343,7 +343,7 @@ class MatrixTests(SetupCase):
         self.tables()
         self.cost()
         self.assertNotIn("Total", self.models)
-        self.assertIn("No model was asked anything in the last 30 days.", self.models)
+        self.assertIn("No model was asked anything in this period.", self.models)
         self.assertIn("no answers yet", self.usage)
         self.assertIn("set providers.primary.id", self.usage)
         self.page()
@@ -608,7 +608,7 @@ class PriceSettingTests(SetupCase):
         self.answer("openai-codex", "gpt-5.6-terra", 0.0, "included", calls=3)
         self.conf({"id": "minimax", "per_month": 20}, {"id": "deepseek", "in_per_m": 5})
         self.cost()
-        self.assertRegex(self.analytics, r"Economics · 30 days real money ≈ \$20\.00 .*Other subscriptions: \$20 a month\.")
+        self.assertRegex(self.analytics, r"Economics · 30 days real money ≈ \$20\.00 .*Total over 30 days ≈\$20\.00: other subscriptions \$20\.")
         self.assertRegex(self.models, r"Total ≈\$0\.00 3 ")
         self.assertNotRegex(self.usage + self.models, "(?i)minimax|deepseek")
 
@@ -659,7 +659,7 @@ class DoubtfulNumbersTests(SetupCase):
             self.use(conf)
             self.cost()
             self.assertIn("Main model — Reserve models", self.analytics)
-            self.assertIn("The main model has not answered in these 30 days.", self.analytics)
+            self.assertIn("The main model has not answered in this period.", self.analytics)
             self.assertNotIn("costs nothing", self.analytics)
 
     def test_an_unknown_price_beside_a_subscription(self):

@@ -40,7 +40,9 @@ const plugin = new Function(...Object.keys(given), code)(...Object.values(given)
 
 const asked = [], told = [], elements = new Map()
 let Pages = null
+const kept = {}
 const ctx = {
+  storage: { get: (key, fallback) => key in kept ? kept[key] : fallback, set: (key, value) => { kept[key] = value } },
   i18n: { register() {}, t: key => key },
   rest: path => new Promise(done => asked.push({ path, done })),
   registerMany: list => { const outer = list[0].render(); Pages = outer.type(outer.props) }
@@ -86,6 +88,8 @@ const ui = {
   document: () => find('SandboxedFrame')[0].props.src,
   html: () => atob(ui.document().split(',')[1]).replace(/<html[^>]*>/, '<html>'),       // without the theme and the view the plugin put in
   line: () => all(tree, one => one.props.role === 'status')[0].props.children[1].props.children,
+  period: () => /^<html[^>]* data-period="(\d+)"/.exec(atob(ui.document().split(',')[1]))?.[1] ?? null,      // the one the document was opened with
+  kept: () => kept,
   view: () => told.filter(one => one.type === 'hd-view').at(-1)?.view,       // the last one the page was told to open
   /** What it was told so far, and from here on only what comes next: a document that is replaced takes it along. */
   forget: () => { const last = ui.view(); told.length = 0; return last },

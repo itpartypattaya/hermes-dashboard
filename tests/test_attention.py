@@ -561,7 +561,7 @@ class ModelSpendTests(HomeCase):
                 cond = gen_models.provider_cond(p)
                 a30 = gen_usage.agg_where(db, 30, cond)
                 answers = gen_usage.agg_where(db, 30, cond, helpers=False)
-                _html, usd = gen_usage.paid_card(p, a30, a30, 0, answers, answers)
+                _html, usd = gen_usage.paid_card(p, a30, 0, answers, answers, bill=gen_usage.invoice(db, p, 30))
                 paid, calls = paid + usd, calls + a30["calls"]
         finally:
             db.close()
