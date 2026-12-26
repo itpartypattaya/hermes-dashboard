@@ -1,11 +1,11 @@
 /* Memory map view (gen_memory_map.py): its pages and the drawing of the connections. Inlined only when
    views.memory_map is on. Plain ES5 like the rest of the page, no library, no request. Stored text is only ever put
    in as text.
-   In a separate installation the map is a view with an address, #mmap/<page>. Inside Hermes it is a part of the Memory view in
+   In a separate installation the map has an address, #mmap/<page>. Inside Hermes it is in
    a frame without an address, a "Back" and a scrollbar: the page that is open is kept here, and Hermes is asked to scroll. */
 (function(){
   var root = document.getElementById("v-mmap"); if(!root) return;
-  var inside = !root.classList.contains("view"), here = "#mmap", left = {}, followed = "";
+  var inside = !!window.hdFrame, here = "#mmap", left = {}, followed = "";
   function address(){ return inside ? here : location.hash; }
   function all(sel, el){ return [].slice.call((el || root).querySelectorAll(sel)); }
 
@@ -33,7 +33,6 @@
       }
       return false;
     }
-    if(inside){ open(h.slice(5) || "home"); return true; }
     all(".view", document).forEach(function(v){ v.classList.toggle("on", v.id === "v-mmap"); });
     all("[data-v]", document).forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-v") === "mmap"); });
     open(h.slice(5) || "home");
@@ -44,8 +43,9 @@
     var a = e.target.closest && e.target.closest('a[href^="#mmap"]');
     if(!a) return;
     e.preventDefault();
-    left[here] = a; here = a.getAttribute("href").replace("/home", "");      // one page, two addresses
-    route(); hdFrame.went("mem", a.classList.contains("mm-back") && left[here] || root);
+    if(root.contains(a)) left[here] = a;      // not a link of another tab
+    here = a.getAttribute("href").replace("/home", "");      // one page, two addresses
+    route(); hdFrame.went("mmap", a.classList.contains("mm-back") && left[here] || root);
   });
   else root.addEventListener("click", function(e){
     var a = e.target.closest && e.target.closest('a[href^="#mmap"]');
@@ -331,5 +331,5 @@
     addEventListener("resize", function(){ clearTimeout(layout.t); layout.t = setTimeout(layout, 150); });
     return {show: function(id){ layout(); pick(id); }};
   }
-  route();
+  if(!inside) route();        // Hermes says itself which tab is open
 })();

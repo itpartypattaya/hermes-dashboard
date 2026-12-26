@@ -9,7 +9,7 @@ Requirements, in the owner's words, each a test below:
 - memory text is written from chat messages, so markup in it is shown as text, never run;
 - the tab shows what the export decided (trust words, what is weak, the health category) without re-deciding;
 - the exporter is asked for the configured store, in the dashboard's zone;
-- the tab says it is experimental, in both languages;
+- the tab is a section like the others: no "experimental" beside its title;
 - the first page is the memory itself: every fact the agent can still find is there as a sentence, with or without a
   name, with when it was recorded and how often it came up; what search no longer finds is apart and says so;
 - it says when the last new fact came and when the page was built, so a quiet memory is not taken for a stale page,
@@ -227,9 +227,7 @@ class MemoryMapTests(unittest.TestCase):
         pages, _err = build_pages(home, {"memory_map": {"plugin_dir": "plug"}})
         self.assertFalse(marker.exists(), "the exporter ran although the tab is off")
         for name, html in pages.items():
-            # "h1 .exp": the tab's own CSS, even a rule shared pages could carry, stays out (Codex review: the
-            # experimental-label rule sat in style.css, so every page changed with the tab off)
-            for needle in ("v-mmap", "mmap", "mm-pg", "Memory map", "Карта памяти", "h1 .exp"):
+            for needle in ("v-mmap", "mmap", "mm-pg", "Memory map", "Карта памяти"):
                 self.assertNotIn(needle, html, f"{needle!r} in {name} with the tab off")
 
     def test_on_the_tab_is_in_both_navigations_and_linked_from_memory(self):
@@ -251,20 +249,16 @@ class MemoryMapTests(unittest.TestCase):
             self.assertEqual(html.count("<div"), html.count("</div>"), f"div balance in {name}")
             self.assertEqual(html.count("<section"), html.count("</section>"), f"section balance in {name}")
 
-    def test_the_tab_says_it_is_experimental_in_both_languages(self):
-        """The map is a new, experimental feature (the plugin's docs/memory-map.md): its header says so in the
-        reader's language, next to the title, whether the export worked or not."""
-        for lang, word in (("en", "experimental"), ("ru", "экспериментально")):
+    def test_the_title_has_no_experimental_label(self):
+        """The owner took the label off: the map is a section like the others, whether the export worked or not."""
+        for lang, title in (("en", "Memory map"), ("ru", "Карта памяти"), ("zh", "记忆地图")):
             with self.subTest(lang):
                 i18n.set_lang(lang)
+                self.addCleanup(i18n.set_lang, "en")
                 for html in (build.gen_memory_map.view(cfg_for(new_home()), snapshot()),
                              build.gen_memory_map.view(cfg_for(new_home()), None,
                                                        build.gen_memory_map.MapUnavailable("exit", "rc=1", 1))):
-                    h1 = re.search(r"<h1>(.*?)</h1>", html[html.index('id="v-mmap"'):]).group(1)
-                    self.assertIn('class="exp"', h1)
-                    self.assertIn(f">{word}<", h1)
-                    self.assertIn(".vh h1 .exp{", html, "the label is drawn as a label, not as plain text")
-        i18n.set_lang("en")
+                    self.assertEqual(re.search(r"<h1>(.*?)</h1>", html[html.index('id="v-mmap"'):]).group(1), title)
 
     def test_night_records_the_export_left_out_are_said_not_hidden(self):
         """The export leaves out a record of the night's files it cannot read and lists it (SNAP.dreaming.invalid):

@@ -21,6 +21,9 @@ the charts and the chats show the chosen period and agree with each other in it.
   known is said on the page; earlier than that nothing is guessed.
 - Money the main model cost by tokens before it was on a subscription is in "all time".
 
+- **The memory map has a tab of its own inside Hermes**, next to Memory, as in a separate installation. It used to be the last part of
+  Memory, far below the rest. When there is no map to show there is no tab; when it is gone after a rebuild, the overview opens.
+- The memory map is no longer marked "experimental".
 - **The capability map judges by the rules of Hermes.** It used to retell `config.yaml`: a plugin nobody had switched on was "YES", an MCP
   server without `enabled` was "available" although it was running, a channel written as `telegram:` was not there at all. Now
   every card says one of six things: **works** (a tool answered, a model replied or somebody wrote in the last 30 days, and when),

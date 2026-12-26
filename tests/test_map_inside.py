@@ -1,8 +1,8 @@
-"""The memory map inside Hermes: a part of the Memory tab that is there by itself when there is something to show.
+"""The memory map inside Hermes: a tab of its own that is there by itself when there is something to show.
 
-What the owner asked for: the facts the agent keeps, in the Memory section, without a setting to find first. And what has to
+What the owner asked for: the facts the agent keeps, in a section of their own, without a setting to find first. And what has to
 stay true: the build starts no file of another plugin, only the command `hermes`; no memory, an older plugin or a failed
-answer leave the Memory tab as it was, with no empty box; however much the agent remembers, the page fits the frame of Hermes.
+answer leave no tab and no empty box; however much the agent remembers, the page fits the frame of Hermes.
 """
 from __future__ import annotations
 
@@ -63,20 +63,25 @@ class Inside(Case):
     def asked(self) -> list[str]:
         return [json.loads(p.read_text(encoding="utf-8"))[0] for p in self.home.glob("asked-*.json")]
 
-    def memory(self, html: str) -> str:
-        return re.search(r'<section class="view" id="v-mem">.*?</section>\s*(?=<section class="view")', html, re.S).group(0)
+    def section(self, html: str, key: str) -> str:
+        return re.search(rf'<section class="view" id="v-{key}">.*?</section>\s*(?=<section class="view")', html, re.S).group(0)
+
+    def tabs(self, html: str) -> list:
+        """What the page tells Hermes to draw above the frame."""
+        return json.loads(re.search(r"var page = (\{.*?\});\n", html).group(1))["tabs"]
 
 
 class TheMap(Inside):
-    def test_it_is_in_the_memory_tab_by_itself(self):
+    def test_it_has_a_tab_of_its_own_by_itself(self):
         pages = self.pages({asks(400): (0, json.dumps(mmap.snapshot()), "")})
         for name, title in (("index.html", "Memory map"), ("index.ru.html", "Карта памяти"), ("index.zh.html", "记忆地图")):
-            memory = self.memory(pages[name])
-            self.assertIn(title, memory)
-            self.assertIn("Varya is in class 2B.", memory)
-            tabs = json.loads(re.search(r"var page = (\{.*?\});\n", pages[name]).group(1))["tabs"]
-            self.assertEqual([key for key, _label in tabs], ["over", "cost", "mem", "cron", "cfg", "connectors"], "a part of Memory, not a tab of its own")
-            self.assertNotIn("<h1", pages[name])
+            tabs, memory = self.tabs(pages[name]), self.section(pages[name], "mem")
+            self.assertEqual([key for key, _label in tabs], ["over", "cost", "mem", "mmap", "cron", "cfg", "connectors"])
+            self.assertEqual(dict(tabs)["mmap"], title)
+            self.assertIn("Varya is in class 2B.", self.section(pages[name], "mmap"))
+            self.assertNotIn("Varya is in class 2B.", memory, "not in two places")
+            self.assertIn('href="#mmap"', memory, "the way there from Memory")
+            self.assertNotIn("<h1", pages[name], "the title is the tab")
 
     def test_only_the_command_of_hermes_is_started(self):
         """A plugin that runs the files of others is one a reviewer cannot vouch for."""
@@ -101,8 +106,8 @@ class TheMap(Inside):
             with self.subTest(what):
                 pages = self.pages({asks(400): answer})
                 for name in ("index.html", "index.ru.html", "index.zh.html"):
-                    self.assertNotIn("mmap", unstyled(pages[name]), "no box, no link, no script")
-                self.assertNotIn("unavailable", self.memory(pages["index.html"]))
+                    self.assertNotIn("mmap", unstyled(pages[name]), "no tab, no box, no link, no script")
+                self.assertNotIn("unavailable", self.section(pages["index.html"], "mem"))
                 self.assertNotIn("peanuts", self.log.getvalue())
 
     def test_nobody_is_asked_when_there_is_no_such_memory(self):
@@ -144,7 +149,7 @@ class TheMap(Inside):
         for name in ("index.html", "index.ru.html", "index.zh.html"):
             self.assertLess(len(base64.b64encode(pages[name].encode("utf-8"))) + 200, LONGEST, name)
             self.assertIn('id="v-mmap"', pages[name])
-        said = re.sub(r"<script.*?</script>|<[^>]+>", " ", self.memory(pages["index.html"]), flags=re.S)
+        said = re.sub(r"<script.*?</script>|<[^>]+>", " ", self.section(pages["index.html"], "mmap"), flags=re.S)
         self.assertRegex(said, r"it shows \d{2,3} of 1.?000 facts")
 
     def test_a_map_beside_a_very_long_page_gives_way(self):
@@ -156,7 +161,7 @@ class TheMap(Inside):
         for name in ("index.html", "index.ru.html"):
             self.assertLess(len(base64.b64encode(pages[name].encode("utf-8"))) + 200, LONGEST, name)
             self.assertNotIn("Varya is in class 2B.", pages[name])
-        self.assertIn("does not fit", self.memory(pages["index.html"]))
+        self.assertIn("does not fit", self.section(pages["index.html"], "mmap"))
         self.assertIn('href="#mmap"', pages["index.html"])
         self.assertIn("memory-map", self.log.getvalue())
 
@@ -167,7 +172,7 @@ class TheMap(Inside):
         self.assertLessEqual(asked.call_count, 2)
 
     def test_what_it_says_about_itself_is_true_inside_hermes(self):
-        html = self.memory(self.pages({asks(400): (0, json.dumps(mmap.snapshot()), "")})["index.html"])
+        html = self.section(self.pages({asks(400): (0, json.dumps(mmap.snapshot()), "")})["index.html"], "mmap")
         for wrong in ("password", "on schedule", "dashboard settings"):
             self.assertNotIn(wrong, html)
         self.assertIn("when the page is opened", html)
@@ -191,7 +196,7 @@ class TheMap(Inside):
         for hours, zone in ((7, "+07:00"), (-5, "-05:00"), (-3.5, "-03:30")):
             with self.subTest(zone), mock.patch.dict(os.environ, {"HERMES_DASHBOARD_HERMES_CLI": str(cli)}), contextlib.redirect_stderr(io.StringIO()):
                 self.settings(timezone={"offset_hours": hours})
-                self.assertIn(f"({zone})", self.memory(self.build()["index.html"]))
+                self.assertIn(f"({zone})", self.section(self.build()["index.html"], "mmap"))
         # a separate installation asks the exporter of the plugin the same
         (self.home / "plug").mkdir()
         (self.home / "plug" / "memory_map.py").write_text(
@@ -210,8 +215,9 @@ class TheMap(Inside):
         ran = subprocess.run(["node", "-e", STAND.replace("CODE", json.dumps(code))], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
         self.assertEqual(json.loads(ran.stdout), {
-            "start": "home", "fact": "f1", "deeper": "e3", "home": "home", "again": "home", "nav": "home",
-            "scrolled": [["mem", "map"], ["mem", "map"], ["mem", "link f1"], ["mem", "map"], ["mem", "map"], ["mem", "map"], ["mem", "link f1"]], "prevented": 7, "address": ""})
+            "start": "home in v-mem", "fact": "f1 in v-mmap", "deeper": "e3 in v-mmap", "home": "home in v-mmap", "again": "home in v-mmap", "nav": "home in v-mmap",
+            "scrolled": [["mmap", "map"]] * 3 + [["mmap", "link f1"]] + [["mmap", "map"]] * 3 + [["mmap", "link f1"]],
+            "from": "e3 in v-mmap", "left": ["mmap", "link home"], "prevented": 11, "address": ""})
 
 
 # Enough of a page for memory-map.js: three pages of the map and the links between them.
@@ -219,27 +225,31 @@ STAND = """
 const on = first => { const s = new Set(first); return {contains: c => s.has(c), toggle: (c, yes) => { yes ? s.add(c) : s.delete(c); return yes; }, add: c => s.add(c), remove: c => s.delete(c)}; };
 const page = key => ({key, classList: on(key === "home" ? ["mm-pg", "on"] : ["mm-pg"]), getAttribute: () => key});
 const pages = ["home", "f1", "e3"].map(page), heard = {};
-const root = {name: "map", classList: on(["mm-in"]), querySelector: () => null, querySelectorAll: q => q === ".mm-pg" ? pages : [],
+const root = {name: "map", id: "v-mmap", classList: on(["view"]), contains: el => !el.outside, querySelector: () => null, querySelectorAll: q => q === ".mm-pg" ? pages : [],
   addEventListener() {}};
 const view = {id: "v-mem", classList: on(["view", "on"])};
-const document = {getElementById: id => id === "v-mmap" ? root : id === "v-mem" ? view : null, querySelectorAll: q => q === ".view" ? [view] : [],
+const document = {getElementById: id => id === "v-mmap" ? root : id === "v-mem" ? view : null, querySelectorAll: q => q === ".view" ? [view, root] : [],
   addEventListener: (n, f) => heard[n] = f};
 const scrolled = [], location = {hash: ""}, history = {replaceState() { throw new Error("no address here"); }};
 const hdFrame = {went: (key, el) => scrolled.push([key, el.name])};
 var window = globalThis; window.hdFrame = hdFrame;
 let prevented = 0;
-const click = (href, back) => {
-  const a = {name: "link " + (href.split("/")[1] || "home"), getAttribute: () => href, classList: on(back ? ["mm-back"] : [])};
+const click = (href, back, outside) => {
+  const a = {outside, name: (outside ? "Memory's link " : "link ") + (href.split("/")[1] || "home"), getAttribute: () => href, classList: on(back ? ["mm-back"] : [])};
   heard.click({target: {closest: () => a}, preventDefault: () => prevented++});
 };
 new Function("document", "location", "history", "hdFrame", "addEventListener", "scrollTo", CODE)(document, location, history, hdFrame, () => {}, () => { throw new Error("only Hermes scrolls"); });
-const now = () => pages.filter(p => p.classList.contains("on")).map(p => p.key).join();
+const now = () => pages.filter(p => p.classList.contains("on")).map(p => p.key).join() + " in " + [view, root].filter(v => v.classList.contains("on")).map(v => v.id).join();
 const out = {start: now()};
+click("#mmap", false, true);                   // from the Memory tab
 click("#mmap/f1"); out.fact = now();
 click("#mmap/e3"); out.deeper = now();
 click("#mmap", "back"); out.home = now();
 click("#mmap"); out.again = now();
 click("#mmap/home"); click("#mmap/f1"); click("#mmap", "back"); out.nav = now();
+const seen = scrolled.length;
+// left on a card for the Memory tab, back by its link: the place on that card is where it was last left by a link of the map
+click("#mmap/e3"); click("#mmap", false, true); click("#mmap/e3", "back"); out.from = now(); out.left = scrolled.splice(seen).at(-1);
 console.log(JSON.stringify({...out, scrolled, prevented, address: location.hash}));
 """
 
@@ -252,7 +262,7 @@ class TheDemo(Inside):
         cli = make_demo.demo_hermes(self.home)
         with mock.patch.dict(os.environ, {"HERMES_DASHBOARD_HERMES_CLI": str(cli)}), contextlib.redirect_stderr(io.StringIO()):
             html = self.build()["index.html"]
-        self.assertIn('id="v-mmap"', self.memory(html))
+        self.assertIn("mmap", dict(self.tabs(html)))
         self.assertIn('id="v-cfg"', html)
 
 
