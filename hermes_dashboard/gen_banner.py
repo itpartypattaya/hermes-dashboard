@@ -9,12 +9,11 @@ The banner appears when the agent is forced onto a paid model:
 from __future__ import annotations
 
 import sqlite3
-import time
 from datetime import datetime
 
 from . import provider_status
 from .common import (active, connect_ro, esc, is_free_row, is_paid_row, paid_label, primary, primary_id,
-                     primary_model, provider_name, reserves, reserves_stated, src_in, switched, tz, usage_from, yaml_get)
+                     primary_model, provider_name, reserves, reserves_stated, src_in, switched, tz, usage_from)
 from .config import Config
 from .i18n import _, date_fmt, number
 

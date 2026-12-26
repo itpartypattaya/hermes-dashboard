@@ -80,7 +80,7 @@ def card(days: int) -> str:
         + f'<div class="wideval">{bars}</div>'
         + f'<div class="cxpt" style="margin-top:13px">{_("Tokens · in+out · top 4")}</div>'
         + metrics([(label(r), fmt_tok(r["tok"])) for r in top[:4]])
-        + f'<div class="algo" style="margin-top:12px">'
+        + '<div class="algo" style="margin-top:12px">'
         + _("Model requests from chats {over}, by chat ({c} requests in {s} sessions with a model call). Counted by chat_id in state.db; sessions without a single model call (watching groups) are excluded. People inside groups are not distinguished — a session belongs to a thread.").format(
             over=periods.over(days), c=num(total_calls), s=num(total_sess))
         + '</div></div>'

@@ -11,7 +11,6 @@ import json
 import re
 import sqlite3
 import sys
-import time
 import unittest
 from collections import Counter
 from datetime import datetime, timedelta, timezone
