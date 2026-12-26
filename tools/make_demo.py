@@ -245,6 +245,8 @@ platforms:
     enabled: true
   line:
     enabled: false
+  slack:
+    reply_to_mode: all
 mcp_servers:
   google-workspace:
     command: npx
@@ -256,8 +258,9 @@ mcp_servers:
   notion:
     command: npx
     enabled: false
+  weather: {}
 plugins:
-  enabled: ["voice-replies", "receipt-ingest"]
+  enabled: ["voice-replies", "receipt-ingest", "hermes-dreaming"]
   disabled: ["line-bridge"]
   hermes-memory-store:
     experience: on
@@ -513,6 +516,7 @@ def demo_memory_work(home: Path, now: float) -> None:
 
     (home / "plugins" / "holographic").mkdir(parents=True, exist_ok=True)
     (home / "plugins" / "holographic" / "plugin.yaml").write_text("name: holographic\nversion: 0.60.0\n", encoding="utf-8")
+    (home / "plugins" / "holographic" / "__init__.py").write_text("class Holographic(MemoryProvider): ...\n", encoding="utf-8")
     scripts = home / "plugins" / "hermes-dreaming" / "skills" / "dreaming" / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "dream.py").write_text("# demo stand-in: the dashboard only looks whether it is there\n", encoding="utf-8")

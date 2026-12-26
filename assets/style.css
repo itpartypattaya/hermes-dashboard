@@ -334,6 +334,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .p-part,.tg.wr{background:var(--part-bg);color:var(--amber)}
 .p-avail,.tg.in{background:var(--avail-bg);color:var(--cyan)}
 .p-no,.tg.no{background:var(--no-bg);color:var(--red)}
+.p-off{background:var(--pill-hi);color:var(--ink3)}
 .tg{display:inline-flex;align-items:center;gap:5px;font-family:var(--f-num);font-size:11px;padding:3px 8px;
   border-radius:5px;font-weight:500;letter-spacing:.02em;white-space:nowrap;text-transform:uppercase}
 .tg.id{background:var(--id-bg);color:var(--ink3)}
@@ -640,8 +641,10 @@ td .sm{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top
 .ccard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lime);z-index:2}
 .ccard[data-status=ok]::before{background:var(--lime)}
 .ccard[data-status=part]::before{background:var(--amber)}
-.ccard[data-status=avail]::before{background:var(--cyan)}
-.ccard[data-status=no]::before{background:var(--red)}
+.ccard[data-status=unknown]::before{background:var(--amber)}
+.ccard[data-status=on]::before{background:var(--cyan)}
+.ccard[data-status=off]::before{background:var(--ink3)}
+.ccard[data-status=lack]::before,.ccard[data-status=none]::before{background:var(--red)}
 .ccard .top{display:flex;justify-content:space-between;align-items:flex-start;gap:9px;position:relative;z-index:2}
 .ccard .nm{font-size:14px;font-weight:700;color:var(--ink);letter-spacing:-.02em}
 .ccard .sv{font-family:var(--f-num);font-size:11px;color:var(--ink3);letter-spacing:.02em;text-transform:uppercase;margin-top:3px}

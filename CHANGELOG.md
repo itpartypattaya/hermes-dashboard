@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **The capability map judges by the rules of Hermes.** It used to retell `config.yaml`: a plugin nobody had switched on was "YES", an MCP
+  server without `enabled` was "available" although it was running, a channel written as `telegram:` was not there at all. Now
+  every card says one of six things: **works** (a tool answered, a model replied or somebody wrote in the last 30 days, and when),
+  **on**, **off** (and by which setting), **incomplete** (and what is missing), **not installed**, or **cannot tell**, when a key or the
+  version of Hermes decides.
+  `.env` and `auth.json` are still not opened; the card names the key instead.
+- The map knows `plugins.disabled`, `agent.disabled_toolsets`, `platform_toolsets` (what `hermes tools` writes), `skills.disabled`,
+  `stt.enabled`, `skills.external_dirs` and the switches of the memory, and that search, the browser, the voice and the reading of pictures
+  are on without any setting. Where only some channels go without a tool, the card names them.
+- A `config.yaml` that cannot be read is said to be so. The map then shows only what was used, and no longer guesses.
+- The number of scheduled jobs is no longer on the map: it is in Automation and on the overview.
+- The number of custom skills counts skills, not folders: a folder with two skills is two, a folder without `SKILL.md` is none.
+- Cards of your own in `connectors.extra_cards` go on working: `ok` is shown as "on", `avail` as "off", `no` as "not installed".
+
 ## v0.16.0 — 2026-12-26
 
 **The settings page, made for a person.** It was 66 fields on sixteen screens; now it is eight lines that say what is set and

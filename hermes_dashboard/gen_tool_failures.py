@@ -164,7 +164,7 @@ def _by_error(data: dict) -> tuple | None:
     return (kind if kind in ENVIRONMENT else status or kind), None      # GitHub's 403 can be a rate limit
 
 
-def _failure(tool: str, content) -> tuple | None:
+def how_it_failed(tool: str, content) -> tuple | None:
     """(kind, exit code or None) of a failed result, None for one that shows no failure."""
     if tool == "skill_manage" or not isinstance(content, str) or content.startswith(MULTIMODAL):
         return None
@@ -224,7 +224,7 @@ def collect(now: float | None = None) -> list[dict] | None:
                        (session, cid, int(ts)))
                 call = calls.setdefault((tool,) + key, [tool, ts, None])
                 call[1] = min(call[1], ts)
-                call[2] = call[2] or _failure(tool, content)
+                call[2] = call[2] or how_it_failed(tool, content)
         finally:
             db.close()
     except sqlite3.Error:

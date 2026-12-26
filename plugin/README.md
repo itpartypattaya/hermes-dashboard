@@ -9,7 +9,7 @@ quota, what it remembers, what failed, and what to change. Read-only: it changes
   plugin, a map of the facts themselves: what the agent remembers, who said it, what argues with what
 - **Automation**: every cron job, when it runs and what it costs
 - **Config**: what is set in `config.yaml`, by subject and with a search; keys, ids, people and texts are not shown
-- **Capability map**: connectors, plugins, channels and skills, from the real configuration
+- **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed
 
 ![The overview of a made-up agent inside Hermes](screenshots/overview.webp)
 

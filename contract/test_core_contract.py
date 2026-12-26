@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT))
 
 from hermes_dashboard import common, config, gen_cron, gen_cron_history, gen_models  # noqa: E402
 from hermes_dashboard import (gen_connectors, gen_helpers, gen_memory, gen_prompt, gen_rules, gen_settings_file, gen_tool_failures,  # noqa: E402
-                              gen_turns, gen_usage, i18n, provider_status)
+                              gen_turns, gen_usage, i18n, provider_status, skill_files)
 from hermes_dashboard import build as dashboard_build  # noqa: E402
 
 # Per model call: 1200 prompt tokens of which 1000 came from the prompt cache, 30 completion tokens.
@@ -408,6 +408,142 @@ class WhatHermesSaysAboutItsKeys(unittest.TestCase):
         for words in ("Credits balance: $", "Credits balance: unlimited", "API key usage: $", '"today"', '"this week"', '"this month"',
                       "Extra usage: ", " banked"):
             self.assertIn(words, code)
+
+
+class TheCapabilityMap(unittest.TestCase):
+    """The map judges by rules and tables written down from the core: the core is asked the same about the same home."""
+
+    SETTINGS = {
+        "mcp_servers": {"plain": {"command": "npx"}, "no": {"command": "x", "enabled": False}, "word": {"command": "x", "enabled": "false"},
+                        "old": {"command": "x", "enabled": True, "disabled": True}, "odd": {"command": "x", "enabled": "maybe"}},
+        "plugins": {"enabled": ["listed", "both", "short", "painter", "ghost", "folder-of-short"], "disabled": ["both", "discord-platform"]},
+        "telegram": {"enabled": True}, "email": {"enabled": False},
+        "gateway": {"platforms": {"line": {"enabled": True}, "irc": {"enabled": True}}, "matrix": {"enabled": True}, "signal": {"enabled": "off"}},
+        "platforms": {"slack": {"reply_to_mode": "all"}, "irc": {"enabled": False}, "email": {"enabled": True}, "ntfy-platform": {"enabled": True},
+                      "feishu": {"enabled": True}, "sms": {"enabled": "false"}},
+        "platform_toolsets": {"telegram": ["terminal", "browser"], "cli": ["hermes-cli"], "line": ["safe"], "signal": [], "slack": ["coding"], "matrix": ["debugging"],
+                              "webhook": ["hermes-webhook"], "api_server": ["hermes-api-server"], "discord": ["no_mcp", "web"], "email": ["plain", "web"]},
+        "agent": {"disabled_toolsets": "['tts']"},
+        "skills": {"disabled": ["idle", "hermes-agent"]},
+    }
+    ASK = """
+import json, sys
+from pathlib import Path
+import hermes_cli
+sys.path.insert(0, str(Path(hermes_cli.__file__).parents[1]))
+import hermes_yaml as yaml
+from hermes_cli import plugins_discovery as d
+from hermes_cli.config import load_config
+from hermes_cli.config_defaults import DEFAULT_CONFIG as defaults
+from hermes_cli.left_core_migration import LEFT_CORE
+from hermes_cli.plugin_identity import bundled_plugins_dir
+from hermes_cli.plugins_manifest import manifest_key
+from agent.memory_provider import CORE_MEMORY_PROVIDER_SENTINELS
+from agent.skill_utils import EXCLUDED_SKILL_DIRS, SKILL_SUPPORT_DIRS, get_disabled_skill_names, iter_skill_index_files
+from gateway.config import Platform, load_gateway_config
+from plugins.memory import list_memory_provider_names
+from tools.mcp.models import mcp_server_enabled
+from tools.toolsets import _get_platform_tools
+home, conf = Path(sys.argv[1]), load_config()
+found = d.collect_directory_manifests()
+winners = d.resolve_manifest_winners(found)
+gates = {k: d.gate_manifest(m, d._get_disabled_plugins(), d._get_enabled_plugins(), frozenset(winners)) for k, m in winners.items()}
+bundled = bundled_plugins_dir()
+manifests = {p.parent.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in (bundled / "platforms").glob("*/plugin.yaml")}
+print(json.dumps({
+    "plugins": {k: gates[k].action != "placeholder" or gates[k].enabled for k, m in winners.items() if m.source == "user"},
+    "bundled": [[k, m.name] for k, m in winners.items() if m.source == "bundled" and not k.startswith("platforms/")],
+    "mcp": {k: mcp_server_enabled(v) for k, v in conf["mcp_servers"].items()},
+    "channels": {p.value: c.enabled for p, c in load_gateway_config().platforms.items()},
+    "names": sorted({p.value for p in Platform.__members__.values()} | set(manifests)),
+    "keys": {n: [e if isinstance(e, str) else e["name"] for e in m.get("requires_env") or []] for n, m in manifests.items()},
+    "left": [[f.platform, f.plugin, f.plugin_key] for f in LEFT_CORE],
+    "sets": {c: sorted(_get_platform_tools(conf, c)) for c in conf["platform_toolsets"]},
+    "skills": sorted(p.parent.name for p in iter_skill_index_files(home / "skills", "SKILL.md")),
+    "disabled": sorted(get_disabled_skill_names()), "no_skills": sorted(EXCLUDED_SKILL_DIRS), "support": sorted(SKILL_SUPPORT_DIRS),
+    "memories": list_memory_provider_names(), "built_in": sorted(CORE_MEMORY_PROVIDER_SENTINELS),
+    "defaults": [defaults["stt"]["enabled"], defaults["tts"]["provider"], defaults["web"]["keyless_fallback"], defaults["browser"]["engine"],
+                 defaults["memory"]["memory_enabled"], defaults["memory"]["user_profile_enabled"], defaults["model"]],
+}))
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(prefix="dashboard-map-", ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.home = home = Path(tmp.name)
+
+        def write(path, text):
+            (home / path).parent.mkdir(parents=True, exist_ok=True)
+            (home / path).write_text(text, encoding="utf-8")
+        write("config.yaml", json.dumps(cls.SETTINGS))          # JSON is YAML
+        for folder, name in (("listed", "listed"), ("quiet", "quiet"), ("both", "both"), ("folder-of-short", "short"), ("image_gen/mine", "painter"),
+                             ("late/deep", "deep")):
+            write(f"plugins/{folder}/plugin.yaml", f"name: {name}\nversion: 1.0.0\ndescription: d\n")
+            write(f"plugins/{folder}/__init__.py", "def register(ctx):\n    pass\n")
+        write("plugins/junk/readme.txt", "x")
+        for folder in ("mine", "cat/idle", "cat/used", "mine/references/inner", ".archive/gone", "hermes-agent"):
+            write(f"skills/{folder}/SKILL.md", f"---\nname: {folder.rpartition('/')[2]}\ndescription: d\n---\n")
+        write("skills/leftover/notes.txt", "x")
+        ran = subprocess.run([sys.executable, "-c", cls.ASK, str(home)], env={**environment(home), "HERMES_DISABLE_LAZY_INSTALLS": "1"},
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        if ran.returncode:
+            raise AssertionError(ran.stderr[-6000:])
+        cls.core = json.loads(ran.stdout.strip().splitlines()[-1])
+        env = mock.patch.dict(os.environ, {"HERMES_HOME": str(home)})
+        env.start()
+        cls.addClassCleanup(env.stop)
+        config.set_current(config.Config({}))
+        i18n.set_lang("en")
+
+    def test_plugins(self):
+        plugins = gen_connectors._installed()
+        ours = {p["key"]: gen_connectors._plugin_state(p, names, self.SETTINGS) == gen_connectors.ON
+                for p, names in zip(plugins, gen_connectors._identities(plugins))}
+        self.assertEqual(ours, self.core["plugins"])
+
+    def test_plugins_that_come_with_hermes(self):
+        self.assertEqual({key: {key, name} for key, name in self.core["bundled"]}, {key: gen_connectors._bundled_names(key) for key in gen_connectors.BUNDLED})
+
+    def test_servers(self):
+        self.assertEqual({n: gen_connectors._server(n, s, self.SETTINGS)[0] == "on" for n, s in self.SETTINGS["mcp_servers"].items()}, self.core["mcp"])
+
+    def test_channels(self):
+        ours = {name: c["state"][0] == "on" for name, c in gen_connectors._channels(self.SETTINGS).items()}
+        self.assertFalse(ours.pop("feishu"), "its plugin is not installed, and the core forgets the block")
+        self.assertEqual(ours, {name: self.core["channels"].get(name, False) for name in ours})
+        self.assertLessEqual({name for name, on in self.core["channels"].items() if on}, set(ours))
+
+    def test_the_table_of_channels(self):
+        self.assertEqual(sorted({*gen_connectors.CHANNELS, "local"}), self.core["names"])
+        self.assertEqual({n: gen_connectors.CHANNELS[n][1].split(" + ") for n, keys in self.core["keys"].items() if keys},
+                         {n: keys for n, keys in self.core["keys"].items() if keys})
+
+    def test_what_left_the_core(self):
+        left = {channel: plugin for channel, plugin, _key in self.core["left"] if channel}
+        self.assertEqual({channel: plugin for channel, (_name, plugin) in gen_connectors.LEFT_CHANNELS.items()}, left)
+        self.assertEqual(gen_connectors.LEFT_PLUGINS, {key: plugin for channel, plugin, key in self.core["left"] if key and not channel})
+
+    def test_the_sets_of_tools(self):
+        for name in ("web", "browser", "memory", "skills", "vision"):
+            self.assertEqual(gen_connectors._held(self.SETTINGS, name)[1], gen_connectors._missing_in(c for c, sets in self.core["sets"].items() if name not in sets), name)
+        servers = self.SETTINGS["mcp_servers"]
+        self.assertEqual(gen_connectors._without_server("plain", servers, self.SETTINGS),
+                         gen_connectors._missing_in(c for c, sets in self.core["sets"].items() if "plain" not in sets))
+        self.assertFalse([c for c, sets in self.core["sets"].items() if "tts" in sets])
+        self.assertEqual(gen_connectors._held(self.SETTINGS, "tts")[0], "agent.disabled_toolsets")
+
+    def test_skills(self):
+        self.assertEqual(sorted(s["path"].name for s in skill_files.found()), self.core["skills"])
+        self.assertEqual(self.core["disabled"], ["idle"])
+        own, _stock = gen_connectors.build_skills(config.current(), self.SETTINGS, "en")
+        self.assertEqual([c["nm"] for c in own if c["status"] == "off"], ["idle"])
+        self.assertEqual((set(self.core["no_skills"]), set(self.core["support"])), (skill_files.NOT_SKILLS, skill_files.SUPPORT))
+
+    def test_what_is_there_without_any_setting(self):
+        self.assertEqual(self.core["defaults"], [True, "edge", True, "auto", True, True, ""])
+        self.assertEqual(self.core["memories"], [], "no memory comes with Hermes: `none` is right for a missing folder")
+        self.assertLessEqual(set(self.core["built_in"]), gen_memory.BUILT_IN)
 
 
 class ThePluginInHermes(unittest.TestCase):

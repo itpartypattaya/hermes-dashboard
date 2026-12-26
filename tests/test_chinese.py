@@ -102,7 +102,8 @@ class ChinesePageTests(PageCase):
         everything = " ".join(t for _w, t in shown)
         for section in ("能力地图", "数据连接器", "插件与桥接", "渠道", "网络访问"):
             self.assertIn(section, everything, "a section is missing: its words are not checked")
-        self.assertEqual(foreign(shown, OWN | {"platforms", "default", "discord", "notion", "npx", "uvx", "recipes", "voice", "tavily"}), [])
+        self.assertEqual(foreign(shown, OWN | {"platforms", "default", "discord", "notion", "npx", "uvx", "recipes", "voice", "tavily", "workspace", "enabled", "auto"}
+                                 | {w.lower() for name, _key in gen_connectors.CHANNELS.values() for w in re.findall(r"[A-Za-z-]+", name)}), [])
 
     def test_the_settings_page(self):
         i18n.set_lang("zh")
