@@ -17,7 +17,7 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 
-from .common import primary_id, yaml_get
+from .common import fill_zone, primary_id
 from .config import Config, load_config, set_current
 from .i18n import available
 from .provider_status import ADMIN_KEYS
@@ -36,8 +36,7 @@ def load(folder: Path) -> Config:
     raw["security"]["shield_file"] = ""                  # its date comes from git: the plugin starts nothing but `hermes`
     raw["providers"]["primary"]["quota_cache"] = ""      # a copy for scripts, somewhere in the home of the agent
     set_current(cfg)
-    if "timezone" not in cfg.given:
-        raw["timezone"] = _zone(str(yaml_get("timezone", "") or ""))
+    fill_zone(cfg)
     bill = cfg.cache / "anthropic_cost.json"
     if primary_id(cfg) == "anthropic" and (bill.is_file() or any(os.environ.get(k) for k in ADMIN_KEYS)):
         raw["providers"]["primary"]["cost_cache"] = str(bill)

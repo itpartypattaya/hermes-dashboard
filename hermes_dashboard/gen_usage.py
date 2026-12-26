@@ -574,8 +574,9 @@ def prices_from() -> str:
     return _("tariffs from") + " <b>dashboard.json</b>" if own else _("prices from") + " <b>Hermes</b>"
 
 
-def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, cache: int, plan: tuple, beside: str, period: str) -> str:
-    """The total where the main model is not a subscription. `main`: judge() of it; the other two: ($, words); `plan`: the
+def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, cache: int, plan: tuple, beside: str, period: str, exact: bool) -> str:
+    """The total where the main model is not a subscription. `exact`: all of it is the bills of the providers.
+    `main`: judge() of it; the other two: ($, words); `plan`: the
     subscriptions beside it, ($, words, whether some of them are not in the total)."""
     kind, usd = main
     total = (usd or 0) + reserve[0] + other[0] + plan[0]
@@ -590,13 +591,14 @@ def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, c
         lines.append(_("Requests without a price, not in the money: {n}.").format(n=num(blank)))
     if beside:
         lines.append(beside.strip())
-    lines.append(_("The money is an estimate by the prices Hermes knows and the tariffs in the settings; the invoice of the provider may differ."))
+    if not exact:
+        lines.append(_("The money is an estimate by the prices Hermes knows and the tariffs in the settings; the invoice of the provider may differ."))
     lines.append(_("Another {c} tokens came from cache.").format(c=fmt_tok(cache)))
     words = {"paid": f"≈{fmt_usd(usd or 0)}", "local": _("own server"), "noprice": _("price unknown"), "subscription": _("in the subscription"),
              "silent": "—", "nobody": "—"}
     return (f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics"))} · {esc(period)}</h3>'
-            f'<span class="pill p-part">{esc(_("incomplete") if blank or plan[2] else _("estimate"))}</span></div>'
-            f'<div class="bigusd">{"≈ " + fmt_usd(total) if known else "—"}<span>'
+            f'<span class="pill p-part">{esc(_("incomplete") if blank or plan[2] else _("real money") if exact else _("estimate"))}</span></div>'
+            f'<div class="bigusd">{("" if exact else "≈ ") + fmt_usd(total) if known else "—"}<span>'
             + esc(_("spent on models") if known else _("price unknown")) + '</span></div>'
             + metrics([(_("Main model"), words.get(kind, "$0")),
                        (_("Reserve models"), reserve[1]), (_("Other models"), other[1]), (_("Without a price"), num(blank))]
@@ -866,6 +868,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
 
     # ── paid providers ───────────────────────────────────────────────
     paid_html = ""
+    reserve_bills = []
     real_paid = 0.0
     paid_calls = 0
     blank_reserve = 0
@@ -873,6 +876,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
         h, usd = paid_card(p, a, side, answers, forced, days, p_bill)
         paid_html += h
         real_paid += usd
+        reserve_bills.append((p_bill, usd))
         paid_calls += a["calls"]
         blank_reserve += p_bill["no_price"] if p_bill else 0 if has_tariff(p) else a["no_price"]
     # with the reserves listed in dashboard.json a provider missing there is not money: nobody has said what it is
@@ -982,7 +986,8 @@ def _cards(db, days: int) -> tuple[str, str, str]:
                  _("spent · subscription {u} + paid fallback").format(u=_amount(fixed["main"])) if fixed["main"] else _("on top of the subscription"))
     c_econ = _economics_by_usage((main_kind, main_usd), (real_paid, tile(real_paid, blank_reserve) if any(reserves(cfg)) or real_paid or paid_calls else _("not configured")),
                                  (other_usd, tile(other_usd, other_blank)), blank, cx["cache"],
-                                 (fixed_usd, monthly(plans_usd, fixed["plans"]) if plans_usd else "", left_out), beside, period) if not is_sub else (
+                                 (fixed_usd, monthly(plans_usd, fixed["plans"]) if plans_usd else "", left_out), beside, period,
+                                 bool(bill) and not other_usd and all(b["days"] is None if b else not usd for b, usd in [(bill, main_usd)] + reserve_bills)) if not is_sub else (
         f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics"))} · {esc(period)}</h3>'
         f'<span class="pill p-part">{esc(_("incomplete") if incomplete else _("real money"))}</span></div>'
         f'<div class="bigusd">{"—" if incomplete and not real_total else "≈ " + fmt_usd(real_total)}<span>{esc(total_sub)}</span></div>'

@@ -288,7 +288,7 @@ EOF
 | `agent` | имя, символ, подпись сервера, строка внизу, значок, подзаголовок и описание на каждом языке, люди |
 | `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` по языкам, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | язык по умолчанию и список языков для сборки |
-| `timezone` | `name`, например `Asia/Bangkok`. Нет — пояс Hermes (`timezone` в `config.yaml`), а без него пояс машины. `offset_hours` и `label` задают сдвиг и подпись вручную |
+| `timezone` | `name`, например `Asia/Bangkok`. Нет — пояс Hermes (`timezone` в `config.yaml`), а без него пояс машины. `offset_hours` и `label` задают сдвиг и подпись вручную. На Windows Python ищет пояс по имени в пакете `tzdata` (`pip install tzdata`); без него укажи `offset_hours` |
 | `providers` | `primary` (вид оплаты, цена подписки и с какого дня она действует, ориентир недельного бюджета, рыночный тариф для сравнения, кэш квоты), `paid[]` (id, подпись, тарифы, `model_like`/`exclude_models`, `cost_cache`, место в очереди), `free[]`, `prices[]` для того, на что у Hermes нет цены (id или хост, валюта, `per_month`, `in_per_m`, `out_per_m`), и для бесплатных ключей (`"free": true`, с `model` — для одной модели провайдера); рядом с ними `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. Всё это необязательно: основная модель и цепочка резерва берутся из `config.yaml`, цены — из записей самого Hermes, счёт Anthropic — из `cache/`. Список в `paid` или `free` заменяет цепочку целиком |
 | `chats`, `sources` | chat_id → имя, `sessions.source` → подпись |
 | `usage` | группы OAuth (SQL LIKE), группировка инструментов по именам, шаблон лога STT |

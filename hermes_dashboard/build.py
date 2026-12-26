@@ -22,7 +22,7 @@ from . import (embedded, gen_advice, gen_approvals, gen_attention, gen_banner, g
                gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
                gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, periods, provider_status, quota_history, render, sysinfo,
                usage_history)
-from .common import (active, atomic_write, bills, deliberate_paid, esc, fallback, fill_zone, fmt_tok, home,
+from .common import (active, atomic_write, bills, deliberate_paid, esc, fallback, fill_zone, fmt_tok, home, lost_zone,
                      primary, primary_id, read_text_safe, recorded_id, scalar, sessions_from, usage_from, yaml_get)
 from .gen_banner import chain_card, fallback_words
 from .gen_memory import (MEMORY_UNKNOWN, facts_tile, facts_total, holo_store, _memory_dict, facts_caption, memory_facts, pct_txt, s,  # noqa: F401
@@ -472,6 +472,9 @@ def main(argv=None) -> int:
         fill_zone(cfg)
     for e in cfg.validate():
         sys.stderr.write(f"dashboard.json: {e}\n")
+    if lost_zone(cfg):
+        sys.stderr.write(f"timezone: no zone {lost_zone(cfg)!r} on this machine (a slip in the name, or Windows without the tzdata package); "
+                         f"days and hours are counted by {cfg.get('timezone.label')}\n")
     files = build_all(cfg, a.lang, Path(a.out).expanduser() if a.out else None)
     if a.embedded and not files:
         return 1                # the plugin tells its reader why there is no new page

@@ -296,7 +296,7 @@ the settings page.
 | `agent` | name, glyph, host caption, footer line, favicon, tagline/description per language, people chips |
 | `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | default language and the list to build |
-| `timezone` | `name`, for example `Asia/Bangkok`. Absent: the zone of Hermes (`timezone` in `config.yaml`), else that of the machine. `offset_hours` and `label` override it by hand |
+| `timezone` | `name`, for example `Asia/Bangkok`. Absent: the zone of Hermes (`timezone` in `config.yaml`), else that of the machine. `offset_hours` and `label` override it by hand. On Windows Python looks names up in the `tzdata` package (`pip install tzdata`); without it write `offset_hours` |
 | `providers` | `primary` (billing type, subscription price and since when, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) and for free keys (`"free": true`, with `model` for one model of the provider); beside them `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records, the bill of Anthropic from `cache/`. A list in `paid` or `free` replaces the chain as a whole |
 | `chats`, `sources` | chat_id → name, `sessions.source` → caption |
 | `usage` | OAuth groups (SQL LIKE), tool-name grouping, the STT log pattern |

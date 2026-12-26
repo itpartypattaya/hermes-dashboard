@@ -4,6 +4,16 @@
 
 - **What a former reserve cost stays in "Economics"** when the main model is not on a subscription and no reserve is left in the chain. The card
   said "≈$0.00" while the table of models had the money. "Who answered" shows its requests too.
+- **Settings can no longer make the build overwrite a file.** `providers.primary.quota_cache` is a path the build writes to, and it could be changed from the
+  browser: with the password of the dashboard, `config.yaml` of the agent could be replaced. It is changed only in the file on the server now, like the other paths.
+- **Inside Hermes a time zone given by its name alone works.** `"timezone": {"name": "Asia/Bangkok"}` in the settings of the plugin gave UTC. A name that is
+  not found is named in the log of the build; the zone of the machine was taken without a word.
+- **The bill of the provider is not called an estimate.** Where the main model is paid by usage and all the money comes from real bills, "Economics" says so.
+- "Automation" stays on the page when `state.db` cannot be opened. An agent whose folder has `#` or `%` in its name has its numbers. A section of the wrong
+  kind in `dashboard.json`, such as `"providers": []`, is named in the log and replaced by the defaults; it used to stop the build.
+- The capability map does not show what is written in `memory.provider` when it is not a name.
+- **All eight translations read again in full, 117 corrections.** Among them: Settings and Config had one name in Spanish, "60+ days" read as "sixty-odd" in
+  Simplified Chinese, some texts sent the reader to a tab by a name it does not have. In Arabic a date and the number after it stood in the wrong order.
 - The README says how to install the dashboard inside Hermes, and names the two ways to have it at the top. The installation on a web server
   starts from four settings instead of the file of an example, which named Codex the main provider for everybody; it says how to update, go back
   and remove. `examples/nginx.conf` names the folder of the pages.

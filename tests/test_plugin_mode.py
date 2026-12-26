@@ -516,6 +516,19 @@ class TheClock(Case):
         for yaml in ("model: x\n", "timezone: ''\n", "timezone: Mars/Olympus\n"):
             self.assertEqual(self.hours(yaml)[0], timedelta(seconds=local), yaml)
 
+    def test_the_name_alone_is_enough_in_its_own_settings(self):
+        """As the READMEs say. Without the offset beside it the pages were in UTC."""
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo("Asia/Kolkata")
+            there = timedelta(hours=5, minutes=30)
+        except Exception:  # noqa: BLE001 — Windows without tzdata: the zone of the machine, and still not UTC
+            there = timedelta(seconds=time.localtime().tm_gmtoff)
+        self.data.mkdir(parents=True)
+        for zone in ({"name": "Asia/Kolkata"}, "Asia/Kolkata"):
+            (self.data / "dashboard.json").write_text(json.dumps({"timezone": zone}), encoding="utf-8")
+            self.assertEqual(self.hours("model: x\n")[0], there, zone)
+
     def test_a_zone_in_its_own_settings_wins(self):
         self.data.mkdir(parents=True)
         (self.data / "dashboard.json").write_text(json.dumps({"timezone": {"name": "Asia/Tokyo", "offset_hours": 9, "label": "JST"}}),
