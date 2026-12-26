@@ -13,7 +13,7 @@ const ID = 'hermes-agent-dashboard'
 const PATH = '/agent-pages'
 const POLL_MS = 2000
 const LONGEST = 2 * 1024 * 1024    // the longest address Chromium opens; past it the frame stays blank and says nothing
-const PATIENCE_MS = 600      // a page built before 0.17.2 does not say what it shows: after this long it is shown anyway
+const PATIENCE_MS = 600      // a page built before 0.18.0 does not say what it shows: after this long it is shown anyway
 const GIVE_UP = 5       // answers in a row that are errors: the plugin was switched off, the login has ended
 const PANEL = ID + '-panel'
 

@@ -1812,5 +1812,15 @@
   "paid fallback {u}, only when the primary was down": "платный резерв {u}, лишь на сбоях основной модели",
   "the main model outside of it {u}": "основная модель вне подписки {u}",
   "the subscription {u}": "подписка {u}",
-  "This period could not be counted; the log of the build says why.": "Этот период посчитать не удалось; причина в логе сборки."
+  "This period could not be counted; the log of the build says why.": "Этот период посчитать не удалось; причина в логе сборки.",
+  "The year by day": "Год по дням",
+  "requests the model answered": "запросы, на которые модель ответила",
+  "Days with work": "Дней с работой",
+  "Busiest day": "Самый загруженный день",
+  "By month": "По месяцам",
+  "Month": "Месяц",
+  "{n} of {m}": "{n} из {m}",
+  "The first request here is of {d}.": "Первый запрос здесь от {d}.",
+  "Chats deleted in Hermes before {d} are not counted.": "Чаты, удалённые в Hermes до {d}, не посчитаны.",
+  "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "Каждый шаг агента с инструментом — это запрос, в том числе в задачах по расписанию и у субагентов. То, что агент только читал в группах, не считается, служебные запросы тоже."
 }

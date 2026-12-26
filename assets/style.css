@@ -466,6 +466,30 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .stc.z{background:var(--edge3);height:3px}
 @media(max-width:640px){.stack{gap:2px}}
 
+/* "The year by day": 53 weeks. A cell is as large as the card allows; on a phone the weeks scroll, and row-reverse opens them at
+   the last one without a script, for the tab is hidden while the page loads. */
+.yr{container-type:inline-size;position:relative;z-index:2;margin:12px 0 2px}
+.yr{display:flex;align-items:flex-end;gap:8px}
+.yrw,.yrg,.yrm{--c:clamp(10px,(100cqi - 40px - 156px) / 53,18px);display:grid;gap:3px}
+.yrw{grid-template-rows:repeat(7,var(--c));flex:0 0 auto;min-width:30px}
+.yrw b,.yrm b{font-family:var(--f-num);font-size:11px;font-weight:400;line-height:var(--c);color:var(--ink3);white-space:nowrap}
+.yrs{display:flex;flex-direction:row-reverse;flex:1 1 0;min-width:0;overflow-x:auto;scrollbar-width:none}
+.yrs::-webkit-scrollbar{display:none}
+.yrs>div{flex:0 0 auto;margin-inline-end:auto}
+.yrm{grid-template-columns:repeat(53,var(--c));margin-bottom:4px}
+.yrm b{width:0}
+.yrg{grid-template-rows:repeat(7,var(--c));grid-auto-flow:column;grid-auto-columns:var(--c)}
+.yrg i{border-radius:3px}
+:is(.yrg,.spleg) .a0{background:color-mix(in srgb,var(--ink3) 16%,transparent)}
+:is(.yrg,.spleg) .no{box-shadow:inset 0 0 0 1px var(--edge)}
+:is(.yrg,.spleg) .a1{background:color-mix(in srgb,var(--lime) 28%,var(--edge3))}:is(.yrg,.spleg) .a2{background:color-mix(in srgb,var(--lime) 50%,var(--edge3))}
+:is(.yrg,.spleg) .a3{background:color-mix(in srgb,var(--lime) 74%,var(--edge3))}:is(.yrg,.spleg) .a4{background:var(--lime)}
+.yrt{margin-inline-start:auto;font-family:var(--f-num);font-weight:500;color:var(--ink2)}
+.yrd{margin-top:14px;font-size:12px;position:relative;z-index:2}
+.yrd summary{cursor:pointer;color:var(--ink2)}
+.yrd table{margin-top:8px;max-width:460px}
+@media print{.yrw,.yrg,.yrm{--c:clamp(6px,(100cqi - 40px - 156px) / 53,18px)}}     /* paper does not scroll */
+
 /* bars (new view) */
 .cols{display:flex;align-items:flex-end;gap:5px;height:74px;position:relative;z-index:2}
 .cols i{flex:1;border-radius:3px 3px 0 0;background:linear-gradient(180deg,var(--lime),var(--lime-dim));opacity:.75;

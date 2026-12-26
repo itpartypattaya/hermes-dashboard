@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import (embedded, gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
                gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
-               gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, periods, provider_status, quota_history, render, sysinfo,
+               gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, gen_year, history, periods, provider_status, quota_history, render, sysinfo,
                usage_history)
 from .common import (active, atomic_write, bills, deliberate_paid, esc, fallback, fill_zone, fmt_tok, home, lost_zone,
                      primary, primary_id, read_text_safe, recorded_id, scalar, sessions_from, usage_from, yaml_get)
@@ -366,7 +366,8 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
         cards = "".join((_safe("prompt-card", lambda: gen_prompt.card(prompt)),
                          _safe("answers", lambda: gen_turns.card(turns)),
                          _safe("tool-failures", lambda: gen_tool_failures.card(tools)),
-                         _safe("skills-unused", lambda: gen_skill_use.card(skill_use))))
+                         _safe("skills-unused", lambda: gen_skill_use.card(skill_use)),
+                         _safe("year", gen_year.card)))
         deltas = history.badges(change)
         usage, analytics = _safe("usage", gen_usage.build, ("", ""))
         title = f'{cfg.get("agent.name")} — {_("system dashboard")}'

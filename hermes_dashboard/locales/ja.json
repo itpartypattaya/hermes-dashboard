@@ -1769,5 +1769,15 @@
   "paid fallback {u}, only when the primary was down": "有料の予備モデル {u}（メインモデルが使えなかったときのみ）",
   "the main model outside of it {u}": "サブスクリプション外のメインモデル {u}",
   "the subscription {u}": "サブスクリプション {u}",
-  "This period could not be counted; the log of the build says why.": "この期間は集計できませんでした。理由は作成時のログにあります。"
+  "This period could not be counted; the log of the build says why.": "この期間は集計できませんでした。理由は作成時のログにあります。",
+  "The year by day": "1 年間の日別の動き",
+  "requests the model answered": "モデルが応答したリクエスト",
+  "Days with work": "稼働した日数",
+  "Busiest day": "最も忙しかった日",
+  "By month": "月別",
+  "Month": "月",
+  "{n} of {m}": "{n} / {m}",
+  "The first request here is of {d}.": "ここでの最初のリクエストは {d} です。",
+  "Chats deleted in Hermes before {d} are not counted.": "{d} より前に Hermes で削除されたチャットは含まれません。",
+  "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "ツールを使うエージェントの各ステップが 1 件のリクエストです。cron ジョブやサブエージェントの処理も含みます。グループで読んだだけのものと補助的なリクエストは数えません。"
 }
