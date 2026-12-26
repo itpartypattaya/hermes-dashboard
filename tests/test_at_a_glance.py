@@ -248,7 +248,7 @@ class RequestsByChat(HomeCase):
                         api_call_count=calls, chat_id="-100500", chat_type="group", display_name=title)
         self.insert("sessions", id="d", source="telegram", model="gpt-test", billing_provider="openai-codex", started_at=self.now - DAY,
                     api_call_count=2, chat_id="-100501", chat_type="group", display_name="Neighbours")
-        rows = re.findall(r'class="blab">([^<]*)<.*?class="bval">([^<]*)<', gen_chats.build())
+        rows = re.findall(r'class="blab">([^<]*)<.*?class="bval">([^<]*)<', gen_chats.card(30))
         self.assertEqual(rows, [("Garden &amp; pantry", "15 · 3 sess."), ("Neighbours", "2 · 1 sess.")])
 
 

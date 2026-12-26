@@ -277,7 +277,7 @@ DASHBOARD_JSON = {
     "timezone": {"name": "Europe/Berlin", "offset_hours": 2, "label": "CEST"},
     "providers": {
         "primary": {"id": "openai-codex", "label": "Codex", "billing": "subscription",
-                    "subscription_usd_month": 20, "weekly_input_budget": 25000000,
+                    "subscription_usd_month": 20, "subscription_since": ran(150 * 24)[:10], "weekly_input_budget": 25000000,
                     "ref_in_per_m": 1.25, "ref_out_per_m": 10.0, "quota_cache": "cache/quota.json"},
         "paid": [{"id": "anthropic", "label": "Claude Sonnet", "in_per_m": 3.0, "out_per_m": 15.0,
                   "cost_cache": "cache/anthropic_cost.json", "rank": 1},
@@ -571,6 +571,19 @@ def demo_prompt(home: Path, db: sqlite3.Connection) -> None:
                "WHERE source = 'telegram' ORDER BY started_at DESC LIMIT 1)", ("a" * 64, "b" * 64))
 
 
+def demo_past(now: float) -> list:
+    """Four months before the last one, for "All time". Dice of their own: the numbers of the last month stay as they were."""
+    dice, out = random.Random(11), []
+    for day in range(150, 31, -1):
+        for n in range(dice.randint(0, 5)):
+            ts, chat, calls, inp = now - day * 86400 - n * 900, dice.choice(CHATS), dice.randint(1, 18), dice.randint(4000, 180000)
+            paid = dice.random() > 0.96
+            out.append((f"p{day}_{n}", "telegram", "", "claude-sonnet-5" if paid else "gpt-5.6-terra", ts, dice.randint(2, 30), dice.randint(0, 20), inp,
+                        inp // 12, inp * 6, inp // 20, "anthropic" if paid else "openai-codex", round(dice.uniform(.05, .6), 3) if paid else 0.0,
+                        "estimated" if paid else "included", None, calls, *chat))
+    return out
+
+
 def build_home(home: Path) -> None:
     (home / "cache").mkdir(parents=True, exist_ok=True)
     (home / "memories").mkdir(exist_ok=True)
@@ -651,9 +664,11 @@ def build_home(home: Path) -> None:
             for _t in range(RNG.randint(0, 6)):
                 msgs.append((sid, "tool", RNG.choice(TOOLS), ts + RNG.randint(1, 500), "{}"))
     msgs += [(rows[-1][0], "tool", tool, ts, content) for tool, content, ts in demo_failures(now)]
+    last = rows[-1][0]
+    rows += demo_past(now)
     db.executemany("INSERT OR IGNORE INTO sessions VALUES (" + ",".join("?" * 19) + ")", rows)
     db.executemany("INSERT INTO messages(session_id, role, tool_name, timestamp, content) VALUES (?,?,?,?,?)", msgs)
-    db.executemany("INSERT INTO session_model_usage VALUES (" + ",".join("?" * 14) + ")", demo_helpers(rows[-1][0], now))
+    db.executemany("INSERT INTO session_model_usage VALUES (" + ",".join("?" * 14) + ")", demo_helpers(last, now))
     demo_turns(db, now)
     demo_prompt(home, db)
     db.commit()

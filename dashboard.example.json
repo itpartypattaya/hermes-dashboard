@@ -51,6 +51,7 @@
       "label": "Codex",
       "billing": "subscription",
       "subscription_usd_month": 20,
+      "subscription_since": "2026-03-18",
       "weekly_input_budget": 25000000,
       "ref_in_per_m": 1.25,
       "ref_out_per_m": 10.0,
