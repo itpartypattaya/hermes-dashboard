@@ -73,7 +73,7 @@
   "Cache write · 5m": "Запись кэша · 5м",
   "Cache · 30d": "Кэш · 30д",
   "Calls over 30 days (messages.tool_name). OAuth to your own account — no per-call charge, within the free quotas; not the paid model API above.": "Вызовы за 30 дней (messages.tool_name). OAuth к собственному аккаунту: за вызовы не платим, хватает бесплатных квот. Это не платный API моделей выше.",
-  "Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (see the Config view: stt.provider, tts.provider), not the model that decides.": "Вызовы за 30 дней из state.db; распознавание речи — из agent.log (сколько хранит лог, {s}, а не 30 дней). Распознавание картинок тарифицируется {b} (auxiliary.vision); речь и остальное — вспомогательные провайдеры (вкладка «Конфиг»: stt.provider, tts.provider), решений они не принимают.",
+  "Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (stt.provider, tts.provider in config.yaml), not the model that decides.": "Вызовы за 30 дней из state.db; распознавание речи — из agent.log (сколько хранит лог, {s}, а не 30 дней). Распознавание картинок тарифицируется {b} (auxiliary.vision); речь и остальное — вспомогательные провайдеры (stt.provider, tts.provider в config.yaml), решений они не принимают.",
   "Capability map": "Карта возможностей",
   "Caption": "Подпись",
   "Channels": "Каналы",
@@ -1711,5 +1711,7 @@
   "Needed by the Config view, which imports the running core. Empty means that view stays off; everything else still builds.": "Нужен разделу «Конфиг»: он импортирует работающее ядро. Пусто — раздел выключен, остальное собирается.",
   "hermes command": "команда hermes",
   "A copy of the quota as JSON for scripts of your own. The page does not need it.": "Копия квоты в JSON для ваших скриптов. Странице она не нужна.",
-  "It answers about keys, quotas and balances. Empty = found by itself.": "Отвечает о ключах, квоте и остатках. Пусто — найдётся сама."
+  "It answers about keys, quotas and balances. Empty = found by itself.": "Отвечает о ключах, квоте и остатках. Пусто — найдётся сама.",
+  "when the page is opened": "при открытии страницы",
+  "Everything below is as of {t}. Press Refresh above.": "Всё ниже — на {t}. Нажмите «Обновить» вверху."
 }

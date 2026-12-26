@@ -7,7 +7,7 @@ TTS, memory provider), skills (skills/ + SKILL.md descriptions; "ours" = the
 .gitignore allowlist when enabled), bundled skill packs, cron count.
 Curated: dashboard.json connectors.descriptions / connectors.extra_cards.
 
-config.yaml is read with PyYAML when available, otherwise through the Hermes
+config.yaml is read with PyYAML or ruamel.yaml when available, otherwise through the Hermes
 venv python (paths.venv_python) — the system python usually has no yaml.
 """
 from __future__ import annotations
@@ -18,10 +18,12 @@ import re
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .common import primary, esc, home, jobs_path, read_text_safe, rows
 from .config import Config, current
 from .i18n import _, set_lang
+from .read_yaml import read_yaml
 from . import gen_memory, render, sysinfo
 
 GMAIL_OK_LEVELS = {"full", "write", "readwrite", "send", "compose", "modify", "organize"}
@@ -41,8 +43,7 @@ def load_yaml_config() -> dict:
     if not p.is_file():
         return {}
     try:
-        import yaml  # type: ignore
-        return yaml.safe_load(read_text_safe(p)) or {}
+        return read_yaml(read_text_safe(p)) or {}
     except ImportError:
         pass
     except Exception as e:  # noqa: BLE001
@@ -51,18 +52,20 @@ def load_yaml_config() -> dict:
     py = current().venv_python
     if py and os.path.isfile(py):
         try:
-            r = subprocess.run([py, "-c", "import json,sys,yaml;print(json.dumps(yaml.safe_load(open(sys.argv[1],encoding='utf-8')) or {}))", str(p)],
-                               capture_output=True, text=True, timeout=30)
+            r = subprocess.run([py, str(Path(__file__).parent / "read_yaml.py"), str(p)],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             if r.returncode == 0:
                 return json.loads(r.stdout or "{}")
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
-    sys.stderr.write("[connectors] no PyYAML and no venv python — capability map is minimal\n")
+    sys.stderr.write("[connectors] no YAML library and no venv python — capability map is minimal\n")
     return {}
 
 
 def our_skill_names() -> list[str]:
-    """Custom skills: .gitignore allowlist entries `!/skills/<name>/` (when enabled), else all skills/."""
+    """Custom skills: .gitignore allowlist entries `!/skills/<name>/` (when enabled), else every folder of skills/ that holds
+    more than what Hermes brought along (its own list is skills/.bundled_manifest)."""
     names: list[str] = []
     if current().get("connectors.skills_from_gitignore", True):
         try:
@@ -75,9 +78,19 @@ def our_skill_names() -> list[str]:
         if names:
             return names
     try:
-        return sorted(d for d in os.listdir(home() / "skills") if (home() / "skills" / d).is_dir())
+        folders = sorted(d for d in os.listdir(home() / "skills")
+                         if not d.startswith((".", "_")) and (home() / "skills" / d).is_dir())
     except OSError:
         return []
+    stock = {line.partition(":")[0].strip() for line in read_text_safe(home() / "skills" / ".bundled_manifest").splitlines()} - {""}
+    return [d for d in folders if not (stock and _only_stock(home() / "skills" / d, stock))]
+
+
+def _only_stock(folder: Path, stock: set[str]) -> bool:
+    """A folder of skills where each one, by its own name or that of its folder, is on the list of Hermes."""
+    found = list(folder.rglob("SKILL.md"))
+    named = [re.search(r"^name:[ \t]*[\"']?([^\"'#\n]+)", read_text_safe(f)[:2000], re.M) for f in found]
+    return bool(found) and all(f.parent.name in stock or (n and n[1].strip() in stock) for f, n in zip(found, named))
 
 
 def skill_desc(name: str) -> str:
@@ -402,7 +415,7 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
          f'<footer><span>{_("Private dashboard")} · {_("the map is generated from the real config")}</span>'
          f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-dashboard"}</span></footer>',
          '</div></main>', render.bottom_tabs(cfg, lang, "", current_page="connectors"),
-         render.script(), "<script>" + render.CONNECTORS_JS + "</script></body></html>"]
+         render.script(), render.script_tag(render.CONNECTORS_JS), "</body></html>"]
     return "\n".join(o)
 
 

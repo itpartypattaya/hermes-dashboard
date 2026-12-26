@@ -34,7 +34,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
-CACHE = HOME / "cache" / "anthropic_cost.json"
+CACHE = Path(os.environ.get("HERMES_DASHBOARD_CACHE_DIR") or HOME / "cache") / "anthropic_cost.json"
 ENDPOINT = "https://api.anthropic.com/v1/organizations/cost_report"
 
 
@@ -157,7 +157,7 @@ def _csv_source() -> Path | None:
     explicit = os.environ.get("HERMES_DASHBOARD_ANTHROPIC_COST_CSV", "").strip()
     if explicit and Path(explicit).is_file():
         return Path(explicit)
-    cache_dir = HOME / "cache"
+    cache_dir = CACHE.parent
     if not cache_dir.is_dir():
         return None
     seen: dict[Path, float] = {}

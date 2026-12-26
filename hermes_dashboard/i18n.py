@@ -125,3 +125,15 @@ def punctuate(html: str) -> str:
         out += [marks(html[at:m.start()]), m[0]]
         at = m.end()
     return "".join(out) + marks(html[at:])
+
+
+def pl(n: int, forms: str) -> str:
+    """Pick the plural form of an already translated "one|other" (en) or "one|few|many" (ru) key."""
+    parts = forms.split("|")
+    if len(parts) == 3:
+        i = 0 if n % 10 == 1 and n % 100 != 11 else 1 if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 2
+    elif len(parts) == 2:
+        i = 0 if n == 1 else 1
+    else:
+        i = 0
+    return parts[i].format(n=n)

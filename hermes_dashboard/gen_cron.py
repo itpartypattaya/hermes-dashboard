@@ -12,12 +12,12 @@ import re
 import sqlite3
 import subprocess
 import time
+from contextlib import closing
 
 from .common import (active, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary, primary_id, recorded_id, reserves, reserves_stated,
                      sec, usage_from)
 from .config import current
-from .gen_memory_map import pl
-from .i18n import _, lang
+from .i18n import _, lang, pl
 
 LB_CLASS = {"lime": "lb", "cy": "lbc", "am": "lba", "n": "lbd"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -107,7 +107,13 @@ def freq_label(expr: str) -> str:
     return expr
 
 
+def _sources() -> str:
+    return "jobs.json" if current().data else "jobs.json + crontab"
+
+
 def load_system_jobs():
+    if current().data:          # inside Hermes the crontab is not ours to read
+        return [], []
     try:
         txt = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
@@ -312,7 +318,7 @@ def cron_db_stats() -> tuple[int, int]:
     if not db_path().is_file():
         return -1, -1
     try:
-        with sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)) as db:
             row = db.execute("SELECT count(DISTINCT id), coalesce(sum(input_tokens),0) FROM " + usage_from() + " "
                              "WHERE source='cron' AND " + active() + " "
                              "AND started_at >= strftime('%s','now','-7 days')").fetchone()
@@ -405,7 +411,7 @@ def job_telemetry_card() -> str:
     raw = read_jobs() or []
     names = {j.get("id"): j.get("name") or j.get("id", "?") for j in raw}
     try:
-        with sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             # an older state.db has no admissions table: its sessions carry the job in their id
             admissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_admissions'"
@@ -520,7 +526,7 @@ def build(skipped=()) -> str:
               + _("no fixed time of day") + '</span></h2><div class="body"><div class="algo">'
               + esc(" · ".join(sorted(background))) + '</div></div></div>') if background else ""
         return sec(_("Day schedule and efficiency"),
-                   f'{cfg.get("timezone.name", "UTC")} · jobs.json + crontab · ' + _("run economics"),
+                   f'{cfg.get("timezone.name", "UTC")} · ' + _sources() + ' · ' + _("run economics"),
                    bg + rest)
     X0, X1 = 310, 790
     LBL, RIGHT, NAME_MAX, ROW_H, TOP = 0, 884, 44, 40, 52
@@ -575,7 +581,7 @@ def build(skipped=()) -> str:
     legend_items.append((str(cfg.get("cron.system_category.class", "n")), cfg.text(cfg.get("cron.system_category.legend", ""), lang())))
     css_var = {"lime": "lime", "cy": "cyan", "am": "amber", "n": "neutral"}
     legend = ('<div class="dglg">' + "".join(f'<span><i style="background:var(--{css_var.get(c, c)})"></i>{esc(l)}</span>' for c, l in legend_items if l) + bg_note + '</div>')
-    return sec(_("Day schedule and efficiency"), f'{cfg.get("timezone.name", "UTC")} · jobs.json + crontab · ' + _("run economics"),
+    return sec(_("Day schedule and efficiency"), f'{cfg.get("timezone.name", "UTC")} · ' + _sources() + ' · ' + _("run economics"),
                f'<div class="blk"><h2><em>◆</em> {_("Day axis")} <span>{_("when what wakes up")}</span></h2>'
                '<div class="body"><div class="dg">' + "".join(parts) + '</div>' + legend + '</div></div>'
                + efficiency_card(skipped) + billing_card() + job_telemetry_card())

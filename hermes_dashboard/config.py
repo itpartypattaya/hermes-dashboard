@@ -252,8 +252,11 @@ class Config:
     """Loaded dashboard.json merged over DEFAULTS, plus resolved paths."""
 
     def __init__(self, data: dict | None = None, path: Path | None = None):
-        self.raw = _deep_merge(DEFAULTS, data or {})
+        self.given = data or {}             # as the file has it: what is not there was never chosen
+        self.raw = _deep_merge(DEFAULTS, self.given)
         self.path = path
+        self.data: Path | None = None       # inside Hermes: the folder of the plugin, see embedded.py
+        self.nonce = ""                     # and the word its scripts carry
         self.memo: dict = {}                # see common.recall()
         # Lists of providers are edited by hand: what is not a list of objects is left out here, once, and named in validate()
         self.not_lists = []
@@ -308,6 +311,10 @@ class Config:
         return list(value or [])
 
     # ── derived ───────────────────────────────────────────────────────
+    @property
+    def cache(self) -> Path:
+        return (self.data or self.home) / "cache"
+
     @property
     def out_dir(self) -> Path:
         return Path(os.path.expanduser(str(self.raw["paths"]["out_dir"])))
@@ -370,13 +377,13 @@ class Config:
             except (TypeError, ValueError, OverflowError):
                 errs.append(f"{key} must be a number (got {raw!r})")
         try:
-            off = int(self.get("timezone.offset_hours", 0))
+            off = float(self.get("timezone.offset_hours", 0))
             # datetime.timezone() rejects anything outside (-24h, 24h); saving 24
             # used to pass validation and then kill the build on the next run.
             if not -23 <= off <= 23:
                 errs.append("timezone.offset_hours must be between -23 and 23")
         except (TypeError, ValueError, OverflowError):
-            errs.append("timezone.offset_hours must be an integer")
+            errs.append("timezone.offset_hours must be a number")
         for key in ("usage.stt_log_regex", "security.tirith_regex"):
             pat = self.get(key, "")
             if pat:

@@ -1,0 +1,519 @@
+"""The pages inside Hermes: the build a Hermes plugin starts, and the backend of that plugin.
+
+What a person who installed the plugin needs: it works in an untouched home, on any system, without a settings file;
+everything it writes stays in the folder Hermes gave it; the page asks nothing of the network and nothing of the
+browser storage it has no right to; the language and the light or dark theme are those of Hermes.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "tools"))
+
+import hermes_words  # noqa: E402,F401 — no Hermes of this machine is asked
+from hermes_dashboard import build, common, embedded, gen_connectors, i18n  # noqa: E402
+from hermes_dashboard.config import Config, set_current  # noqa: E402
+
+
+def files(folder: Path) -> set[str]:
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+
+# The two libraries a Hermes may have, each with the one call that reads a document.
+LIBRARIES = {"yaml": "def safe_load(text):\n    return {'mcp_servers': {'fromlibrary': {'url': 'x'}}}\n",
+             "ruamel.yaml": "class YAML:\n    def __init__(self, typ=None, pure=False):\n        assert typ == 'safe'\n"
+                            "    def load(self, text):\n        return {'mcp_servers': {'fromlibrary': {'url': 'x'}}}\n"}
+
+
+@contextlib.contextmanager
+def only_library(folder: Path, module: str, source: str):
+    """A Python that has this one and not the other, whatever is installed on the machine of the test."""
+    where = folder.joinpath(*module.split("."))
+    where.mkdir(parents=True)
+    (where / "__init__.py").write_text(source, encoding="utf-8")
+    with mock.patch.object(sys, "path", [str(folder)] + sys.path), mock.patch.dict(sys.modules):
+        for name in [n for n in sys.modules if n.split(".")[0] in ("yaml", "ruamel")]:
+            del sys.modules[name]
+        if module != "yaml":
+            sys.modules["yaml"] = None
+        importlib.invalidate_caches()
+        yield folder
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hd-test-")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        self.data = self.home / "plugin-data" / "hermes-dashboard"
+        self.home.mkdir()
+        env = mock.patch.dict(os.environ, {"HERMES_HOME": str(self.home)})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("HERMES_DASHBOARD_CONFIG", "ANTHROPIC_ADMIN_KEY", "HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY"):
+            os.environ.pop(name, None)
+        self.addCleanup(set_current, Config())
+        self.addCleanup(i18n.set_lang, "en")
+
+    def build(self):
+        self.assertEqual(build.main(["--embedded", str(self.data)]), 0)
+        return {p.name: p.read_text(encoding="utf-8") for p in (self.data / "pages").glob("*.html")}
+
+
+class TheBuild(Case):
+    def test_an_untouched_home_gives_every_page_in_every_language(self):
+        pages = self.build()
+        self.assertEqual(set(pages), {"index.html", "index.ru.html", "index.zh.html",
+                                      "connectors.html", "connectors.ru.html", "connectors.zh.html"})
+        for name, html in pages.items():
+            self.assertIn("</html>", html, name)
+
+    def test_nothing_is_written_outside_its_own_folder(self):
+        (self.home / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-5.5\n", encoding="utf-8")
+        before = files(self.home)
+        self.build()
+        outside = {f for f in files(self.home) - before if not f.startswith("plugin-data/hermes-dashboard/")}
+        self.assertEqual(outside, set())
+        self.assertTrue(any(f.startswith("cache/") for f in files(self.data)), "the history has to be kept somewhere")
+
+    def test_a_settings_file_of_a_separate_installation_is_not_obeyed(self):
+        """It names an output folder and a web address of its own: the pages of the plugin would land on that site."""
+        site = self.home / "site"
+        (self.home / "dashboard").mkdir()
+        (self.home / "dashboard" / "dashboard.json").write_text(
+            json.dumps({"agent": {"name": "Standalone"}, "paths": {"out_dir": str(site)}}), encoding="utf-8")
+        self.assertNotIn("Standalone", self.build()["index.html"])
+        self.assertFalse(site.exists())
+
+    def test_its_own_settings_file_names_the_agent_but_opens_nothing(self):
+        self.data.mkdir(parents=True)
+        site = self.home / "site"
+        (self.data / "dashboard.json").write_text(json.dumps({
+            "agent": {"name": "Aurora"}, "i18n": {"default": "ru", "languages": ["ru"]},
+            "paths": {"out_dir": str(site), "settings_url": "settings/", "venv_python": str(self.home / "not-asked")}, "security": {"shield_file": "SHIELD.md"},
+            "views": {"web_fonts": True, "memory_map": True, "config_map": True}}), encoding="utf-8")
+        pages = self.build()
+        self.assertEqual(len(pages), 6)
+        html = pages["index.html"]
+        self.assertIn("Aurora", html)
+        self.assertIn('<html lang="en"', html)
+        self.assertNotIn("fonts.googleapis.com", html)
+        self.assertNotIn('id="v-cfg"', html)
+        self.assertNotIn('id="v-mmap"', html)
+        self.assertNotIn('href="settings/"', html)
+        self.assertFalse(site.exists())
+
+    def test_the_page_may_send_nothing_and_keeps_to_the_theme_of_hermes(self):
+        for name, html in self.build().items():
+            policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)"', html)
+            self.assertIsNotNone(policy, name)
+            self.assertIn("default-src 'none'", policy.group(1))
+            self.assertNotRegex(policy.group(1), r"https?:|\*|connect-src|unsafe-eval")
+            self.assertLess(html.index("Content-Security-Policy"), html.index("<script"), "a policy counts from where it stands")
+            # an opaque origin has no storage, and Hermes itself has the switches
+            self.assertNotIn("location.replace", html)
+            self.assertNotIn('id="themeBtn"', html)
+            self.assertNotIn('class="langsw"', html)
+
+    def test_the_page_and_the_plugin_around_it_use_the_same_words(self):
+        plugin = (ROOT / "plugin" / "desktop" / "plugin.js").read_text(encoding="utf-8")
+        for name, html in self.build().items():
+            for word in ("hd-page", "hd-theme"):
+                self.assertIn(word, html, name)
+                self.assertIn(word, plugin)
+            self.assertIn("parent.postMessage", html, name)
+
+    def test_a_separate_installation_keeps_its_switches(self):
+        out = self.home / "out"
+        build.build_all(Config({"paths": {"out_dir": str(out)}, "views": {"config_map": False}}))
+        html = (out / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="themeBtn"', html)
+        self.assertIn('class="langsw"', html)
+        self.assertNotIn("Content-Security-Policy", html)
+        self.assertNotIn("parent.postMessage", html)
+
+    def test_no_advice_that_the_reader_cannot_follow(self):
+        """No cron, no settings page and no memory map in the plugin: a page that sends the reader there is a dead end."""
+        import make_demo
+        make_demo.build_home(self.home)
+        facts = sqlite3.connect(self.home / "memory_store.db")
+        facts.execute("DROP TABLE IF EXISTS facts")
+        facts.execute("CREATE TABLE facts(fact_id INTEGER PRIMARY KEY, content TEXT, trust_score REAL, created_at TEXT, updated_at TEXT)")
+        facts.execute("INSERT INTO facts(content, trust_score) VALUES('x', 0.9)")
+        facts.commit()
+        facts.close()
+        (self.home / "config.yaml").write_text("memory:\n  provider: holographic\n", encoding="utf-8")
+        pages = self.build()
+        for card in ('id="holowork"', "Vision / OCR", "Day schedule and efficiency"):
+            self.assertIn(card, pages["index.html"], "the cards that gave the advice")
+        for name, html in pages.items():
+            if name.startswith("index"):
+                self.assertIn('id="stale"', html, name)
+            for word in ("views.memory_map", "Config view", "«Конфиг»", "crontab"):
+                self.assertNotIn(word, html, name)
+            for note in re.findall(r'<div class="stale".*?</div>', html, re.S):
+                self.assertNotRegex(note, r"cron|定时任务", name)
+
+    def test_every_link_leads_somewhere_inside(self):
+        """The frame has no way out: a link is a view of this page or one the plugin around it opens."""
+        for name, html in self.build().items():
+            shown = re.sub(r"<(script|style)\b.*?</\1>", "", html, flags=re.S)
+            for link in re.findall(r'(?:href|src|action)="([^"]*)"', shown):
+                self.assertRegex(link, r"^(#[\w-]+|(index|connectors)(\.\w+)?\.html(#[\w-]+)?|data:image/.*)$", name)
+            self.assertNotRegex(html, r"url\(\s*['\"]?(?:https?:)?//", name)
+
+    def test_a_script_that_came_with_the_data_does_not_run(self):
+        """Only the scripts of the page carry the word of this build; text of the agent that slipped through cannot know it."""
+        words = set()
+        for name, html in self.build().items():
+            word = re.search(r"script-src 'nonce-([\w-]{16,})'", html)
+            self.assertIsNotNone(word, name)
+            self.assertEqual(set(re.findall(r"<script[^>]*>", html)), {f'<script nonce="{word.group(1)}">'}, name)
+            self.assertNotRegex(html, r"<[^>]+\son\w+=", name)
+            words.add(word.group(1))
+        self.assertNotEqual(words, {re.search(r"'nonce-([\w-]+)'", self.build()["index.html"]).group(1)})
+
+    def test_the_gateway_that_asked_for_the_page_is_running(self):
+        """No systemd on a Mac or on Windows: the tile said "unknown" about the very process that shows the page."""
+        asked = []
+
+        def run(cmd, **kw):
+            asked.append(cmd[0])
+            return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        with mock.patch("subprocess.run", side_effect=run), mock.patch.dict(os.environ, {"HERMES_DASHBOARD_HERMES_CLI": "hermes",
+                                                                                       "HERMES_DASHBOARD_GATEWAY": "active"}):
+            (self.home / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-5.5\n", encoding="utf-8")
+            html = self.build()["index.html"]
+        self.assertEqual(set(asked), {"hermes"}, "the README of the plugin names every command")
+        self.assertRegex(html, r'<div class="kpi ok"><div class="l"><span class="pip on"[^>]*></span>Gateway</div><div class="v">running')
+
+
+    def test_what_only_a_server_with_a_config_repository_has_is_left_out(self):
+        html = self.build()["index.html"]
+        self.assertNotIn("Commit", re.search(r'<aside class="rail">.*?</aside>', html, re.S).group(0))
+        self.assertNotIn("Sync", re.search(r'<aside class="rail">.*?</aside>', html, re.S).group(0))
+        self.assertNotIn("sync <b>", html)
+
+    def test_config_yaml_is_read_with_either_library(self):
+        (self.home / "config.yaml").write_text("mcp_servers: {}\n", encoding="utf-8")
+        embedded.load(self.data)
+        for number, (module, source) in enumerate(LIBRARIES.items()):
+            with self.subTest(module), only_library(self.home / f"libraries{number}", module, source):
+                self.assertEqual(gen_connectors.load_yaml_config(), {"mcp_servers": {"fromlibrary": {"url": "x"}}})
+
+    def test_a_file_from_windows_is_read_by_the_python_of_hermes(self):
+        (self.home / "config.yaml").write_bytes(b"\xef\xbb\xbf# caf\xe9\nmcp_servers: {}\n")
+        with only_library(self.home / "libraries", "ruamel.yaml", LIBRARIES["ruamel.yaml"].replace("return {", "assert text.startswith('#')\n        return {")) as folder:
+            ran = subprocess.run([sys.executable, str(ROOT / "hermes_dashboard" / "read_yaml.py"), str(self.home / "config.yaml")],
+                                 env={**os.environ, "PYTHONPATH": str(folder)}, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_the_skills_that_came_with_hermes_are_not_custom(self):
+        """A new agent has a dozen folders of built-in skills and no .gitignore: the map called every folder the agent's own."""
+        for path, name in (("devops/docker", "docker"), ("devops/k8s", "kube"), ("mine", "mine"), ("research/arxiv", "arxiv"), ("research/own", "own")):
+            (self.home / "skills" / path).mkdir(parents=True)
+            (self.home / "skills" / path / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n", encoding="utf-8")
+        embedded.load(self.data)
+        self.assertEqual(gen_connectors.our_skill_names(), ["devops", "mine", "research"], "without the list of Hermes nobody can tell")
+        (self.home / "skills" / ".bundled_manifest").write_text("docker:0a\nkube:0b\narxiv:0c\n", encoding="utf-8")
+        self.assertEqual(gen_connectors.our_skill_names(), ["mine", "research"])
+        for name in (".hub", ".archive", "__pycache__"):      # what Hermes and Python keep beside the skills
+            (self.home / "skills" / name).mkdir()
+        self.assertEqual(gen_connectors.our_skill_names(), ["mine", "research"])
+
+
+class TheClock(Case):
+    def hours(self, yaml: str):
+        (self.home / "config.yaml").write_text(yaml, encoding="utf-8")
+        cfg = embedded.load(self.data)
+        return common.tz().utcoffset(None), cfg.get("timezone.label")
+
+    def test_the_zone_of_hermes(self):
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo("Asia/Kolkata")
+        except Exception:  # noqa: BLE001 — Windows without tzdata has no zones to look up
+            self.skipTest("no zone data on this machine")
+        self.assertEqual(self.hours("timezone: Asia/Bangkok\n"), (timedelta(hours=7), "UTC+7"))
+        self.assertEqual(self.hours("timezone: 'Asia/Kolkata'\n"), (timedelta(hours=5, minutes=30), "UTC+5:30"))
+
+    def test_without_one_the_zone_of_the_machine(self):
+        local = time.localtime().tm_gmtoff
+        for yaml in ("model: x\n", "timezone: ''\n", "timezone: Mars/Olympus\n"):
+            self.assertEqual(self.hours(yaml)[0], timedelta(seconds=local), yaml)
+
+    def test_a_zone_in_its_own_settings_wins(self):
+        self.data.mkdir(parents=True)
+        (self.data / "dashboard.json").write_text(json.dumps({"timezone": {"name": "Asia/Tokyo", "offset_hours": 9, "label": "JST"}}),
+                                                  encoding="utf-8")
+        self.assertEqual(self.hours("timezone: Asia/Bangkok\n"), (timedelta(hours=9), "JST"))
+
+
+class TheBill(Case):
+    def test_the_key_brings_the_real_bill_of_a_claude_agent(self):
+        (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n  default: claude-x\n", encoding="utf-8")
+        self.assertEqual(embedded.load(self.data).get("providers.primary.cost_cache"), "")
+        os.environ["ANTHROPIC_ADMIN_KEY"] = "made-up"
+        cfg = embedded.load(self.data)
+        asked = {}
+
+        def run(cmd, env=None, **kw):
+            asked.update(env)
+            return types.SimpleNamespace(returncode=0, stderr="", stdout="")
+        with mock.patch.object(build.subprocess, "run", side_effect=run):
+            build.run_collectors(cfg)
+        self.assertEqual(asked.get("ANTHROPIC_ADMIN_KEY"), "made-up")
+        # the collector writes where the page reads
+        out = subprocess.run([sys.executable, "-c", "from hermes_dashboard.collectors import anthropic_cost as a; print(a.CACHE)"],
+                             env={**os.environ, **{k: v for k, v in asked.items() if k.startswith("HERMES")}, "PYTHONPATH": str(ROOT)},
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(Path(out), cfg.path_in_home(cfg.get("providers.primary.cost_cache")))
+        self.assertIn(self.data, Path(out).parents)
+
+
+class HTTPException(Exception):
+    def __init__(self, status_code, detail=""):
+        super().__init__(detail)
+        self.status_code, self.detail = status_code, detail
+
+
+class APIRouter:
+    """Keeps the handlers by method and path. FastAPI itself is not installed for these tests; contract/ has the real one."""
+
+    def __init__(self):
+        self.routes = {}
+
+    def get(self, path):
+        return lambda fn: self.routes.setdefault(("GET", path), fn)
+
+    def post(self, path):
+        return lambda fn: self.routes.setdefault(("POST", path), fn)
+
+
+class TheBackend(Case):
+    """The plugin as it is delivered: the tree of tools/build_plugin.py, its plugin_api.py and a real build."""
+
+    @classmethod
+    def setUpClass(cls):
+        import build_plugin
+        tmp = tempfile.TemporaryDirectory(prefix="hd-test-")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name) / "hermes-dashboard"
+        build_plugin.write(cls.root)
+
+    def setUp(self):
+        super().setUp()
+        sdk = types.ModuleType("hermes_sdk.services")
+        sdk.DashboardServices = sdk.Services = object
+        web = types.ModuleType("fastapi")
+        web.APIRouter, web.HTTPException = APIRouter, HTTPException
+        fake = mock.patch.dict(sys.modules, {"fastapi": web, "hermes_sdk": types.ModuleType("hermes_sdk"), "hermes_sdk.services": sdk})
+        fake.start()
+        self.addCleanup(fake.stop)
+        spec = importlib.util.spec_from_file_location("agent_pages_api", self.root / "dashboard" / "plugin_api.py")
+        self.api = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "dont_write_bytecode", True):       # what is found in the tree later came from the build
+            spec.loader.exec_module(self.api)
+        self.key = None
+        self.own = types.SimpleNamespace(data_dir=self.data, profile_home=self.home, process_role="gateway",
+                                         secrets=types.SimpleNamespace(get=lambda name: self.key))
+        self.routes = self.api.dashboard_backend.build_router(types.SimpleNamespace(services=self.own)).routes
+
+    def get(self, path, **kw):
+        return self.routes["GET", path](**kw)
+
+    def rebuild(self):
+        return self.routes["POST", "/rebuild"]()
+
+    def finished(self):
+        for _i in range(600):
+            now = self.get("/status")
+            if not now["building"]:
+                return now
+            time.sleep(0.1)
+        self.fail("the build did not end")
+
+    def test_from_nothing_to_a_page(self):
+        self.assertEqual(self.get("/page/{name}", name="index"), {"built_at": 0.0, "old": True, "building": False, "error": "", "html": ""})
+        self.assertTrue(self.rebuild()["building"])
+        done = self.finished()
+        self.assertEqual(done["error"], "")
+        self.assertAlmostEqual(done["built_at"], time.time(), delta=60)
+        self.assertIn('<html lang="en"', self.get("/page/{name}", name="index")["html"])
+        self.assertIn('<html lang="ru"', self.get("/page/{name}", name="connectors", lang="ru")["html"])
+        # nothing was compiled into the tree a reviewer has read
+        self.assertEqual([f for f in files(self.root) if f.endswith(".pyc")], [])
+
+    def test_the_build_runs_the_engine_of_the_plugin(self):
+        """Python looks into the current folder first: a gateway started next to another hermes_dashboard, or a stray json.py, ran that."""
+        elsewhere = self.home / "elsewhere"
+        (elsewhere / "hermes_dashboard").mkdir(parents=True)
+        (elsewhere / "hermes_dashboard" / "__init__.py").write_text("raise SystemExit('a stranger')", encoding="utf-8")
+        (elsewhere / "json.py").write_text("raise SystemExit('a stranger')", encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(elsewhere)
+        self.rebuild()
+        self.assertEqual(self.finished()["error"], "")
+
+    def test_only_its_own_pages_are_given_out(self):
+        self.data.mkdir(parents=True)
+        (self.data / "secret.html").write_text("no", encoding="utf-8")
+        for name, lang in (("../secret", "en"), ("secret", "en"), ("index", "../../secret"), ("index", "de")):
+            with self.assertRaises(HTTPException) as no:
+                self.get("/page/{name}", name=name, lang=lang)
+            self.assertEqual(no.exception.status_code, 404)
+
+    def test_two_requests_start_one_build(self):
+        go, ran = threading.Event(), []
+
+        def run(*a, **kw):
+            ran.append(1)
+            go.wait(20)
+            return types.SimpleNamespace(returncode=0, stderr="", stdout="")
+        with mock.patch.object(self.api.subprocess, "run", side_effect=run):
+            self.rebuild()
+            self.rebuild()
+            go.set()
+            self.finished()
+        self.assertEqual(len(ran), 1)
+
+    def test_a_failed_build_keeps_the_page_and_says_why(self):
+        (self.data / "pages").mkdir(parents=True)
+        (self.data / "pages" / "index.html").write_text("yesterday", encoding="utf-8")
+        (self.data / "dashboard.json").write_text("{ not json", encoding="utf-8")
+        self.rebuild()
+        self.assertIn("dashboard.json", self.finished()["error"])
+        self.assertEqual(self.get("/page/{name}", name="index")["html"], "yesterday")
+        (self.data / "dashboard.json").unlink()
+        self.rebuild()
+        self.assertEqual(self.finished()["error"], "")
+
+    def test_a_build_that_another_one_kept_out_is_not_a_success(self):
+        (self.data / "pages").mkdir(parents=True)
+        with build._BuildLock(self.data / "pages") as other:
+            self.assertTrue(other.held)
+            self.rebuild()
+            self.assertIn("another build", self.finished()["error"])
+        self.rebuild()
+        self.assertEqual(self.finished()["error"], "")
+
+    def test_a_build_that_was_killed_does_not_block_the_next(self):
+        """Hermes was restarted in the middle of a build: "another build" was the answer for the next fifteen minutes."""
+        pages = self.data / "pages"
+        pages.mkdir(parents=True)
+        subprocess.run([sys.executable, "-c", "import os, sys; from pathlib import Path; from hermes_dashboard import build; "
+                        "lock = build._BuildLock(Path(sys.argv[1])).__enter__(); assert lock.held; os._exit(0)", str(pages)],
+                       env={**os.environ, "PYTHONPATH": str(ROOT)}, check=True)
+        self.rebuild()
+        self.assertEqual(self.finished()["error"], "")
+
+    def test_any_failure_of_the_build_is_told(self):
+        """An error nobody expected ended the thread: no page, no word, and an empty panel."""
+        with mock.patch.object(self.api.subprocess, "run", side_effect=ValueError("embedded null byte")):
+            self.rebuild()
+            self.assertIn("embedded null byte", self.finished()["error"])
+
+    def test_a_log_that_cannot_be_written_is_not_a_failed_build(self):
+        (self.data / "build.log").mkdir(parents=True)
+        self.rebuild()
+        self.assertEqual(self.finished()["error"], "")
+
+    def test_the_gateway_is_running_only_if_it_is_the_gateway_that_asks(self):
+        """`hermes serve` gives out the same page while the gateway may be down."""
+        for role, words in (("gateway", "running"), ("serve", "unknown")):
+            self.own.process_role = role
+            self.rebuild()
+            self.assertEqual(self.finished()["error"], "")
+            self.assertRegex(self.get("/page/{name}", name="index")["html"], r"Gateway</div><div class=\"v\">" + words)
+
+    def test_an_old_page_is_called_old_by_the_clock_of_the_server(self):
+        (self.data / "pages").mkdir(parents=True)
+        page = self.data / "pages" / "index.html"
+        self.assertTrue(self.get("/status")["old"], "no page at all")
+        page.write_text("x", encoding="utf-8")
+        self.assertFalse(self.get("/status")["old"])
+        os.utime(page, (time.time() - 3600,) * 2)
+        self.assertTrue(self.get("/status")["old"])
+
+    def test_the_keys_of_the_agent_do_not_reach_the_build(self):
+        seen = {}
+
+        def run(cmd, env=None, **kw):
+            seen.update(env)
+            return types.SimpleNamespace(returncode=0, stderr="", stdout="")
+        self.key = "made-up-admin"
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "x1", "TELEGRAM_BOT_TOKEN": "x2", "HERMES_PASSWORD": "x3", "PYTHONPATH": "x4",
+                                          "HERMES_DASHBOARD_ANTHROPIC_COST_CSV": "x9", "GITHUB_PAT": "x5", "DATABASE_URL": "x6", "SLACK_WEBHOOK_URL": "x7", "SENTRY_DSN": "x8"}), \
+                mock.patch.object(self.api.subprocess, "run", side_effect=run):
+            self.rebuild()
+            self.finished()
+        self.assertFalse({f"x{n}" for n in range(1, 10)} & set(seen.values()))
+        self.assertEqual(seen["PYTHONPATH"].split(os.pathsep)[0], str(self.root))
+        self.assertNotIn("x4", seen["PYTHONPATH"].split(os.pathsep))
+        self.assertEqual(seen["HERMES_HOME"], str(self.home))
+        self.assertEqual(seen["ANTHROPIC_ADMIN_KEY"], "made-up-admin")
+
+    def test_the_build_gets_the_yaml_library_of_hermes(self):
+        """Hermes keeps its libraries apart from its Python, and 1.1 has ruamel.yaml in place of PyYAML: a bare process finds neither."""
+        for number, (module, source) in enumerate(LIBRARIES.items()):
+            with self.subTest(module), only_library(self.home / f"libraries{number}", module, source) as folder:
+                seen = {}
+
+                def run(cmd, env=None, **kw):
+                    seen.update(env)
+                    return types.SimpleNamespace(returncode=0, stderr="", stdout="")
+                with mock.patch.object(self.api.subprocess, "run", side_effect=run):
+                    self.rebuild()
+                    self.finished()
+                self.assertEqual(seen["PYTHONPATH"].split(os.pathsep), [str(self.root), str(folder)])
+
+    def test_switched_off_for_this_agent_is_an_answer(self):
+        class Off:
+            @property
+            def services(self):
+                raise RuntimeError("Plugin 'hermes-dashboard' is not active in this profile")
+        routes = self.api.dashboard_backend.build_router(Off()).routes
+        for call in (routes["GET", "/status"], routes["POST", "/rebuild"], lambda: routes["GET", "/page/{name}"](name="index")):
+            with self.assertRaises(HTTPException) as no:
+                call()
+            self.assertEqual(no.exception.status_code, 409)
+
+
+class TheTree(unittest.TestCase):
+    def test_it_holds_what_the_page_needs_and_nothing_of_the_core(self):
+        import build_plugin
+        tree = build_plugin.tree()
+        self.assertNotIn("hermes_dashboard/gen_memory_map.py", tree)
+        for name in ("plugin.yaml", "__init__.py", "README.md", "LICENSE", "dashboard/manifest.json", "dashboard/plugin_api.py",
+                     "desktop/plugin.js", "hermes_dashboard/build.py", "hermes_dashboard/locales/ru.json", "assets/style.css"):
+            self.assertIn(name, tree)
+        for name, data in tree.items():
+            if name.endswith(".py"):
+                for module in re.findall(r"^\s*(?:from|import)\s+([\w.]+)", data.decode("utf-8"), re.M):
+                    self.assertNotIn(module.split(".")[0], ("hermes_cli", "agent", "gateway", "tools", "hermes_state"), name)
+        self.assertNotIn("hermes_dashboard/settings.py", tree)
+        self.assertIn(f'version: "{build_plugin.version()}"', tree["plugin.yaml"].decode())
+        self.assertEqual(json.loads(tree["dashboard/manifest.json"])["version"], build_plugin.version())
+
+
+if __name__ == "__main__":
+    unittest.main()

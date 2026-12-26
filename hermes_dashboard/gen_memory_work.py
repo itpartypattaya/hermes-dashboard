@@ -23,12 +23,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .common import connect_ro, duration, esc, fmt_age, home, metrics, num, parse_ts, read_json, read_text_safe, tz, yaml_get
+from .config import current
 from .gen_cron import job_problems, read_jobs
 from .gen_cron_history import never_ran, read_ledger, when
 from .gen_memory import (NAMES, STORE, dream_role, dreaming_home, has_dreaming, holo_stores, is_on, open_store, store_name,
                          provider, provider_name)
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 from .strip import day_strip
 
 DAY = 86400
@@ -480,7 +480,7 @@ def _holo_card(d: dict, see_map: bool, dream: dict | None) -> str:
     text = "".join(f"<div>{esc(n)}</div>" for n in notes if n)
     if see_map:
         text += f'<div><a href="#mmap">{esc(_("The facts themselves are on the memory map"))} →</a></div>'
-    else:
+    elif not current().data:            # the plugin inside Hermes has no such view to switch on
         text += f'<div>{_("To read the facts themselves here, switch on <code>views.memory_map</code> in the dashboard settings.")}</div>'
     return _card("holowork", head, _pill("p-part", _("not all stores were read")) if unread else _pill("p-ok", _("works")),
                  body + f'<div class="algo">{text}</div>')

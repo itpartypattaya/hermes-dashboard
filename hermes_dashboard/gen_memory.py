@@ -8,8 +8,7 @@ from pathlib import Path
 from .common import esc, home, read_text_safe, yaml_get
 from .config import Config
 from .gen_cron import read_jobs
-from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, pl
 
 # hermes_cli/config_defaults.py, "memory": what the core uses when config.yaml says nothing
 CORE_LIMITS = {"memory_char_limit": 2200, "user_char_limit": 1375}

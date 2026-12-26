@@ -24,9 +24,8 @@ from pathlib import Path
 
 from .common import connect_ro, esc, home, num, tz, yaml_get
 from .gen_memory import provider
-from .gen_memory_map import pl
 from .gen_prompt import DEFAULT_PERSONA, HELP, LABEL, newest, split
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 
 CHATS = 5                   # so many of the newest chats are looked through for one that loads its files
 CUT = re.compile(r"\n\n\[\.\.\.truncated ([^\n]+?): kept (\d+)\+(\d+) of (\d+) chars\.")

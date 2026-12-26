@@ -105,7 +105,7 @@ def jobs_path() -> Path:
 
 
 def cache_dir() -> Path:
-    return current().home / "cache"
+    return current().cache
 
 
 def tz() -> timezone:
@@ -118,12 +118,12 @@ def tz() -> timezone:
     """
     raw = current().get("timezone.offset_hours", 0)
     try:
-        hours = int(raw)
+        hours = float(raw)
     except (TypeError, ValueError):
         hours = 0
-    if not -23 <= hours <= 23:
+    if not -23 <= hours <= 23:           # NaN is not either
         hours = 0
-    return timezone(timedelta(hours=hours))
+    return timezone(timedelta(minutes=round(hours * 60)))
 
 
 def today() -> date:

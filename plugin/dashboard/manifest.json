@@ -1,0 +1,6 @@
+{
+  "name": "hermes-dashboard",
+  "label": "Agent pages",
+  "version": "0.0.0",
+  "api": "plugin_api.py"
+}

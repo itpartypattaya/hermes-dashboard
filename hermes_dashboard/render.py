@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 from .common import esc
-from .config import Config
+from .config import Config, current
 from .i18n import HTML_LANG, _, name as lang_name
 
 ASSETS = Path(__file__).parent.parent / "assets"
@@ -34,6 +34,12 @@ NO_WEB_FONTS = ('<style>:root{--f-dis:system-ui,"Segoe UI",Roboto,Helvetica,Aria
 
 def fonts(cfg: Config) -> str:
     return FONTS if cfg.get("views.web_fonts", True) else NO_WEB_FONTS
+
+
+# Inside Hermes. The page holds what the agent did and said: whatever ends up in it can
+# load nothing, send no request and run no script: ours carry a word that is new in every build.
+POLICY = ("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; "
+          "base-uri 'none'; form-action 'none'")
 THEME_KEY = "hd-theme"
 LANG_KEY = "hd-lang"
 
@@ -142,8 +148,14 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
     (it is a server, not a file), so it gets no redirect script.
     """
     langs = cfg.languages
+    start = ('<script>try{var mt=localStorage.getItem("' + THEME_KEY + '")||'
+             '(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");'
+             'document.documentElement.setAttribute("data-theme",mt)}catch(e){}</script>')
+    policy = ""
+    if cfg.data:
+        start, policy = "", f'<meta http-equiv="Content-Security-Policy" content="{POLICY.format(nonce=cfg.nonce)}">'
     redirect = ""
-    if len(langs) > 1 and base != "settings":
+    if not cfg.data and len(langs) > 1 and base != "settings":
         # first load of the default page: honour a remembered language
         # Escaped for the same reason as cur= on the next line: a language code
         # is config data, and config data in a JS literal is still a literal.
@@ -152,20 +164,17 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
                     'pg={' + pages + '};if(hl&&hl!==cur&&pg[hl]&&!location.hash.match(/nolang/)){'
                     'location.replace(pg[hl]+location.hash)}}catch(e){}</script>')
     return (
-        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"><head><meta charset="utf-8">{policy}'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="robots" content="noindex, nofollow">'
         f'<title>{esc(title)}</title>' + favicon_link(cfg)
-        + '<script>try{var mt=localStorage.getItem("' + THEME_KEY + '")||'
-        '(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");'
-        'document.documentElement.setAttribute("data-theme",mt)}catch(e){}</script>'
-        + redirect + fonts(cfg) + f'<style>{read_style()}</style></head><body class="hasrail">'
+        + start + redirect + fonts(cfg) + f'<style>{read_style()}</style></head><body class="hasrail">'
     )
 
 
 def lang_switch(cfg: Config, lang: str, base: str = "index", link_prefix: str = "") -> str:
     langs = cfg.languages
-    if len(langs) < 2:
+    if len(langs) < 2 or cfg.data:       # inside Hermes the language is that of Hermes
         return ""
     items = ""
     for l in langs:
@@ -200,14 +209,16 @@ def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, syn
     return (
         '<aside class="rail">'
         f'<div class="brandbox"><div class="glyph">{esc(glyph)}</div><div class="nm"><b>{esc(name)}</b><span>{esc(host)}</span></div>'
-        f'<button class="tbtn" id="themeBtn" title="{esc(_("Toggle theme"))}" aria-label="{esc(_("Toggle theme"))}">🌙</button></div>'
+        + ("" if cfg.data else f'<button class="tbtn" id="themeBtn" title="{esc(_("Toggle theme"))}" aria-label="{esc(_("Toggle theme"))}">🌙</button>')
+        + '</div>'
         + lang_switch(cfg, lang, current_page, link_prefix)
         + f'<nav>{nav}</nav>'
         '<div class="foot">'
         f'<span class="health"><span class="{pulse}" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></span>'
-        f'<span class="health"><span class="pip info"></span><b>{esc(_("Sync"))} {esc(sync)}</b></span>'
-        f'<span class="health" title="{esc(commit_full)}"><span class="pip off"></span><b>{esc(_("Commit"))} {esc(sha)}</b></span>'
-        '</div>'
+        + ("" if cfg.data else          # the autosync of a config repository: a habit of servers, not of Hermes
+           f'<span class="health"><span class="pip info"></span><b>{esc(_("Sync"))} {esc(sync)}</b></span>'
+           f'<span class="health" title="{esc(commit_full)}"><span class="pip off"></span><b>{esc(_("Commit"))} {esc(sha)}</b></span>')
+        + '</div>'
         f'<div class="health" id="railHealth"><span class="{pulse}" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></div>'
         '</aside>'
     )
@@ -282,6 +293,7 @@ SCRIPT = r"""
     views.forEach(function(v){ v.classList.toggle("on", v.id === "v-" + key); });
     buttons.forEach(function(b){ b.classList.toggle("on", b.dataset.v === key); });
     replay(document.getElementById("v-" + key));
+    if(window.hdShown) hdShown(key);
     try{ history.replaceState(null, "", "#" + key); }catch(e){}
   }
   buttons.forEach(function(b){
@@ -302,17 +314,38 @@ SCRIPT = r"""
       if(at) at.scrollIntoView({block:"start", behavior:"instant"}); else scrollTo(0, 0);
     });
   });
-  var h = (location.hash || "").replace("#","");
+  var h = (location.hash || "").replace("#","") || document.documentElement.getAttribute("data-view");
   if(h && document.getElementById("v-" + h)) show(h);
   replay(document.querySelector(".view.on"));
 })();
 """
 
 
+# Inside Hermes the page has no address: it asks the plugin around the frame for the other page, says which view is open
+# so that a fresh build opens the same one, and is told the theme. See plugin/desktop/plugin.js.
+FRAME_JS = r"""
+(function(){
+  function tell(m){ m.type = "hd-page"; parent.postMessage(m, "*"); }
+  window.hdShown = function(key){ tell({view: key}); };
+  document.addEventListener("click", function(e){
+    var a = e.target.closest ? e.target.closest("a[href]") : null;
+    var m = a && /^(index|connectors)(?:\.[\w-]+)?\.html(?:#([\w-]+))?$/.exec(a.getAttribute("href"));
+    if(m){ e.preventDefault(); tell({page: m[1], view: m[2] || ""}); }
+  });
+  addEventListener("message", function(e){
+    if(e.source === parent && e.data && e.data.type === "hd-theme" && /^(dark|light)$/.test(e.data.theme))
+      document.documentElement.setAttribute("data-theme", e.data.theme);
+  });
+})();
+"""
+
+
 def stale_note(built: str) -> str:
     """Hidden until the script finds that the build has stopped: a file from last week looks as healthy as a new one."""
+    why = (_("Everything below is as of {t}. Press Refresh above.") if current().data else
+           _("The build stopped, so everything below is as of {t}. See the dashboard log and the cron job that builds it."))
     return (f'<div class="stale" id="stale" hidden><b>{esc(_("This page is out of date"))}</b>: <span data-fresh></span>' + _(". ")
-            + esc(_("The build stopped, so everything below is as of {t}. See the dashboard log and the cron job that builds it.").format(t=built))
+            + esc(why.format(t=built))
             + '</div>')
 
 
@@ -344,9 +377,14 @@ def fresh_script(built: int, every: int) -> str:
             .replace("__WORDS__", json.dumps(words, ensure_ascii=False).replace("<", "\\u003c")))
 
 
+def script_tag(code: str) -> str:
+    nonce = current().nonce
+    return (f'<script nonce="{nonce}">' if nonce else "<script>") + code + "</script>"
+
+
 def script(built: int | None = None, every: int = 0) -> str:
     fresh = "" if built is None else fresh_script(built, every)
-    return "<script>" + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY) + "</script>"
+    return script_tag(fresh + (FRAME_JS if current().data else "") + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY))
 
 
 CONNECTORS_JS = """var q=document.getElementById('q'),btns=[].slice.call(document.querySelectorAll('.fbtn')),
