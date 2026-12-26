@@ -24,11 +24,12 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hermes_words as hw
+import scratch
 from hermes_dashboard import common, config, i18n  # noqa: E402
 
 
 def make_home(with_db: bool = True) -> Path:
-    home = Path(tempfile.mkdtemp(prefix="hd-test-"))
+    home = scratch.folder("hd-test-")
     (home / "cache").mkdir()
     (home / "memories").mkdir()
     (home / "memories" / "MEMORY.md").write_text("§ rule one\n§ rule two\n" * 5, encoding="utf-8")
@@ -457,7 +458,7 @@ class HardeningTests(unittest.TestCase):
                              f"{mod.__name__} still derives its temp name from the target")
 
     def test_atomic_write_handles_text_and_bytes(self):
-        d = Path(tempfile.mkdtemp(prefix="hd-aw-"))
+        d = scratch.folder("hd-aw-")
         common.atomic_write(d / "a.txt", "hello")
         common.atomic_write(d / "b.bin", b"\x00\x01")
         self.assertEqual((d / "a.txt").read_text(encoding="utf-8"), "hello")
@@ -529,7 +530,7 @@ class HardeningTests(unittest.TestCase):
         """
         import json as _json
         from hermes_dashboard import gen_banner
-        home = Path(tempfile.mkdtemp(prefix="hd-cred-"))
+        home = scratch.folder("hd-cred-")
         os.environ.pop("HERMES_HOME", None)
         cfg = config.Config({"paths": {"hermes_home": str(home)},
                              "providers": {"primary": {"id": "p", "label": "Prim"},
@@ -735,7 +736,7 @@ class HardeningTests(unittest.TestCase):
     # ── second sweep: classes not covered by the first ─────────────────────
 
     def test_read_text_safe_never_raises_on_content(self):
-        d = Path(tempfile.mkdtemp(prefix="hd-dec-"))
+        d = scratch.folder("hd-dec-")
         bad = d / "bad.md"
         bad.write_bytes(b"a\xff\xfeb")
         self.assertIn("a", common.read_text_safe(bad))
@@ -879,7 +880,7 @@ class HardeningTests(unittest.TestCase):
         """
         import threading
         from hermes_dashboard import build as bld
-        d = Path(tempfile.mkdtemp(prefix="hd-atomic-"))
+        d = scratch.folder("hd-atomic-")
         target = d / "index.html"
         payloads = ["A" * 60000, "B" * 60000]
         errors: list = []
@@ -903,7 +904,7 @@ class HardeningTests(unittest.TestCase):
     def test_temp_names_are_unique_per_write(self):
         """The guarantee behind the test above: no two writers share a path."""
         from hermes_dashboard import build as bld
-        d = Path(tempfile.mkdtemp(prefix="hd-tmpname-"))
+        d = scratch.folder("hd-tmpname-")
         target = d / "index.html"
         names = []
         real = bld.tempfile.mkstemp
@@ -925,7 +926,7 @@ class HardeningTests(unittest.TestCase):
 
     def test_build_lock_keeps_a_second_build_out(self):
         from hermes_dashboard import build as bld
-        d = Path(tempfile.mkdtemp(prefix="hd-lock-"))
+        d = scratch.folder("hd-lock-")
         first = bld._BuildLock(d).__enter__()
         self.assertTrue(first.held)
         second = bld._BuildLock(d).__enter__()
@@ -991,7 +992,7 @@ class HardeningTests(unittest.TestCase):
 
     def test_csv_upload_lands_where_the_collector_reads(self):
         from hermes_dashboard import settings as st
-        home = Path(tempfile.mkdtemp(prefix="hd-csv-"))
+        home = scratch.folder("hd-csv-")
         (home / "cache").mkdir()
         cfg = config.Config({"providers": {"paid": [{"id": "anthropic", "cost_cache": "cache/x.json"}]}})
         cfg.home = home
@@ -1025,7 +1026,7 @@ class BuildTests(unittest.TestCase):
         return {p.name: p.read_text(encoding="utf-8") for p in out.glob("*.html")}
 
     def test_empty_home_builds(self):
-        home = Path(tempfile.mkdtemp(prefix="hd-empty-"))
+        home = scratch.folder("hd-empty-")
         pages = self._build(home)
         self.assertIn("index.html", pages)
         self.assertIn("connectors.html", pages)

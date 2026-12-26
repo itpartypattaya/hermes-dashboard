@@ -25,10 +25,8 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -39,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import scratch  # noqa: E402
 import hermes_words as hw  # noqa: F401 — no build here starts the Hermes of this machine
 from hermes_dashboard import build, config, i18n, render  # noqa: E402
 
@@ -95,8 +94,7 @@ def panel(html: str, key: str) -> str:
 
 
 def new_home() -> Path:
-    home = Path(tempfile.mkdtemp(prefix="hd-mm-"))
-    _HOMES.append(home)
+    home = scratch.folder("hd-mm-")
     (home / "memory_store.db").write_bytes(b"")   # the exporter is fake; only its presence is checked
     return home
 
@@ -124,14 +122,6 @@ def build_pages(home: Path, data: dict) -> tuple[dict[str, str], str]:
     if r.returncode != 0:
         raise AssertionError("build failed: " + r.stderr[-2000:])
     return {p.name: p.read_text(encoding="utf-8") for p in out.glob("*.html")}, r.stderr
-
-
-_HOMES: list[Path] = []
-
-
-def tearDownModule():
-    for home in _HOMES:   # every build leaves a home and its public/ behind otherwise
-        shutil.rmtree(home, ignore_errors=True)
 
 
 class MemoryMapTests(unittest.TestCase):

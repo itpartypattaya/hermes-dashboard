@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The README says how to install the dashboard inside Hermes, and names the two ways to have it at the top.
+- The tests take their temporary folders away. A run used to leave about 270 of them.
+
 ## v0.17.0 — 2026-12-26
 
 **Every language of Hermes, one period for the whole Cost tab, and two maps that say more.**

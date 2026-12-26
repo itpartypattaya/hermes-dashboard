@@ -16,6 +16,13 @@ Everything comes from the agent's own telemetry: `state.db`, `memory_store.db`,
 `cron/jobs.json`, `config.yaml`, systemd, git. **Nothing is typed in by hand — if a
 number cannot be collected automatically, it is not on the page.**
 
+There are two ways to have it:
+
+* **[Inside Hermes](#as-a-plugin-of-hermes)**, as a plugin: the pages open in Hermes Desktop and the Webapp, in the language and the theme
+  of Hermes. No web server, cron or password of your own.
+* **[On your own web server](#on-your-own-web-server)**: cron builds the pages, any browser opens them, a phone too, and there is a
+  settings page.
+
 `MIT` · `Python ≥ 3.9` · stdlib only · nothing to compile, no framework on the page · an open page requests nothing but its web fonts (`views.web_fonts: false` removes those too)
 
 ![Overview: what needs attention, then the state of the server and of the agent](docs/screenshots/overview.en.webp)
@@ -147,6 +154,27 @@ These are the opinions of this dashboard — they are what its numbers mean.
   noticing, so the engine gives them nowhere to live.
 
 ## Install
+
+### As a plugin of Hermes
+
+Needs Hermes 1.1.0 or newer. In a terminal, on the machine of the agent:
+
+```bash
+repo=https://github.com/itpartypattaya/hermes-agent-dashboard
+hermes plugins install $repo --ref "$(git ls-remote $repo catalog | cut -f1)" --enable
+```
+
+The plugin is on the branch `catalog`, and Hermes installs a commit, not a branch: the command asks for the newest one. To update, run
+it again with `--force`.
+
+Then turn **Dashboard** on in **Hermes Market → Plugins** and open it in the sidebar. The first build takes up to a minute. When the
+agent runs on another machine than Hermes Desktop, install the plugin on both, also when you update it: the page is drawn by this
+computer, the numbers come from the agent.
+
+What the plugin reads, runs and writes, and its settings: [plugin/README.md](plugin/README.md). The rest of this page is about an
+installation on a web server; the numbers and their rules are the same in both.
+
+### On your own web server
 
 ```bash
 git clone https://github.com/itpartypattaya/hermes-agent-dashboard ~/.hermes/hermes-agent-dashboard
@@ -292,12 +320,13 @@ change every other setting, including which tabs are built.
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | explicit path of a Cost Report CSV instead of the newest one in `cache/` |
 | `HERMES_DASHBOARD_HERMES_CLI` | the `hermes` command to ask; overrides `paths.hermes_cli` |
 | `HERMES_DASHBOARD_QUOTA_ALERT_PCT` | threshold for the quota collector's `--alert` mode (also settable in `budgets.env`) |
+| `HERMES_DASHBOARD_PROVIDER`, `HERMES_DASHBOARD_QUOTA_CACHE`, `HERMES_DASHBOARD_TZ_OFFSET_H` | for the quota collector started by hand: the provider to ask, where to keep the answer, the zone of the reset time |
 | `MODEL_MAIN` | name of the primary model when `config.yaml` does not declare `model.default` |
 | `HERMES_DASHBOARD_SCAN_EXTRA` | your own strings for the hygiene test |
 
 ## Languages
 
-The pages come in English, Russian and Simplified Chinese; the switch in the sidebar remembers the choice. A
+Inside Hermes there is nothing to choose: the page follows Hermes in all nine of its languages. On your own web server the pages come in English, Russian and Simplified Chinese; the switch in the sidebar remembers the choice. A
 `dashboard.json` that lists its languages gets those and no others: to have Chinese as well, add its code to the list
 (`"i18n": {"default": "en", "languages": ["en", "ru", "zh"]}`) and rebuild. Your own texts (tagline, description,
 captions) take a `"zh"` beside `"en"`; without one the page shows the English text, or the engine's own Chinese one
