@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_engine import PROVIDERS  # noqa: E402
-from test_honest_numbers import DAY, HOUR, USAGE_DDL, HomeCase, text  # noqa: E402
+from test_honest_numbers import DAY, USAGE_DDL, HomeCase, text  # noqa: E402
 
 from hermes_dashboard import build, common, config, embedded, gen_chats, gen_helpers, gen_models, gen_usage, i18n, render, settings, usage_history  # noqa: E402
 

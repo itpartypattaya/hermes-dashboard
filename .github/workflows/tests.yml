@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Names that do not exist, imports nobody uses (ruff.toml)
+        run: |
+          python -m pip install "ruff==0.17.8"
+          ruff check .
+
   unittest:
     # 24.04: ubuntu-latest moved to 26.04, which has no Python 3.9 build, and the dashboard promises 3.9
     runs-on: ubuntu-24.04

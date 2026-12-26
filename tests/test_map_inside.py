@@ -127,6 +127,35 @@ class TheMap(Inside):
         self.assertNotIn("mmap", unstyled(self.pages({asks(400): (0, json.dumps(mmap.snapshot()), "")})["index.html"]))
         self.assertNotIn(asks(400), self.asked())
 
+    def test_what_is_forgotten_is_forgotten_in_every_language(self):
+        """A build makes the pages of one language. Those of another, made before, kept the text of a forgotten fact on the disk, and
+        Hermes showed them first after a change of the language."""
+        fact, folder = "Varya is in class 2B.", self.data / "pages"
+        remembers, forgot = mmap.snapshot(), mmap.snapshot()
+        forgot["FACTS"] = [one for one in forgot["FACTS"] if one["text"] != fact]
+
+        def built(lang, snap):
+            with mock.patch.object(gen_memory_map, "_ask_hermes", return_value=json.dumps(snap)), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(build.main(["--embedded", str(self.data), "--lang", lang]), 0)
+            return {p.name for p in folder.glob("*.html") if fact in p.read_text(encoding="utf-8")}
+        for why, snap, views in (("the agent forgot it", forgot, {}), ("the owner switched the map off", remembers, {"memory_map": False})):
+            for before, now in (("ru", "en"), ("en", "ru")):
+                with self.subTest(why, now=now):
+                    self.settings()
+                    self.assertIn("index.html" if before == "en" else f"index.{before}.html", built(before, remembers), "the page has the fact")
+                    self.settings(views=views)
+                    self.assertEqual(built(now, snap), set())
+                    suffix = "" if now == "en" else "." + now
+                    self.assertEqual({p.name for p in folder.glob("*.html")}, {f"index{suffix}.html", f"connectors{suffix}.html"})
+
+    def test_a_build_that_gives_no_page_takes_none_away(self):
+        self.pages({})
+        before = {p.name for p in (self.data / "pages").glob("*.html")}
+        with mock.patch.object(build.render, "head", side_effect=ValueError("broken")), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(ValueError):
+            build.main(["--embedded", str(self.data), "--lang", "ru"])
+        self.assertEqual({p.name for p in (self.data / "pages").glob("*.html")}, before)
+
     def test_memory_text_is_text_and_the_script_has_the_word_of_the_build(self):
         snap = mmap.snapshot()
         snap["FACTS"][0]["text"] = mmap.XSS

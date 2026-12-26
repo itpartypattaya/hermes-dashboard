@@ -5,7 +5,6 @@ that exists, one lost source costs one card, and a private text does not reach a
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
