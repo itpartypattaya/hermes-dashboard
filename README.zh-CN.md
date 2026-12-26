@@ -170,7 +170,8 @@ hermes plugins install $repo --ref (git ls-remote $repo catalog).Split("`t")[0] 
 并从侧边栏打开 **Dashboard**（仪表盘）。首次构建最多需要一分钟。
 
 * **智能体与 Hermes Desktop 不在同一台机器上：** 在两台机器上都运行该命令，更新时也一样。页面由运行 Hermes Desktop 的机器绘制，数字来自智能体。
-* **更新**：加上 `--force` 再运行一次该命令。**回退**：用同样的方法安装该分支上较早的提交。
+* **更新**：加上 `--force` 再运行一次该命令。如果智能体在另一台机器上，请在那里重启应用所连接的服务（`hermes dashboard`）：
+  它会一直使用启动时加载的插件代码。**回退**：用同样的方法安装该分支上较早的提交。
 * **卸载**：`hermes plugins remove hermes-agent-dashboard`。页面和历史记录位于智能体目录下的 `plugin-data/hermes-agent-dashboard/`：如果也不再需要，
   请一并删除该文件夹。
 

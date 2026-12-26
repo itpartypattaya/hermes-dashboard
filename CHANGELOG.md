@@ -9,6 +9,11 @@
   are in the legend, and the months can be read as a table. The week begins as in the language of the page.
 - The times of the answers are kept in `cache/dashboard-usage.db`, so a chat deleted in Hermes stays in the calendar. Chats deleted before
   the first build with the calendar are not in it, and the card says so.
+- **Inside Hermes a tab no longer shows the section before it.** The tab was marked at once and the page under it changed later: for up to half
+  a second, longer with a distant agent, one section stood under the name of another. A page that was open already comes back at once.
+- **A change of the language does not end in "Turn the plugin on".** The service Hermes Desktop talks to keeps the code of the plugin it was
+  started with, and an old one refused the new languages. The page comes in English then, and the line under the title says to restart Hermes
+  where the agent runs. The READMEs say it for updates.
 
 ## v0.17.1 — 2026-12-27
 

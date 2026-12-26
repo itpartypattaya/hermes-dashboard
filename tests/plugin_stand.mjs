@@ -46,7 +46,7 @@ const kept = {}
 const ctx = {
   storage: { get: (key, fallback) => key in kept ? kept[key] : fallback, set: (key, value) => { kept[key] = value } },
   i18n: { register() {}, t: key => `${key} in ${locale}`, onLocaleChange: hear => { speakers.push(hear) } },
-  rest: path => new Promise(done => { paths.push(path); asked.push({ path, done }) }),
+  rest: path => new Promise((done, fail) => { paths.push(path); asked.push({ path, done, fail }) }),
   registerMany: list => {
     for (const one of list) if (one.render) { const outer = one.render(); Pages = outer.type(outer.props) }
     const lines = list.filter(one => one.area === 'SIDEBAR_NAV_AREA')
@@ -86,6 +86,11 @@ const render = () => {
 const ui = {
   /** The backend answers the last open question for this path; an earlier one stays open, and can be answered late. */
   answer: async (path, got) => { asked.splice(asked.findLastIndex(one => one.path.startsWith(path)), 1)[0].done(got); await new Promise(done => setTimeout(done)); render() },
+  refuse: async (path, why) => { asked.splice(asked.findLastIndex(one => one.path.startsWith(path)), 1)[0].fail(new Error(why)); await new Promise(done => setTimeout(done)); render() },
+  wait: async ms => { await new Promise(done => setTimeout(done, ms)); render() },
+  /** What a reader sees under the tabs: the document, or nothing yet. */
+  seen: () => ui.panel().style.visibility === 'hidden' ? '' : ui.html(),
+  problem: () => find('ErrorState')[0]?.props.description ?? '',
   /** The page in the frame says something. */
   say: message => ui.post({ type: 'hd-page', ...message }),
   post: data => { [...listeners].forEach(hear => hear({ source: guest, data })); render() },
