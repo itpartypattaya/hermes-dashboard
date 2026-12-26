@@ -139,8 +139,7 @@ class TheKeyOfTheMainModel(StatusCase):
         """No new build has asked, but the hour has passed: the page must not go on calling the model out."""
         self.hermes({"openai_codex": [hw.LIMIT.format(left="43m 10s")]})
         self.collect()
-        with mock.patch.object(gen_banner.time, "time", return_value=self.now + HOUR), \
-                mock.patch.object(provider_status.time, "time", return_value=self.now + HOUR):
+        with mock.patch.object(provider_status.time, "time", return_value=self.now + HOUR):      # the clock of every module
             self.assertEqual(self.banner(), "")
 
     def test_words_nobody_has_seen_are_not_good_news(self):
