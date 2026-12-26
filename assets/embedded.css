@@ -35,3 +35,13 @@ body::before,body::after,.tilebase>.glow,.tilebase>.rim{display:none}
 .chainv .lnk+.lnk{border-top:1px solid var(--edge)}
 /* the frame is as tall as the page, and the page starts right under the tabs */
 .pad>:first-child,.view>:first-child,.view>.sec:first-child{margin-top:0}
+/* config.yaml: two columns, a long value goes on to the next line */
+.cfset{width:100%;min-width:0}
+.cfset th,.cfset td{text-align:left;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.cfset th:first-child,.cfset td:first-child{width:46%;max-width:none}
+.cfset .cfk{font-family:var(--f-num);font-size:12.5px;color:var(--ink2)}
+.cfv{font-family:var(--f-num);font-size:12.5px;color:var(--ink)}
+.cfv.out{color:var(--ink3)}
+/* the memory map is the last part of Memory, under a heading like the others */
+#v-mmap{margin-top:34px}
+#v-mmap .exp{font-size:11px;font-weight:400;color:var(--ink2);border:1px solid var(--edge);border-radius:999px;padding:1px 8px;text-transform:none;letter-spacing:0}

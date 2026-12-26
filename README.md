@@ -95,7 +95,7 @@ histories and its settings.
 | **Overview** | **Needs attention** first: at most five rows, what happened, how long ago and where to look, what was checked and is fine, and what could not be checked, with the age of the page; then gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
 | **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **answers** that failed, hit the limit or cost the most; **tools that keep failing**, day by day; **what every request carries** before your first word: the agent's character, project rules, notes, skills, tool descriptions; **skills nobody uses** |
 | **Memory** | durable facts (how many are stored and how many the agent can still recall) and their growth, memory and skill edits **waiting for your approval** (number and age, never the text), bounded files against their limits, memory-tool calls, transcript count; **Holographic at work**: what was learnt, changed and forgotten in 7 and 30 days, how often the memory is used; **Dreaming at work**: how the last nights went, what waits for your answer; **does the agent see its rules**: whether SOUL.md, AGENTS.md / CLAUDE.md and the notes reached the model whole, were cut or hidden; the pipeline diagram of the memory this agent really has |
-| **Memory map** *(experimental)* | *off by default* (`views.memory_map`); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
+| **Memory map** *(experimental)* | *off by default* (`views.memory_map`); inside Hermes it is the last part of **Memory** and [appears by itself](#inside-hermes); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
 | **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry, **run history**: every job by day, failed, skipped and undelivered runs |
 | **Config** | live config map: engine defaults ↔ effective `config.yaml` ↔ a git truth ref, with a **drift** column and hand-written descriptions |
 | **Capability map** | separate page: MCP connectors, channels, plugins, model chain, web access, custom skills, bundled packs — read from the real config |
@@ -173,7 +173,7 @@ the page builds, and stderr says why.
 | **Capability map** page | `paths.venv_python`, or PyYAML or ruamel.yaml in the Python that builds the pages: without either, the map only shows what does not need `config.yaml`. |
 | **Subscription quota** and **Keys and balances** cards | the `hermes` command, version 0.21.4 or newer: the build runs `hermes auth list` and `hermes usage --provider X --json` for the main model and its reserves. It is found next to `paths.venv_python`, in `$HERMES_HOME/hermes-agent/venv`, in `~/.local/bin` or on `PATH`; name another one in `paths.hermes_cli`, or write `off` there to ask nothing. A copy of the quota for your own scripts goes to `providers.primary.quota_cache`. |
 | **Real $ on a paid-provider card** | an Anthropic admin key in `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` in the **environment of the build** (Hermes' `.env` is not read), **or** a Cost Report CSV in `cache/` (upload it from the settings page). Other providers stay on the estimate. |
-| **Memory map** tab | the holographic memory plugin with its `memory_map.py` exporter at `memory_map.plugin_dir`, and `views.memory_map: true`. The exporter runs in its own process with a timeout; the plugin decides what may be shown, the tab only draws it. A failed export leaves the tab saying so, never numbers. |
+| **Memory map** tab | the holographic memory plugin with its `memory_map.py` exporter at `memory_map.plugin_dir`, and `views.memory_map: true`. The exporter runs in its own process with a timeout; the plugin decides what may be shown, the tab only draws it. A failed export leaves the tab saying so, never numbers. Inside Hermes there is nothing to set: Holographic 0.61.0 or later is enough ([Inside Hermes](#inside-hermes)). |
 | **Config descriptions** (the prose column of the Config view) | a hand-written JSON per language at `paths.config_descriptions.<lang>` — format in `examples/config-descriptions.en.json`. |
 | **Week-over-week deltas** | nothing, but they need history: the build appends one row per day to `paths.history_csv`, so deltas appear after the first week. |
 | **Quota forecast** | the subscription quota card, and history: every new reading goes to `cache/dashboard-quota-history.csv`. The forecast stays silent until the readings of the current window cover enough time (from an hour for a short window to a day for a weekly one). |
@@ -188,7 +188,7 @@ the page builds, and stderr says why.
 | facts, and how Holographic works | the plugin's store (`memory_store.db`, or its `db_path`): counts and dates only |
 | nightly memory review (Dreaming) | `cache/dream*.json`, `memories/DREAMS.md` (dates), `cron/executions.db` |
 | what every request carries, whether the rules arrived | `state.db` → `system_prompts`, compared with the instruction files; only sizes and file names leave it |
-| memory map (when on) | the holographic plugin's `memory_map.py --json` over one store (+ the nightly review's files about that store) |
+| memory map (when on) | the holographic plugin's `memory_map.py --json` over one store (+ the nightly review's files about that store); inside Hermes the same document from the command `hermes holographic map --json` |
 | bounded memory fill | `memories/*.md` against the limits in `config.yaml` |
 | skipped, undelivered and failed runs | `cron/executions.db` → `executions`, `cron_incidents` |
 | approval queue | `pending/memory`, `pending/skills`: file count and `created_at` only |
@@ -362,8 +362,9 @@ python -m unittest discover -s contract -v
 ## Memory map (experimental)
 
 The **Memory map** tab is new and experimental: what it shows, its wording and the
-export format behind it may change between releases. It is off unless
-`views.memory_map` is `true`. Read the risks below first.
+export format behind it may change between releases. In a separate installation it is off
+unless `views.memory_map` is `true`; inside Hermes it [appears by itself](#inside-hermes).
+Read the risks below first.
 
 ### What it shows
 
@@ -381,6 +382,8 @@ export format behind it may change between releases. It is off unless
 * **About the map** — what is inside, its boundaries.
 
 ### Turning it on
+
+This is for a separate installation, which builds the pages by cron. For the plugin see [Inside Hermes](#inside-hermes).
 
 1. Install the holographic memory plugin 0.24.0 or later (it has `memory_map.py`) in the agent:
    `hermes plugins install holographic`. The dashboard does not copy or import it; it runs the plugin's exporter.
@@ -409,6 +412,23 @@ export format behind it may change between releases. It is off unless
 
 To try the tab without an agent, `python tools/make_demo.py /tmp/demo` builds the demo site (an invented family) with it on.
 
+### Inside Hermes
+
+In the [plugin for Hermes](plugin/README.md) the map is the last part of the **Memory** tab, and there is nothing to
+turn on. The build asks for it with a command of the memory plugin, `hermes holographic map --json`, and starts no file
+of another plugin.
+
+* **It appears when** the memory of the agent is Holographic (`memory.provider: holographic`) 0.61.0 or later, with one
+  store for the whole agent (`scope: profile`, the default) and at least one fact in it. Otherwise **Memory** looks as
+  it did before, without an empty place.
+* **To see why it is not there**, run the command yourself: `hermes holographic map --json --max-facts 5`. Exit code 0
+  is the map (it holds texts of facts), 2 means there is no map to give and the line on stderr says why; an older
+  Holographic has no such command. When the command gave no usable map, `build.log` of the plugin has
+  `[section] memory-map: not shown (…)`.
+* **It is smaller**: at most 400 facts, fewer when they are long, because the page must fit into the frame of Hermes.
+  The page says how many there are in all.
+* **To do without it**, put `{"views": {"memory_map": false}}` into `dashboard.json` of the plugin.
+
 ### Before you turn it on
 
 * **It shows personal data.** Unlike the rest of the dashboard (aggregates), the tab
@@ -432,8 +452,8 @@ To try the tab without an agent, `python tools/make_demo.py /tmp/demo` builds th
 * **It is a snapshot from the last build.** The tab is regenerated with the rest of the
   pages by cron (`examples/crontab`: every 30 minutes), so it can be up to that old: a
   fact forgotten a minute ago can still show its text until the next build.
-* **It needs a holographic plugin with `memory_map.py` and its `--config` option** —
-  holographic 0.24.0 or later. The dashboard passes `--config
+* **A separate installation needs a holographic plugin with `memory_map.py` and its `--config`
+  option** — holographic 0.24.0 or later. The dashboard passes `--config
   <home>/config.yaml` whenever that file exists, and an exporter without the option
   exits with an error: the tab then says "Memory map unavailable" and the build log
   gets `[section] memory-map failed`.

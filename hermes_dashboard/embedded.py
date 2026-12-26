@@ -7,7 +7,8 @@ is DIR/dashboard.json: the one of a separate installation names an output folder
 
 Hermes shows the page in a frame without an origin: no storage, no way out, no other page to go to. So the page has
 no switches of its own (language and theme are those of Hermes), carries a policy that loads nothing and runs only the
-scripts of this build, and asks the frame's owner to open the other page. Nothing here starts code of other plugins or imports Hermes.
+scripts of this build, and asks the frame's owner to open the other page. Nothing here starts a file of another plugin or
+imports Hermes: what is asked of either is asked with the command `hermes`.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ def load(folder: Path) -> Config:
     cfg.nonce = secrets.token_urlsafe(16)
     raw = cfg.raw
     raw["i18n"] = {"default": "en", "languages": ["en", "ru", "zh"]}
-    raw["views"].update(web_fonts=False, config_map=False, memory_map=False)
+    raw["views"].update(web_fonts=False, memory_map=(cfg.given.get("views") or {}).get("memory_map") is not False)   # the build looks whether there is one
     raw["paths"].update(out_dir=str(cfg.data / "pages"), history_csv=str(cfg.cache / "dashboard-history.csv"),
                         budgets_env=str(cfg.data / "budgets.env"), settings_url="", venv_python="")
     raw["security"]["shield_file"] = ""                  # its date comes from git: the plugin starts nothing but `hermes`

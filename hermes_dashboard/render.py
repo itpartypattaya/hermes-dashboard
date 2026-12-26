@@ -35,6 +35,8 @@ def fonts(cfg: Config) -> str:
 # load nothing, send no request and run no script: ours carry a word that is new in every build.
 POLICY = ("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; "
           "base-uri 'none'; form-action 'none'")
+# LONGEST in plugin/desktop/plugin.js is the address the frame opens, 2 MB of base64; a page over it stays blank
+LONGEST_INSIDE = 2 * 1024 * 1024 * 3 // 4 - 2048
 THEME_KEY = "hd-theme"
 LANG_KEY = "hd-lang"
 
@@ -112,7 +114,7 @@ def read_style(name: str = "style.css") -> str:
 
 def view_list(cfg: Config) -> list[tuple[str, str]]:
     views = [("over", _("Overview")), ("cost", _("Cost")), ("mem", _("Memory")), ("cron", _("Automation"))]
-    if cfg.get("views.memory_map", False):
+    if cfg.get("views.memory_map", False) and not cfg.data:       # inside Hermes it is a part of Memory
         # off by default: the tab shows what the agent remembers, a choice to make, not a default
         views.insert(3, ("mmap", _("Memory map")))
     if cfg.get("views.config_map", True):

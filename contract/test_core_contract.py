@@ -35,8 +35,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hermes_dashboard import common, config, gen_cron, gen_cron_history, gen_models  # noqa: E402
-from hermes_dashboard import (gen_helpers, gen_memory, gen_prompt, gen_rules, gen_tool_failures, gen_turns,  # noqa: E402
-                              gen_usage, i18n, provider_status)
+from hermes_dashboard import (gen_connectors, gen_helpers, gen_memory, gen_prompt, gen_rules, gen_settings_file, gen_tool_failures,  # noqa: E402
+                              gen_turns, gen_usage, i18n, provider_status)
 from hermes_dashboard import build as dashboard_build  # noqa: E402
 
 # Per model call: 1200 prompt tokens of which 1000 came from the prompt cache, 30 completion tokens.
@@ -211,6 +211,10 @@ class CoreWrittenHome(unittest.TestCase):
         self.assertEqual(common.yaml_get("model.default", ""), "stub-model")
         memory = dashboard_build.memory_facts(self.cfg)
         self.assertEqual((memory["MEMLIM"], memory["USERLIM"]), (3000, 1500))
+        # the Config view inside Hermes says "what is not here runs on the defaults": the core must go on leaving them out of the file
+        found = {name: value for _group, name, value, _left_out in gen_settings_file.rows(gen_connectors.load_yaml_config())}
+        self.assertEqual((found["model.default"], found["memory.memory_char_limit"]), ("stub-model", "3000"))
+        self.assertLess(len(found), 30, sorted(found))
         stored = (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8")
         self.assertIn(MEMORY_TEXT, stored)
         self.assertEqual(memory["MEMCH"], len(stored))
@@ -373,6 +377,12 @@ class WhatHermesSaysAboutItsKeys(unittest.TestCase):
             doc, why = provider_status.ask_usage(self.cfg, self.cli, provider)
             self.assertIsNone(doc)
             self.assertIn(words, why)
+
+    def test_a_plugin_without_the_command_of_the_map(self):
+        """Without holographic, and with one that has no such command yet, Hermes refuses the question and the Memory tab stays as it was."""
+        (self.home / "config.yaml").write_text("memory:\n  provider: holographic\n", encoding="utf-8")
+        code, _out, _err = provider_status._ask(self.cfg, self.cli, "holographic", "map", "--json")
+        self.assertNotIn(code, (0, -1))
 
     def test_the_reason_while_every_key_rests(self):
         from agent.account_usage import UsageCredentialUnavailable
