@@ -511,6 +511,11 @@ class TheTree(unittest.TestCase):
                 for module in re.findall(r"^\s*(?:from|import)\s+([\w.]+)", data.decode("utf-8"), re.M):
                     self.assertNotIn(module.split(".")[0], ("hermes_cli", "agent", "gateway", "tools", "hermes_state"), name)
         self.assertNotIn("hermes_dashboard/settings.py", tree)
+        for picture in (ROOT / "plugin" / "screenshots").iterdir():
+            self.assertEqual(tree["screenshots/" + picture.name], picture.read_bytes(), "a picture has no line endings to put right")
+        readme = tree["README.md"].decode("utf-8")
+        for link in re.findall(r"\]\(([^)#:]+)\)", readme):
+            self.assertIn(link, tree, "the README of the plugin shows what the plugin has")
         self.assertIn(f'version: "{build_plugin.version()}"', tree["plugin.yaml"].decode())
         self.assertEqual(json.loads(tree["dashboard/manifest.json"])["version"], build_plugin.version())
 

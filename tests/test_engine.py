@@ -969,13 +969,24 @@ class HardeningTests(unittest.TestCase):
         d = common.scalar("SELECT count(*) FROM sessions WHERE " + common.deliberate_paid())
         self.assertEqual(d, 1, "only the CLI run is deliberate paid work")
 
+    def test_without_web_fonts_latin_text_is_not_drawn_by_a_chinese_font(self):
+        """The system fonts were declared before the style of the page, which then won: every page without web fonts,
+        and every page of a reader whom Google does not answer, had its English and Russian text in Microsoft YaHei."""
+        from hermes_dashboard import render
+        for on in (True, False):
+            head = render.head(config.Config({"views": {"web_fonts": on}}), "t", "en")
+            for name in ("--f-dis", "--f-body", "--f-num"):
+                families = [f.strip(' "') for f in re.findall(re.escape(name) + r":([^;}]+)", head)[-1].split(",")]
+                system = next(f for f in families if f not in ("Unbounded", "Onest", "JetBrains Mono"))
+                self.assertIn(system, ("system-ui", "ui-monospace"), f"web_fonts={on} {name}")
+                self.assertIn("var(--f-cjk)", families)     # Chinese still has its own
+
     def test_web_fonts_can_be_turned_off(self):
         from hermes_dashboard import render
         on = config.Config({})
         off = config.Config({"views": {"web_fonts": False}})
         self.assertIn("fonts.googleapis.com", render.fonts(on))
         self.assertNotIn("googleapis", render.fonts(off))
-        self.assertIn("--f-body", render.fonts(off), "system stack must replace the web fonts")
 
     def test_csv_upload_lands_where_the_collector_reads(self):
         from hermes_dashboard import settings as st

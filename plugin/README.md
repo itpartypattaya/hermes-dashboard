@@ -9,7 +9,17 @@ quota, what it remembers, what failed, and what to change. Read-only: it changes
 - **Automation**: every cron job, when it runs and what it costs
 - **Capability map**: connectors, plugins, channels and skills, from the real configuration
 
+![The overview of a made-up agent inside Hermes](screenshots/overview.webp)
+
 A number that cannot be read is shown as "—", never as zero, and an estimate is called an estimate.
+
+| Cost: what to change | Memory |
+|---|---|
+| [![Cost, dark theme](screenshots/cost.webp)](screenshots/cost.webp) | [![Memory](screenshots/memory.webp)](screenshots/memory.webp) |
+| **Automation: the day of every cron job** | **Capability map** |
+| [![Automation](screenshots/automation.webp)](screenshots/automation.webp) | [![Capability map, dark theme](screenshots/capability-map.webp)](screenshots/capability-map.webp) |
+
+All pictures show a made-up agent.
 
 ## Install
 
@@ -24,6 +34,9 @@ Then turn on its desktop half in **Hermes Market → Plugins** (classic interfac
 The language (English, Russian, Chinese) and the light or dark theme are those of Hermes. Any other language of Hermes
 shows the English pages.
 
+With several agents in one Hermes, turn the plugin on for each one you want to look at. The page follows the agent you
+switch to, and each agent has its own pages in its own home.
+
 ## When the data is collected
 
 When you open the page and the last build is older than 15 minutes, and when you press **Refresh**. There is no schedule,
@@ -37,6 +50,10 @@ process of its own, usually for less than a minute and for ten at most, and goes
 `plugins/`, `pending/`, `logs/` and `.gitignore`. Outside it: the rule files Hermes itself would load in the working folder
 of the agent and above it (`.hermes.md`, `HERMES.md`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/`), and `/proc`
 (load, memory, uptime). It never opens `.env` or `auth.json`.
+
+In `state.db` that includes the results of tools and the system prompt, to count failures and to see what the prompt is made
+of. No text of a message, a prompt or a fact is put on the page: only counts, sizes, times, and the names of chats, jobs,
+models, tools and skills.
 
 **Runs**, in one build: a Python process with the engine of this plugin, `hermes auth list`, and `hermes usage --provider … --json`
 for the main model and each reserve. Those two commands use the sign-ins of Hermes inside Hermes; the plugin sees only what

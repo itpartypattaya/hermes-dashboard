@@ -49,11 +49,12 @@
   --paid-border:rgba(255,169,60,.4); --paid-grad:rgba(255,169,60,.07);
   --spk-peak:#b8761f;
 
-  /* the web fonts have no Chinese characters: those come from the system. The named fonts stand before the
-     generic one, which for monospace is a thin serif on Windows */
+  /* after the web fonts, which may be off or out of reach, the font of the system, and only then the Chinese ones: they
+     have Latin letters too, and would take the whole text. They stand before the generic name, which for monospace is a
+     thin serif on Windows */
   --f-cjk:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC";
-  --f-dis:"Unbounded",var(--f-cjk),sans-serif;
-  --f-body:"Onest",var(--f-cjk),sans-serif;
+  --f-dis:"Unbounded",system-ui,var(--f-cjk),sans-serif;
+  --f-body:"Onest",system-ui,var(--f-cjk),sans-serif;
   --f-num:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,var(--f-cjk),monospace;
 }
 [data-theme=light]{

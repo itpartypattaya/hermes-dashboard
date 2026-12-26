@@ -23,17 +23,12 @@ FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
          '&family=Onest:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700'
          '&display=swap" rel="stylesheet">')
 
-# Local stack used when views.web_fonts is off. The pages carry no other
-# external reference, so switching this off makes a page load reach nothing but
-# your own server — which is the point for a dashboard nobody else should know
-# you are reading.
-NO_WEB_FONTS = ('<style>:root{--f-dis:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;'
-                '--f-body:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;'
-                '--f-num:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>')
+# These are the only request a page makes to anything but your own server; without them the text is in the fonts of the system
+# (assets/style.css), which is the point for a dashboard nobody else should know you are reading.
 
 
 def fonts(cfg: Config) -> str:
-    return FONTS if cfg.get("views.web_fonts", True) else NO_WEB_FONTS
+    return FONTS if cfg.get("views.web_fonts", True) else ""
 
 
 # Inside Hermes. The page holds what the agent did and said: whatever ends up in it can
