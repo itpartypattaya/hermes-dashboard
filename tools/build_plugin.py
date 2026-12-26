@@ -33,7 +33,7 @@ def tree() -> dict[str, bytes]:
         if "__pycache__" in path.parts:
             continue
         data = path.read_bytes()
-        if path.suffix != ".ico":
+        if b"\0" not in data:
             data = data.replace(b"\r\n", b"\n")
         if name in ("plugin.yaml", "dashboard/manifest.json"):
             data = data.replace(b'"0.0.0"', f'"{version()}"'.encode())

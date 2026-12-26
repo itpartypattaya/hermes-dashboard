@@ -418,6 +418,7 @@ class _BuildLock:
             self.file = open(self.path, "a+b")
             self.held = _lock_file(self.file)
             if not self.held:
+                self.file.close()
                 print("[build] another build holds " + str(self.path) + " — skipping this run", file=sys.stderr)
         except OSError as e:
             print("[build] lock unavailable (%s) — building anyway" % (e,), file=sys.stderr)

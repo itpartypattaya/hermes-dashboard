@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.13.1 — 2026-12-26
+
+- Without the web fonts (`views.web_fonts: false`, no answer from Google, and always inside Hermes) English and Russian text
+  was drawn by a Chinese font, with wide gaps around quotation marks. It is in the font of the system now.
+- The plugin has pictures in its README, and says what to do with several agents in one Hermes.
+
 ## v0.13.0 — 2026-12-26
 
 **The pages inside Hermes.** `plugin/` is a Hermes plugin that shows the dashboard as a page of Hermes Desktop and of the
