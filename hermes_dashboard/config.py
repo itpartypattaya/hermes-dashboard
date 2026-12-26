@@ -195,7 +195,8 @@ _SECRET_ENV_RE = re.compile(
     r"^SSH_|^AWS_|^AZURE_|^GCP_|^GOOGLE_APPLICATION|^GITHUB_|^GH_)", re.I)
 
 # Read from the environment by our own collectors — must survive the strip.
-_CHILD_ENV_KEEP = ("HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY", "ANTHROPIC_ADMIN_KEY")
+ADMIN_KEYS = ("HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY", "ANTHROPIC_ADMIN_KEY")
+_CHILD_ENV_KEEP = ADMIN_KEYS
 
 
 def child_environment(home: Path, extra: dict | None = None, credentials: bool = True) -> dict:

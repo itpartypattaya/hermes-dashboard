@@ -21,7 +21,7 @@ from pathlib import Path
 from . import (embedded, gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
                gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
                gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, provider_status, quota_history, render, sysinfo)
-from .common import (active, atomic_write, deliberate_paid, esc, fallback, fmt_tok, home,
+from .common import (active, atomic_write, bills, deliberate_paid, esc, fallback, fill_zone, fmt_tok, home,
                      primary, primary_id, read_text_safe, recorded_id, scalar, usage_from, yaml_get)
 from .gen_banner import chain_card, fallback_words
 from .gen_memory import (MEMORY_UNKNOWN, facts_tile, facts_total, holo_store, _memory_dict, facts_caption, memory_facts, pct_txt, s,  # noqa: F401
@@ -65,7 +65,7 @@ def run_collectors(cfg: Config) -> None:
               "the build (the .env of Hermes is no longer read)", file=sys.stderr)
     env = child_environment(cfg.home, {"PYTHONPATH": str(Path(__file__).parent.parent), "HERMES_DASHBOARD_CACHE_DIR": str(cfg.cache)})
     jobs = []
-    if any(p.get("cost_cache") for p in [cfg.get("providers.primary")] + cfg.get("providers.paid", [])):
+    if bills(cfg):
         jobs.append(("anthropic_cost", [sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"]))
     for name, cmd in jobs:
         # A hung network call must not cost the whole build: the page renders
@@ -465,6 +465,9 @@ def main(argv=None) -> int:
     ap.add_argument("--embedded", metavar="DIR", help="pages for the Hermes plugin, see embedded.py")
     a = ap.parse_args(argv)
     cfg = embedded.load(Path(a.embedded)) if a.embedded else load_config(a.config)
+    if not a.embedded:
+        set_current(cfg)
+        fill_zone(cfg)
     for e in cfg.validate():
         sys.stderr.write(f"dashboard.json: {e}\n")
     files = build_all(cfg, a.lang, Path(a.out).expanduser() if a.out else None)

@@ -43,9 +43,7 @@
     ]
   },
   "timezone": {
-    "name": "Europe/Berlin",
-    "offset_hours": 2,
-    "label": "CEST"
+    "name": "Europe/Berlin"
   },
   "providers": {
     "primary": {
@@ -58,29 +56,19 @@
       "ref_out_per_m": 10.0,
       "quota_cache": "cache/codex_quota.json"
     },
-    "paid": [
-      {
-        "id": "anthropic",
-        "label": "Claude Sonnet",
-        "in_per_m": 3.0,
-        "out_per_m": 15.0,
-        "cost_cache": "cache/anthropic_cost.json",
-        "rank": 1
-      }
-    ],
-    "free": [
-      {
-        "id": "gemini",
-        "model": "gemini-2.5-flash",
-        "label": "Gemini Flash (free key)"
-      }
-    ],
     "fallback_sources": [
       "telegram",
       "cron",
       "line"
     ],
-    "cost_fresh_days": 6
+    "cost_fresh_days": 6,
+    "prices": [
+      {
+        "id": "gemini",
+        "model": "gemini-2.5-flash",
+        "free": true
+      }
+    ]
   },
   "sources": {
     "telegram": "Telegram",

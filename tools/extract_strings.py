@@ -72,14 +72,12 @@ def data_labels() -> set[str]:
 def schema_keys() -> set[str]:
     """Labels and help texts of the settings form (data, not _() call sites)."""
     sys.path.insert(0, str(ROOT))
-    from hermes_dashboard.settings_schema import BUDGET_HELP, SCHEMA
+    from hermes_dashboard.settings_schema import BUDGET_HELP, PAY_WAYS, SCHEMA
     out: set[str] = set()
     for section in SCHEMA:
-        out.update([section["title"], section["note"]])
+        out.add(section["title"])
         for card in section["cards"]:
-            out.add(card["title"])
-            if card.get("intro"):
-                out.add(card["intro"])
+            out.update([card["title"], card.get("intro", ""), card.get("note", "")])
             for f in card["fields"]:
                 out.add(f["label"])
                 for opt in ("help", "add_label", "key_label", "val_label"):
@@ -92,6 +90,7 @@ def schema_keys() -> set[str]:
                     out.add(sub["label"])
                     for _v, text in sub.get("options", []):
                         out.add(text)
+    out.update(text for _v, text in PAY_WAYS)
     for unit, help_txt in BUDGET_HELP.values():
         out.update([unit, help_txt])
     # "" is a field without a unit; "%" and "$/1M" read the same in every language

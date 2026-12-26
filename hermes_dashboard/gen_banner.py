@@ -67,6 +67,11 @@ def _reserve_first() -> dict | None:
         paid_entries or free_entries)[0]
 
 
+def _names(entry: dict) -> list[str]:
+    """What a reserve is called: one name for each entry of the chain in config.yaml."""
+    return [step["label"] for step in entry.get("steps", [])] or [str(entry.get("label") or entry["id"])]
+
+
 def _last_reserve():
     """The reserve that gave the last answer of the week, None when the main model gave it: the first one in the chain can
     be out of money, and then every answer comes from the second."""
@@ -84,7 +89,7 @@ def build() -> str:
     # only dashboard.json says that a reserve is paid; the chain of config.yaml says no more than that it is one
     billed = reserves_stated() and bool(is_paid_row(last["billing_provider"], last["model"], url=last["base_url"]) if last else reserves()[0])
     name = esc(paid_label(last["billing_provider"], last["model"], url=last["base_url"]) if last else
-               (first or {}).get("label") or (first or {}).get("id") or _("paid fallback"))
+               _names(first)[0] if first else _("paid fallback"))
     if problem is not None:
         kind, detail = problem
         if kind == "rejected":
@@ -139,6 +144,7 @@ def state() -> dict:
     if problem and active_key == "primary":
         first, when = _reserve_first(), "next"
         active_key = "" if first is None else first["id"] if first in reserves()[0] else "free"
+        entry = _names(first)[0] if first else ""
     kind, detail = problem or ("ok", "")
     return {"active": active_key, "primary": kind, "reset": detail if kind == "cooldown" else "", "other": other,
             "entry": entry, "when": when}
@@ -186,15 +192,16 @@ def chain_card(cfg: Config, state: dict) -> str:
                           _price("usage", p["in_per_m"]), "pay")
         for f in free_entries:
             nodes += node("free", _("reserve · free"), str(f.get("label") or f.get("id")), _("free key · last resort"), "$0")
-        order = paid_entries + free_entries
+        order = [name for e in paid_entries + free_entries for name in _names(e)]
     else:
-        order = sorted(paid_entries + free_entries, key=lambda e: e["rank"])
-        for e in order:
-            nodes += node(e["id"] if e in paid_entries else "free", _("reserve {n}").format(n=e["rank"]), e["label"],
+        steps = sorted(((step, e) for e in paid_entries + free_entries for step in e["steps"]), key=lambda s: s[0]["rank"])
+        order = [step["label"] for step, _e in steps]
+        for step, e in steps:
+            nodes += node(e["id"] if e in paid_entries else "free", _("reserve {n}").format(n=step["rank"]), step["label"],
                           _("takes over when the previous model fails"), _price(e["billing"], e.get("in_per_m") or 0), "pay" if e in paid_entries else "")
     if order:
         algo = _("<b>{p}</b> answers by default. When it is unavailable (429/529/503/connection) the request walks the chain: <b>{c}</b> — a stepwise degradation by cost and quality, the user is never left without an answer. Simple reminders run as <b>script-only cron</b> without an inference call.").format(
-            p=esc(prim["label"]), c=esc(" → ".join(str(e.get("label") or e["id"]) for e in order)))
+            p=esc(prim["label"]), c=esc(" → ".join(order)))
     else:
         algo = _("<b>{p}</b> answers every request, and no reserve model is set: while it is unavailable, the agent is silent. A reserve is added in config.yaml, <code>fallback_providers</code>, or with <code>hermes fallback add</code>.").format(p=esc(prim["label"]))
     return (f'<div class="sec"><div class="sec-h"><h2>{_("Models and routing")}</h2><span class="ln"></span>'

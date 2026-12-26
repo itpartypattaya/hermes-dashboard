@@ -11,14 +11,16 @@ supported: they rot on the page without anyone noticing.
 """
 from __future__ import annotations
 
+import contextlib
 import re
+import sqlite3
 import time
 from datetime import datetime, timedelta
 
 from . import gen_chats, provider_status, quota_history
 from .common import (
-    active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
-    forced_fallback_of, local_day, metrics, num, parse_ts, primary, primary_cond, primary_model, provider_cond,
+    _host, active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
+    forced_fallback_of, is_free_row, local_day, metrics, num, parse_ts, primary, primary_cond, primary_model, provider_cond,
     price_of, prices, provider_name, read_json, recall, recorded_id,
     remain_color, reserves, reserves_stated, sec,
     simple_bar, today, tz, ubar, unlisted, usage_from, yaml_get,
@@ -590,13 +592,39 @@ def _who_answered(main: int, reserve: int, other: int, has_reserve: bool) -> str
             + f'</div><div class="algo" style="margin-top:14px">{esc(note)}</div></div>')
 
 
+def without_price() -> list[dict] | None:
+    """[{"id", "name", "calls"}]: the providers of 30 days whose requests are not in the money, as providers.prices names
+    them. None: state.db could not be read, so nobody knows."""
+    db = connect_ro()
+    if db is None:
+        return None
+    cfg, prim, found = current(), primary(), {}
+    told = {e["id"] for e in reserves()[0] if has_tariff(e)}
+    if prim["billing"] in ("subscription", "free", "local") or has_tariff({"in_per_m": prim["ref_in_per_m"], "out_per_m": prim["ref_out_per_m"]}):
+        told.add(prim["id"])
+    with contextlib.closing(db):
+        try:
+            rows = usage_rows(db, "1", ("billing_provider", "model", "included", "endpoint"))
+        except sqlite3.Error:
+            return None
+        for r in rows:
+            pid, url = r["billing_provider"], r["url"]
+            if (not r["no_price"] or not pid or pid in told or is_free_row(pid, r["model"], url=url)
+                    or has_tariff(price_of(pid, url, model=r["model"]) or {})):
+                continue
+            ident = _host(url) if pid == "custom" else pid
+            row = found.setdefault(ident, {"id": ident, "name": provider_name(pid, url), "calls": 0})
+            row["calls"] += r["no_price"]
+    return sorted(found.values(), key=lambda r: -r["calls"])
+
+
 def _others_card(rows: list[dict]) -> tuple[str, float, int]:
     """Models that are neither the main one nor in the reserve chain of config.yaml. Returns (html, usd, requests without a price)."""
     if not rows:
         return "", 0.0, 0
-    verdicts = [judge(r, price_of(r["billing_provider"], r["url"])) for r in rows]
+    verdicts = [judge(r, price_of(r["billing_provider"], r["url"], model=r["model"])) for r in rows]
     usd = sum(u or 0 for _k, u in verdicts)
-    blank = sum(r["no_price"] for r in rows if not has_tariff(price_of(r["billing_provider"], r["url"]) or {}))
+    blank = sum(r["no_price"] for r in rows if not has_tariff(price_of(r["billing_provider"], r["url"], model=r["model"]) or {}))
     if all(kind == "subscription" for kind, _u in verdicts):
         big, sub = "$0", _("in the subscription")
     else:
