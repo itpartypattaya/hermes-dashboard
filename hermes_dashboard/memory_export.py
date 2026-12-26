@@ -37,7 +37,7 @@ def command(cfg: Config) -> list[str]:
     store = cfg.path_in_home(str(cfg.get("memory_map.store", "memory_store.db") or "memory_store.db"))
     if not store.is_file():
         raise MapUnavailable("no_store", str(store))
-    cmd = [_python(cfg), str(script), "--store", str(store), "--json", "--tz", _tz(cfg)]
+    cmd = [_python(cfg), str(script), "--store", str(store), "--json", f"--tz={_tz(cfg)}"]
     settings = Path(cfg.home) / "config.yaml"
     if settings.is_file():  # the search settings that order a contradiction's two sides
         cmd += ["--config", str(settings)]

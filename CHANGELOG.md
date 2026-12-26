@@ -14,8 +14,9 @@
   there was one in it.
 - A `config.yaml` that does not parse no longer puts the line with the mistake, and the key that may stand in it, into the log of the build.
 
-For a separate installation: the last two points hold there too, and a time zone with half an hour (`"offset_hours": 5.5`) reaches the dates of the memory map. Nothing has to
-change in a crontab or in `dashboard.json`.
+For a separate installation: the last two points hold there too, and a time zone with half an hour (`"offset_hours": 5.5`) reaches the dates of the memory map. West of
+Greenwich the memory map failed ("exit code 2"), because the zone was taken for an option; it works now. Nothing has to change in a
+crontab or in `dashboard.json`.
 
 ## v0.14.0 — 2026-12-26
 

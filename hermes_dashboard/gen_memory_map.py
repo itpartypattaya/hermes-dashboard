@@ -74,7 +74,7 @@ def _ask_hermes(cfg: Config, most: int) -> str:
     cli = provider_status.command(cfg)
     if not cli:
         raise MapUnavailable("not_run", "no hermes command")
-    code, out, _why = provider_status._ask(cfg, cli, "holographic", "map", "--json", "--tz", _tz(cfg), "--max-facts", str(most))
+    code, out, _why = provider_status._ask(cfg, cli, "holographic", "map", "--json", f"--tz={_tz(cfg)}", "--max-facts", str(most))
     if code:        # a plugin that has no such command yet ends here too; what it said may quote a fact
         raise MapUnavailable("exit", f"rc={code}", code)
     return out

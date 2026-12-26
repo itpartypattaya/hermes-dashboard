@@ -34,7 +34,7 @@ LONGEST = 2 * 1024 * 1024       # plugin/desktop/plugin.js
 
 
 def asks(most: int) -> str:
-    return f"holographic map --json --tz +07:00 --max-facts {most}"
+    return f"holographic map --json --tz=+07:00 --max-facts {most}"
 
 
 def unstyled(html: str) -> str:
@@ -176,6 +176,30 @@ class TheMap(Inside):
         self.settings(timezone={"offset_hours": 5.5})
         self.pages({})
         self.assertIn(asks(400).replace("+07:00", "+05:30"), self.asked())
+
+    def test_west_of_greenwich_there_is_a_map_too(self):
+        """Hermes and the plugin read their arguments with argparse, and to argparse "-05:00" after "--tz" is another option."""
+        reader = ("import argparse, json, sys\nask = argparse.ArgumentParser()\n"
+                  "ask.add_argument('--tz')\nask.add_argument('--json', action='store_true')\nask.add_argument('--max-facts', type=int)\n"
+                  f"data = json.loads({json.dumps(mmap.snapshot())!r})\n")
+        script = self.home / "strict.py"
+        script.write_text(reader + "if sys.argv[1:3] != ['holographic', 'map']:\n    sys.exit(2)\n"
+                                   "data['SNAP']['tz'] = ask.parse_args(sys.argv[3:]).tz\nprint(json.dumps(data))\n", encoding="utf-8")
+        cli = self.home / ("strict.cmd" if os.name == "nt" else "strict")
+        cli.write_text(f'@"{sys.executable}" "{script}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        cli.chmod(0o755)
+        for hours, zone in ((7, "+07:00"), (-5, "-05:00"), (-3.5, "-03:30")):
+            with self.subTest(zone), mock.patch.dict(os.environ, {"HERMES_DASHBOARD_HERMES_CLI": str(cli)}), contextlib.redirect_stderr(io.StringIO()):
+                self.settings(timezone={"offset_hours": hours})
+                self.assertIn(f"({zone})", self.memory(self.build()["index.html"]))
+        # a separate installation asks the exporter of the plugin the same
+        (self.home / "plug").mkdir()
+        (self.home / "plug" / "memory_map.py").write_text(
+            reader + "for name in ('--store', '--config', '--hermes-home'):\n    ask.add_argument(name)\n"
+                     "data['SNAP']['tz'] = ask.parse_args().tz\nprint(json.dumps(data))\n", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            data, _why = gen_memory_map.load(mmap.cfg_for(self.home, {"timezone": {"offset_hours": -5}}))
+        self.assertEqual((data or {"SNAP": {}})["SNAP"].get("tz"), "-05:00")
 
     @unittest.skipUnless(shutil.which("node"), "the script of the page needs node to run")
     def test_a_link_opens_its_page_and_back_returns_to_the_place(self):
