@@ -1,11 +1,12 @@
 /* The Agent pages in Hermes Desktop and in the Webapp. The page is a finished document from the backend of this
  * plugin (dashboard/plugin_api.py), shown in the frame Hermes has for foreign content: no origin, no storage, no
- * access to the app. The two talk by messages: the frame asks for the other page and says which view is open, and
- * is told the theme. See FRAME_JS in hermes_dashboard/render.py. */
+ * access to the app. The title, the tabs and the scrolling are of Hermes; the frame is see-through and as tall as its
+ * page. The two talk by messages: the frame says which tabs there are, which is open and how tall it is, and is told
+ * the theme and the tab to open. See FRAME_JS in hermes_dashboard/render.py. */
 import {
-  Button, ErrorState, ROUTES_AREA, SIDEBAR_NAV_AREA, SandboxedFrame, useGatewayActivationEpoch, useI18n, usePluginI18n, useTheme
+  Button, ErrorState, ROUTES_AREA, SIDEBAR_NAV_AREA, SandboxedFrame, StatusDot, Tabs, TabsList, TabsTrigger, useGatewayActivationEpoch, useI18n, usePluginI18n, useTheme
 } from '@hermes/plugin-sdk'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'hermes-dashboard'
@@ -13,6 +14,25 @@ const PATH = '/agent-pages'
 const POLL_MS = 2000
 const LONGEST = 2 * 1024 * 1024    // the longest address Chromium opens; past it the frame stays blank and says nothing
 const GIVE_UP = 5       // answers in a row that are errors: the plugin was switched off, the login has ended
+const TALLEST = 100000
+
+// The look of the pages of Hermes itself. Sizes and faces only the redesigned interface has fall back to plain ones.
+const COLUMN = { boxSizing: 'content-box', margin: '0 auto', maxWidth: 'var(--portal-column-page, 72rem)', padding: '0 clamp(1rem, 4vw, 2.5rem)' }
+const TITLE = {
+  color: 'var(--ui-text-primary)', flex: '1 1 auto', fontFamily: 'var(--portal-font-display, inherit)', fontSize: 'var(--portal-type-display-xl-size, 1.75rem)',
+  fontWeight: 'var(--portal-weight-display, 600)', letterSpacing: 'var(--portal-tracking-title, normal)', lineHeight: 1.1, margin: 0
+}
+const BAR = { marginBottom: '1.25rem', position: 'sticky', top: 0, zIndex: 5 }
+const FILL = 'var(--portal-surface-stage, var(--background))'
+const PINNED = { ...BAR, background: FILL, boxShadow: `0 0 0 100vw ${FILL}`, clipPath: 'inset(0 -100vw)' }     // from edge to edge, only over a page that is under it
+const LIST = {
+  background: 'none', borderBottom: '1px solid var(--ui-stroke-tertiary)', borderRadius: 0, display: 'flex', gap: '1.5rem', height: 'auto', justifyContent: 'flex-start',
+  overflowX: 'auto', overflowY: 'hidden', padding: 0, scrollbarWidth: 'none'
+}
+const tabStyle = on => ({
+  borderBottom: `2px solid ${on ? 'var(--ui-text-primary)' : 'transparent'}`, borderRadius: 0, color: on ? 'var(--ui-text-primary)' : 'var(--ui-text-secondary)',
+  flex: 'none', fontWeight: on ? 500 : 400, height: '3rem', padding: 0
+})
 
 const STRINGS = {
   en: {
@@ -53,11 +73,19 @@ function Pages({ ctx }) {
   const { locale } = useI18n()
   const { renderedMode } = useTheme()
   const lang = locale.startsWith('ru') ? 'ru' : locale.startsWith('zh') ? 'zh' : 'en'
-  const [page, setPage] = useState('index')
+  const [tab, setTab] = useState('over')
+  const [head, setHead] = useState({ tabs: [], about: '', ok: false, fresh: '' })
+  const [height, setHeight] = useState(0)
+  const [pinned, setPinned] = useState(false)
+  const [jump, setJump] = useState(null)      // where in the page a link leads
+  const page = tab === 'connectors' ? 'connectors' : 'index'
   const [state, setState] = useState(null)
   const [problem, setProblem] = useState('')
   const [attempt, setAttempt] = useState(0)
   const frame = useRef(null)
+  const scroller = useRef(null)
+  const box = useRef(null)
+  const bar = useRef(null)
   const view = useRef('')
   const theme = useRef(renderedMode)
   const tried = useRef(false)
@@ -119,8 +147,18 @@ function Pages({ ctx }) {
     const hear = event => {
       const said = event.data
       if (!frame.current || event.source !== frame.current.contentWindow || said?.type !== 'hd-page') return
-      if (typeof said.view === 'string') view.current = said.view
-      if (said.page === 'index' || said.page === 'connectors') setPage(said.page)
+      if (Array.isArray(said.tabs)) {
+        const tabs = said.tabs.filter(one => Array.isArray(one) && /^\w+$/.test(one[0])).map(one => [one[0], String(one[1])])
+        setHead(old => ({ ...old, tabs, about: String(said.about || ''), ok: said.ok === true }))
+      }
+      if (typeof said.fresh === 'string') setHead(old => ({ ...old, fresh: said.fresh }))
+      if (said.height > 0) setHeight(Math.min(said.height, TALLEST))
+      if (said.page === 'connectors') setTab('connectors')
+      else if (said.page === 'index' || /^\w+$/.test(said.view || '')) {
+        view.current = said.view || 'over'
+        setTab(view.current)
+      }
+      if (said.at >= 0) setJump({ at: said.at })
     }
     window.addEventListener('message', hear)
     return () => window.removeEventListener('message', hear)
@@ -129,6 +167,24 @@ function Pages({ ctx }) {
   // Also when the document has loaded: the theme may have changed while it did.
   const tellTheme = () => frame.current?.contentWindow?.postMessage({ type: 'hd-theme', theme: theme.current }, '*')
   useEffect(() => { tellTheme() }, [renderedMode])
+
+  // Only Hermes can scroll to a card in the frame: the page in it has no scrollbar, and may not move the one around it.
+  useLayoutEffect(() => {
+    if (!jump || !scroller.current || !box.current) return
+    const top = box.current.getBoundingClientRect().top - scroller.current.getBoundingClientRect().top + scroller.current.scrollTop
+    scroller.current.scrollTop = top + jump.at - bar.current.offsetHeight - 16
+  }, [jump])
+
+  const open = key => {
+    if (key !== 'connectors') {
+      view.current = key
+      if (page === 'index') frame.current?.contentWindow?.postMessage({ type: 'hd-view', view: key }, '*')
+    }
+    setTab(key)
+    // The next tab starts at its top. The title that was scrolled away stays away.
+    const edge = bar.current.parentElement.offsetTop
+    if (scroller.current.scrollTop > edge) scroller.current.scrollTop = edge
+  }
 
   const html = state?.html || ''
   const src = useMemo(() => (html ? dataUrl(html, theme.current, view.current) : ''), [html])
@@ -143,16 +199,31 @@ function Pages({ ctx }) {
   }
   const large = src.length > LONGEST
   const note = problem || state?.error || (large ? t('large') : '')
-  return jsxs('div', { className: 'flex h-full flex-col', children: [
-    jsxs('div', { className: 'flex shrink-0 items-center gap-3 px-4 py-2 text-xs text-muted-foreground', children: [
-      jsx('span', { className: 'min-w-0 flex-1 truncate', role: 'status', title: note || undefined, children:
-        building || !state ? t('building') + (html ? '' : ' ' + t('first'))
-          : note ? `${t('failed')}: ${note}`
-            : state.built_at ? t('built', new Date(state.built_at * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })) : '' }),
-      jsx(Button, { size: 'sm', variant: 'outline', disabled: building || !state, onClick: refresh, children: t('refresh') })
+  const when = state?.built_at ? new Date(state.built_at * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : ''
+  const line = building || !state ? t('building') + (html ? '' : ' ' + t('first'))
+    : note ? `${t('failed')}: ${note}`
+      : [head.about, head.fresh || (when && t('built', when))].filter(Boolean).join(' · ')
+  return jsx('div', { className: 'h-full', ref: scroller, style: { overflowX: 'hidden', overflowY: 'auto', position: 'relative' },
+    onScroll: event => setPinned(event.currentTarget.scrollTop > bar.current.parentElement.offsetTop), children: jsxs('div', { style: COLUMN, children: [
+    jsxs('header', { style: { alignItems: 'center', display: 'flex', flexWrap: 'wrap', gap: '0.375rem 1rem', paddingTop: 'var(--portal-page-top, 1.5rem)' }, children: [
+      jsx('h1', { style: TITLE, children: t('title') }),
+      jsx(Button, { size: 'sm', variant: 'outline', disabled: building || !state, onClick: refresh, children: t('refresh') }),
+      jsxs('p', { role: 'status', style: { alignItems: 'center', color: 'var(--ui-text-secondary)', display: 'flex', flexBasis: '100%', fontSize: '0.875rem', fontWeight: 400, gap: '0.5rem', margin: 0, minHeight: '1.25rem' },
+        title: note || (when && t('built', when)) || undefined, children: [
+          head.ok && !note && !building ? jsx(StatusDot, { style: { background: 'var(--portal-status-online, currentColor)' }, tone: 'good' }) : null, jsx('span', { style: { minWidth: 0, overflowWrap: 'anywhere' }, children: line })
+        ] })
     ] }),
-    src && !large ? jsx('div', { className: 'min-h-0 flex-1', children: jsx(SandboxedFrame, { src, title: t('title'), ref: frame, onLoad: tellTheme }) }) : null
-  ] })
+    jsxs('div', { style: { marginTop: '0.75rem' }, children: [
+      jsx('div', { ref: bar, style: pinned ? PINNED : BAR, children: head.tabs.length ? jsx(Tabs, { onValueChange: open, value: tab, children:
+        jsx(TabsList, { style: LIST, children: head.tabs.map(([key, label]) => jsx(TabsTrigger, {
+          // the pill of a chosen tab goes, the ring of the keyboard stays: it is a shadow too
+          className: 'data-[state=active]:bg-transparent data-[state=active]:shadow-none', style: tabStyle(key === tab), value: key, children: label
+        }, key)) }) }) : null }),
+      // light in every theme, as the page in it says (assets/embedded.css): a frame of another scheme is not see-through
+      src && !large ? jsx('div', { ref: box, style: { colorScheme: 'light', height: height || '60vh' }, children:
+        jsx(SandboxedFrame, { src, title: head.tabs.find(([key]) => key === tab)?.[1] || t('title'), ref: frame, onLoad: tellTheme }) }) : null
+    ] })
+  ] }) })
 }
 
 export default {

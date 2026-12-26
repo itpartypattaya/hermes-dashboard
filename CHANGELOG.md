@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Inside Hermes the pages look like a page of Hermes.** The second menu, the background and the title of its own are gone: the
+  title, the tabs and **Refresh** are drawn by Hermes, the tabs stay in sight while you scroll, and the page is see-through, so it
+  fits the light, the dark and the classic look. A separate installation looks as before.
+
 ## v0.13.1 — 2026-12-26
 
 - Without the web fonts (`views.web_fonts: false`, no answer from Google, and always inside Hermes) English and Russian text

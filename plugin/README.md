@@ -31,7 +31,7 @@ hermes plugins enable hermes-dashboard
 Then turn on its desktop half in **Hermes Market → Plugins** (classic interface: **Capabilities → Plugins**) and open
 **Agent pages** in the sidebar. The first build takes up to a minute. Needs Hermes 1.1.0 or newer.
 
-The language (English, Russian, Chinese) and the light or dark theme are those of Hermes. Any other language of Hermes
+The sections are tabs under the title. The language (English, Russian, Chinese) and the light or dark theme are those of Hermes. Any other language of Hermes
 shows the English pages.
 
 With several agents in one Hermes, turn the plugin on for each one you want to look at. The page follows the agent you

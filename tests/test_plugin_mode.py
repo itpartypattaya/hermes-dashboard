@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -137,10 +138,97 @@ class TheBuild(Case):
     def test_the_page_and_the_plugin_around_it_use_the_same_words(self):
         plugin = (ROOT / "plugin" / "desktop" / "plugin.js").read_text(encoding="utf-8")
         for name, html in self.build().items():
-            for word in ("hd-page", "hd-theme"):
+            for word in ("hd-page", "hd-theme", "hd-view"):
                 self.assertIn(word, html, name)
                 self.assertIn(word, plugin)
             self.assertIn("parent.postMessage", html, name)
+
+    def told(self, html: str) -> dict:
+        """What the page tells the plugin around it when it opens."""
+        return json.loads(re.search(r"var page = (\{.*?\});\n", html).group(1))
+
+    def test_the_page_is_part_of_hermes_and_not_a_window_in_it(self):
+        """Hermes has the menu, the title of the page and the background. A second one of each is a window in a window."""
+        for name, html in self.build().items():
+            for own in ('class="rail"', 'class="segs"', 'class="glyph"', "<h1", 'class="hasrail"', 'class="kick"', 'class="fam"'):
+                self.assertNotIn(own, html, name)
+            self.assertRegex(html, r"html\[data-theme\]\{[^}]*background:transparent", name)
+            self.assertIn("html[data-theme]{color-scheme:light}", html, "a frame of another colour scheme is painted by the browser")
+
+    def test_the_tabs_are_the_views_there_are(self):
+        """The plugin draws the tabs, the page says which: one that opens nothing, or a view without a tab, is a dead end."""
+        pages = self.build()
+        for name, html in pages.items():
+            tabs = self.told(html)["tabs"]
+            index = pages[name.replace("connectors", "index")]
+            self.assertEqual([key for key, _label in tabs], re.findall(r'<section class="view[^"]*" id="v-(\w+)"', index) + ["connectors"], name)
+        self.assertEqual(self.told(pages["index.html"])["tabs"][1], ["cost", "Cost"])
+        self.assertEqual(self.told(pages["index.ru.html"])["tabs"][1], ["cost", "Расход"])
+
+    def test_a_map_that_is_switched_off_has_no_tab(self):
+        self.data.mkdir(parents=True)
+        (self.data / "dashboard.json").write_text(json.dumps({"views": {"connectors": False}}), encoding="utf-8")
+        self.assertEqual([key for key, _label in self.told(self.build()["index.html"])["tabs"]], ["over", "cost", "mem", "cron"])
+
+    def test_the_line_under_the_title_says_what_is_known(self):
+        """The name only if the owner gave one, the gateway only if somebody could tell: "Hermes, unknown" says nothing."""
+        self.assertEqual(self.told(self.build()["index.html"])["about"], "")
+        (self.data / "dashboard.json").write_text(json.dumps({"agent": {"name": "Au</script>rora"}}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HERMES_DASHBOARD_GATEWAY": "active"}):
+            pages = self.build()
+        for name in ("index.html", "connectors.html"):
+            self.assertEqual(self.told(pages[name])["about"], "Au</script>rora · Gateway running")
+            self.assertTrue(self.told(pages[name])["ok"])
+            self.assertNotIn("Au</script>", pages[name])
+
+    @unittest.skipUnless(shutil.which("node"), "the script of the page needs node to run")
+    def test_what_the_page_says_and_whom_it_obeys(self):
+        """The words beside the title and the height of the frame come from the page, the theme and the tab from the plugin only."""
+        stub = """
+const said = [], heard = {}, attributes = {}, opened = [];
+const parent = {postMessage: m => said.push(m)};
+const root = {style: {}, setAttribute: (k, v) => attributes[k] = v, getAttribute: k => attributes[k] || null, getBoundingClientRect: () => ({top: 0})};
+const view = {id: "v-cost", classList: {toggle: (c, on) => on && opened.push("cost")}, querySelectorAll: () => []};
+const document = {documentElement: root, body: {getBoundingClientRect: () => ({top: 0, height: 1234.2})}, addEventListener() {},
+  getElementById: id => id === "v-cost" ? view : null, querySelector: () => null, querySelectorAll: q => q === ".view" ? [view] : []};
+class ResizeObserver { constructor(f) { this.f = f; } observe() { this.f(); } }
+const addEventListener = (name, f) => heard[name] = f, matchMedia = () => ({matches: false}), location = {hash: ""}, history = {replaceState() {}};
+const setInterval = () => 0;
+var window = globalThis;
+new Function("parent", "document", "ResizeObserver", "addEventListener", "matchMedia", "location", "history", "setInterval", CODE)(
+  parent, document, ResizeObserver, addEventListener, matchMedia, location, history, setInterval);
+heard.message({source: {}, data: {type: "hd-theme", theme: "light"}});
+heard.message({source: {}, data: {type: "hd-view", view: "cost"}});
+const strangers = [attributes["data-theme"] || "", opened.length];
+heard.message({source: parent, data: {type: "hd-theme", theme: "dark"}});
+heard.message({source: parent, data: {type: "hd-view", view: "gone"}});
+heard.message({source: parent, data: {type: "hd-view", view: "cost"}});
+console.log(JSON.stringify({said: Object.assign({}, ...said), strangers, theme: attributes["data-theme"], opened}));
+"""
+        for name, html in self.build().items():
+            code = re.search(r"<script nonce[^>]*>(.*?)</script>", html, re.S).group(1)
+            ran = subprocess.run(["node", "-e", stub.replace("CODE", json.dumps(code))], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
+            got = json.loads(ran.stdout)
+            self.assertEqual(got["said"]["fresh"], {"ru": "обновлено только что", "zh": "刚刚更新"}.get(name.split(".")[1], "updated just now"), name)
+            self.assertEqual((got["said"]["height"], got["said"]["view"], len(got["said"]["tabs"])), (1235, "cost", 5), name)
+            self.assertEqual((got["strangers"], got["theme"], got["opened"]), (["", 0], "dark", ["cost"]), name)
+
+    def test_what_a_view_is_about_stays(self):
+        """Only the title moved out: where the numbers come from is still said."""
+        html = self.build()["index.html"]
+        for words in ("Simple reminders run without a single model call", "cron/jobs.json"):
+            self.assertIn(words, html)
+
+    def test_a_separate_installation_looks_as_before(self):
+        out = self.home / "out"
+        build.build_all(Config({"paths": {"out_dir": str(out)}, "views": {"config_map": False}}))
+        for name in ("index.html", "connectors.html"):
+            html = (out / name).read_text(encoding="utf-8")
+            for own in ('class="rail"', 'class="segs"', "<h1", 'class="hasrail"', 'class="kick"'):
+                self.assertIn(own, html, name)
+            self.assertNotIn("The page inside Hermes", html, name)
+            self.assertNotIn("hd-page", html, name)
 
     def test_a_separate_installation_keeps_its_switches(self):
         out = self.home / "out"
@@ -209,8 +297,8 @@ class TheBuild(Case):
 
     def test_what_only_a_server_with_a_config_repository_has_is_left_out(self):
         html = self.build()["index.html"]
-        self.assertNotIn("Commit", re.search(r'<aside class="rail">.*?</aside>', html, re.S).group(0))
-        self.assertNotIn("Sync", re.search(r'<aside class="rail">.*?</aside>', html, re.S).group(0))
+        shown = re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", html, flags=re.S)
+        self.assertNotRegex(shown, r"\bCommit\b|\bSync\b")
         self.assertNotIn("sync <b>", html)
 
     def test_config_yaml_is_read_with_either_library(self):
@@ -504,7 +592,7 @@ class TheTree(unittest.TestCase):
         tree = build_plugin.tree()
         self.assertNotIn("hermes_dashboard/gen_memory_map.py", tree)
         for name in ("plugin.yaml", "__init__.py", "README.md", "LICENSE", "dashboard/manifest.json", "dashboard/plugin_api.py",
-                     "desktop/plugin.js", "hermes_dashboard/build.py", "hermes_dashboard/locales/ru.json", "assets/style.css"):
+                     "desktop/plugin.js", "hermes_dashboard/build.py", "hermes_dashboard/locales/ru.json", "assets/style.css", "assets/embedded.css"):
             self.assertIn(name, tree)
         for name, data in tree.items():
             if name.endswith(".py"):

@@ -103,9 +103,9 @@ ICONS = {
 }
 
 
-def read_style() -> str:
+def read_style(name: str = "style.css") -> str:
     try:
-        return (ASSETS / "style.css").read_text(encoding="utf-8")
+        return (ASSETS / name).read_text(encoding="utf-8")
     except OSError:
         return ""
 
@@ -163,13 +163,22 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="robots" content="noindex, nofollow">'
         f'<title>{esc(title)}</title>' + favicon_link(cfg)
-        + start + redirect + fonts(cfg) + f'<style>{read_style()}</style></head><body class="hasrail">'
+        + start + redirect + fonts(cfg) + f'<style>{read_style()}{read_style("embedded.css") if cfg.data else ""}</style></head>'
+        + ("<body>" if cfg.data else '<body class="hasrail">')
     )
+
+
+def view_head(cfg: Config, kick: str, title: str, text: str, meta: str = "") -> str:
+    """The top of a view. Inside Hermes the title is the tab above the frame, and only what explains the numbers is left."""
+    meta = f'<div class="meta">{meta}</div>' if meta else ""
+    if cfg.data:
+        return f'<div class="vh"><p>{text}</p>{meta}</div>'
+    return f'<div class="vh"><div class="kick">{kick}</div><h1>{title}</h1><p>{text}</p>{meta}</div>'
 
 
 def lang_switch(cfg: Config, lang: str, base: str = "index", link_prefix: str = "") -> str:
     langs = cfg.languages
-    if len(langs) < 2 or cfg.data:       # inside Hermes the language is that of Hermes
+    if len(langs) < 2:
         return ""
     items = ""
     for l in langs:
@@ -181,6 +190,8 @@ def lang_switch(cfg: Config, lang: str, base: str = "index", link_prefix: str = 
 
 def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, sync: str,
          sha: str, commit_full: str, current_page: str = "index", link_prefix: str = "") -> str:
+    if cfg.data:
+        return ""
     name = cfg.get("agent.name", "Hermes")
     glyph = cfg.get("agent.glyph", "◆")
     host = cfg.get("agent.host_label", "")
@@ -204,16 +215,15 @@ def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, syn
     return (
         '<aside class="rail">'
         f'<div class="brandbox"><div class="glyph">{esc(glyph)}</div><div class="nm"><b>{esc(name)}</b><span>{esc(host)}</span></div>'
-        + ("" if cfg.data else f'<button class="tbtn" id="themeBtn" title="{esc(_("Toggle theme"))}" aria-label="{esc(_("Toggle theme"))}">🌙</button>')
-        + '</div>'
+        + f'<button class="tbtn" id="themeBtn" title="{esc(_("Toggle theme"))}" aria-label="{esc(_("Toggle theme"))}">🌙</button>'
+        '</div>'
         + lang_switch(cfg, lang, current_page, link_prefix)
         + f'<nav>{nav}</nav>'
         '<div class="foot">'
         f'<span class="health"><span class="{pulse}" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></span>'
-        + ("" if cfg.data else          # the autosync of a config repository: a habit of servers, not of Hermes
-           f'<span class="health"><span class="pip info"></span><b>{esc(_("Sync"))} {esc(sync)}</b></span>'
-           f'<span class="health" title="{esc(commit_full)}"><span class="pip off"></span><b>{esc(_("Commit"))} {esc(sha)}</b></span>')
-        + '</div>'
+        f'<span class="health"><span class="pip info"></span><b>{esc(_("Sync"))} {esc(sync)}</b></span>'
+        f'<span class="health" title="{esc(commit_full)}"><span class="pip off"></span><b>{esc(_("Commit"))} {esc(sha)}</b></span>'
+        '</div>'
         f'<div class="health" id="railHealth"><span class="{pulse}" style="background:{gw_dot}"></span><b>Gateway {esc(gw_txt)}</b></div>'
         '</aside>'
     )
@@ -221,6 +231,8 @@ def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, syn
 
 def bottom_tabs(cfg: Config, lang: str, active_view: str, current_page: str = "index",
                 link_prefix: str = "") -> str:
+    if cfg.data:
+        return ""
     tabs = ""
     for key, lbl in view_list(cfg):
         if current_page == "index":
@@ -288,7 +300,7 @@ SCRIPT = r"""
     views.forEach(function(v){ v.classList.toggle("on", v.id === "v-" + key); });
     buttons.forEach(function(b){ b.classList.toggle("on", b.dataset.v === key); });
     replay(document.getElementById("v-" + key));
-    if(window.hdShown) hdShown(key);
+    if(window.hdFrame) hdFrame.shown(key);
     try{ history.replaceState(null, "", "#" + key); }catch(e){}
   }
   buttons.forEach(function(b){
@@ -306,33 +318,57 @@ SCRIPT = r"""
       e.preventDefault();
       show(a.dataset.go);
       var at = document.getElementById(a.dataset.at);
-      if(at) at.scrollIntoView({block:"start", behavior:"instant"}); else scrollTo(0, 0);
+      if(window.hdFrame) hdFrame.at(at || document.body);
+      else if(at) at.scrollIntoView({block:"start", behavior:"instant"}); else scrollTo(0, 0);
     });
   });
   var h = (location.hash || "").replace("#","") || document.documentElement.getAttribute("data-view");
   if(h && document.getElementById("v-" + h)) show(h);
+  if(window.hdFrame) hdFrame.show = function(key){ if(document.getElementById("v-" + key)) show(key); };
   replay(document.querySelector(".view.on"));
 })();
 """
 
 
-# Inside Hermes the page has no address: it asks the plugin around the frame for the other page, says which view is open
-# so that a fresh build opens the same one, and is told the theme. See plugin/desktop/plugin.js.
+# Inside Hermes the page has no address, no menu and no scrollbar of its own. It tells the plugin around the frame which tabs
+# there are, which one is open, how tall it is and where a link leads, and asks for the other page; it is told the theme and
+# the tab to open. See plugin/desktop/plugin.js.
 FRAME_JS = r"""
 (function(){
+  var page = __PAGE__;
+  var root = document.documentElement;
   function tell(m){ m.type = "hd-page"; parent.postMessage(m, "*"); }
-  window.hdShown = function(key){ tell({view: key}); };
+  function height(){ return Math.ceil(document.body.getBoundingClientRect().height); }
+  window.hdFrame = {
+    shown: function(key){ tell({view: key}); },
+    at: function(el){ tell({at: Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top), height: height()}); },
+    fresh: function(words){ tell({fresh: words}); }
+  };
+  tell(page);
+  root.style.overflow = "hidden";
+  new ResizeObserver(function(){ tell({height: height()}); }).observe(document.body);
   document.addEventListener("click", function(e){
     var a = e.target.closest ? e.target.closest("a[href]") : null;
     var m = a && /^(index|connectors)(?:\.[\w-]+)?\.html(?:#([\w-]+))?$/.exec(a.getAttribute("href"));
     if(m){ e.preventDefault(); tell({page: m[1], view: m[2] || ""}); }
   });
   addEventListener("message", function(e){
-    if(e.source === parent && e.data && e.data.type === "hd-theme" && /^(dark|light)$/.test(e.data.theme))
-      document.documentElement.setAttribute("data-theme", e.data.theme);
+    if(e.source !== parent || !e.data) return;
+    if(e.data.type === "hd-theme" && /^(dark|light)$/.test(e.data.theme)) root.setAttribute("data-theme", e.data.theme);
+    if(e.data.type === "hd-view" && hdFrame.show) hdFrame.show(String(e.data.view));
   });
 })();
 """
+
+
+def frame_script(cfg: Config, host: dict) -> str:
+    """What the plugin draws above the page is in the words of the page: the tabs, whose page it is, how the gateway is."""
+    tabs = view_list(cfg) + ([("connectors", _("Capability map"))] if cfg.get("views.connectors", True) else [])
+    known = [str(cfg.get("agent.name"))] if (cfg.given.get("agent") or {}).get("name") else []
+    if host["gwcls"] != "na":
+        known.append("Gateway " + host["gwt"])
+    page = {"tabs": tabs, "about": " · ".join(known), "ok": host["gwcls"] == "ok"}
+    return FRAME_JS.replace("__PAGE__", json.dumps(page, ensure_ascii=False).replace("<", "\\u003c"))
 
 
 def stale_note(built: str) -> str:
@@ -356,6 +392,7 @@ FRESH_JS = r"""
       e.textContent = m ? words.ago.replace("{t}", age) : words.now;
       e.classList.toggle("old", m > limit);
     });
+    if(typeof hdFrame !== "undefined") hdFrame.fresh(m ? words.ago.replace("{t}", age) : words.now);
     var note = document.getElementById("stale");
     if(note) note.hidden = m <= limit;
   }
@@ -377,9 +414,11 @@ def script_tag(code: str) -> str:
     return (f'<script nonce="{nonce}">' if nonce else "<script>") + code + "</script>"
 
 
-def script(built: int | None = None, every: int = 0) -> str:
+def script(built: int | None = None, every: int = 0, host: dict | None = None) -> str:
+    """`host`: what is known of the machine, for the plugin around the page. Its part goes first: the others speak through it."""
+    frame = frame_script(current(), host) if current().data else ""
     fresh = "" if built is None else fresh_script(built, every)
-    return script_tag(fresh + (FRAME_JS if current().data else "") + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY))
+    return script_tag(frame + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY))
 
 
 CONNECTORS_JS = """var q=document.getElementById('q'),btns=[].slice.call(document.querySelectorAll('.fbtn')),
