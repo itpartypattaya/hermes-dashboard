@@ -1,9 +1,9 @@
-name: hermes-dashboard
+name: hermes-agent-dashboard
 version: "0.0.0"
 description: Read-only pages about the agent - what it costs, what is left of the quota, what it remembers, what failed and what to change.
 author: itpartypattaya
 license: MIT
-homepage: https://github.com/itpartypattaya/hermes-dashboard
+homepage: https://github.com/itpartypattaya/hermes-agent-dashboard
 requires_hermes: ">=1.1.0"
 optional_env:
   - ANTHROPIC_ADMIN_KEY

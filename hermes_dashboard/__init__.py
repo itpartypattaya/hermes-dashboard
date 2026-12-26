@@ -1,4 +1,4 @@
-"""hermes-dashboard — static system dashboard generator for Hermes Agent.
+"""hermes-agent-dashboard — static system dashboard generator for Hermes Agent.
 
 Reads the agent's live telemetry (state.db, memory_store.db, cron/jobs.json,
 config.yaml, systemd, git) and renders self-contained HTML pages. Everything

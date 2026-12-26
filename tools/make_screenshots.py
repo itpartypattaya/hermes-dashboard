@@ -49,7 +49,7 @@ def build(out: Path) -> None:
     sysinfo.ram = lambda: (sysinfo._(words).format(free="5.2", total="7.8"), 33.0)
     sysinfo.git_head = lambda: ("d3m0a9e", "d3m0a9e · evening summary: shorter")
     sysinfo.last_sync = lambda: "%s 09:30" % sysinfo.datetime.now(sysinfo.tz()).strftime("%Y-%m-%d")
-    sysinfo.crontab_lines = lambda: ["*/30 * * * * hermes-dashboard build"]
+    sysinfo.crontab_lines = lambda: ["*/30 * * * * hermes-agent-dashboard build"]
     gen_cron.load_system_jobs = lambda: ([], [])
     engine.run_collectors = lambda cfg: None    # with a key in the environment they would bring a real bill
     engine.main(["--config", str(home / "dashboard" / "dashboard.json"), "--out", str(out)])

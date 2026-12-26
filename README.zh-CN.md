@@ -1,11 +1,11 @@
-# hermes-dashboard
+# Hermes Agent Dashboard
 
 [English](README.md) · [Русский](README.ru.md) · **简体中文**
 
 [![Hermes Agent: Dashboard](https://img.shields.io/badge/Hermes%20Agent-Dashboard-purple)](https://github.com/NousResearch/hermes-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Tests](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-dashboard)](https://github.com/itpartypattaya/hermes-dashboard/releases/latest)
+[![Tests](https://github.com/itpartypattaya/hermes-agent-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-agent-dashboard/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-agent-dashboard)](https://github.com/itpartypattaya/hermes-agent-dashboard/releases/latest)
 
 为 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 打造的**静态系统仪表盘**：主机实时状态、安全看门狗、
 模型路由、带有**真实成本**的 API 用量、记忆健康度、cron 开销以及能力地图。全部由一个 cron 任务渲染成自包含的
@@ -25,8 +25,8 @@ HTML 页面，配置几种语言就生成几种语言。
 ## 安装之前先看看
 
 ```bash
-git clone https://github.com/itpartypattaya/hermes-dashboard
-cd hermes-dashboard
+git clone https://github.com/itpartypattaya/hermes-agent-dashboard
+cd hermes-agent-dashboard
 python tools/make_demo.py /tmp/demo      # 虚构一个智能体：30 天的假遥测数据
 xdg-open /tmp/demo/index.zh.html         # 或者：open /tmp/demo/index.zh.html
 ```
@@ -128,12 +128,12 @@ JetBrains Mono）。浏览器标签页图标默认使用 `assets/favicon.ico` �
 ## 安装
 
 ```bash
-git clone https://github.com/itpartypattaya/hermes-dashboard ~/.hermes/hermes-dashboard
+git clone https://github.com/itpartypattaya/hermes-agent-dashboard ~/.hermes/hermes-agent-dashboard
 mkdir -p ~/.hermes/dashboard
-cp ~/.hermes/hermes-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
-cp ~/.hermes/hermes-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
+cp ~/.hermes/hermes-agent-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
+cp ~/.hermes/hermes-agent-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
 $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、聊天、out_dir …
-~/.hermes/hermes-dashboard/bin/hermes-dashboard build --config ~/.hermes/dashboard/dashboard.json
+~/.hermes/hermes-agent-dashboard/bin/hermes-agent-dashboard build --config ~/.hermes/dashboard/dashboard.json
 ```
 
 然后完成接入：`examples/crontab` 用于定期重建，`examples/nginx.conf` 为输出目录（和设置页面）加上 basic-auth，
@@ -209,7 +209,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 ## 设置页面
 
 ```bash
-hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
+hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
 ```
 
 它绑定到 **127.0.0.1**，应与页面置于同一个 basic-auth 之后。它以普通仪表盘视图的形式呈现（相同的样式表、侧边栏、标签和主题），
@@ -240,7 +240,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 |---|---|
 | `HERMES_HOME` | 智能体目录；覆盖 `paths.hermes_home` |
 | `HERMES_DASHBOARD_CONFIG` | 未提供 `--config` 时 `dashboard.json` 的路径（再缺省则为 `$HERMES_HOME/dashboard/dashboard.json`） |
-| `HERMES_DASHBOARD_PYTHON` | `bin/hermes-dashboard` 使用的解释器（默认 `python3`） |
+| `HERMES_DASHBOARD_PYTHON` | `bin/hermes-agent-dashboard` 使用的解释器（默认 `python3`） |
 | `HERMES_DASHBOARD_TRUTH_REF` | 在单次构建中覆盖 `config_map.truth_ref` |
 | `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | 用于获取真实 $ 的 Cost API 访问权限 |
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | 明确指定 Cost Report CSV 的路径，而不使用 `cache/` 中最新的文件 |
@@ -278,7 +278,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 ## 测试
 
 ```bash
-bin/hermes-dashboard check
+bin/hermes-agent-dashboard check
 ```
 
 测试在合成的 `HERMES_HOME` 上运行：配置校验、SQL 分类（包括确认 `{}` 配置绝不会把流量猜成付费）、翻译完整性、在空目录和伪造的 `state.db`
@@ -286,7 +286,7 @@ bin/hermes-dashboard check
 （忽略未知字段、去除空行、保留预算文件中的注释、页面在设计体系内渲染），以及针对各类泄漏标识符的检查。如需同时检查你自己安装中的字符串：
 
 ```bash
-HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-dashboard check
+HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-agent-dashboard check
 ```
 
 CI 还会针对最新的 Hermes 版本运行 `contract/`，因为合成目录无法发现 Hermes 更改了自身格式：核心会写出一个真实目录（`hermes config set`、
@@ -332,7 +332,7 @@ python -m unittest discover -s contract -v
 
    `store` 是单个文件：该配置档的 `memory_store.db`，或某个作用域的 `.db`，用于单个用户或聊天的地图（作用域绝不混合）。`python` 为空时使用
    `paths.venv_python`。`dreaming` 会加入夜间审查（[hermes-dreaming](https://github.com/itpartypattaya/hermes-dreaming)）针对该存储提出的问题。
-3. 手动构建一次（`bin/hermes-dashboard build --config <你的 dashboard.json>`），然后打开 **Memory map** 标签页。“Memory map unavailable”
+3. 手动构建一次（`bin/hermes-agent-dashboard build --config <你的 dashboard.json>`），然后打开 **Memory map** 标签页。“Memory map unavailable”
    会说明原因（没有插件、没有存储、导出程序不支持 `--config`、超时）；构建日志中会有 `[section] memory-map failed: …`。
 4. 确认页面受密码保护：不带凭据的请求必须得到 `401`（`curl -s -o /dev/null -w "%{http_code}" https://your-host/`）。
    `examples/crontab` 中的 cron 条目会将它与其他页面一起重建。

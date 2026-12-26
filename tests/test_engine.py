@@ -1235,7 +1235,7 @@ class HygieneTests(unittest.TestCase):
     hardcodes the very identifiers it forbids would leak them itself. To check a
     specific install too, pass the literals in:
 
-        HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-dashboard check
+        HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-agent-dashboard check
     """
 
     CLASSES = {

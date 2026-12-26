@@ -1,11 +1,11 @@
-# hermes-dashboard
+# Hermes Agent Dashboard
 
 **English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
 
 [![Hermes Agent: Dashboard](https://img.shields.io/badge/Hermes%20Agent-Dashboard-purple)](https://github.com/NousResearch/hermes-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Tests](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-dashboard)](https://github.com/itpartypattaya/hermes-dashboard/releases/latest)
+[![Tests](https://github.com/itpartypattaya/hermes-agent-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-agent-dashboard/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-agent-dashboard)](https://github.com/itpartypattaya/hermes-agent-dashboard/releases/latest)
 
 A **static system dashboard** for a [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 installation: live host status, security watchdogs, model routing, API usage with
@@ -25,8 +25,8 @@ number cannot be collected automatically, it is not on the page.**
 ## See it before you install it
 
 ```bash
-git clone https://github.com/itpartypattaya/hermes-dashboard
-cd hermes-dashboard
+git clone https://github.com/itpartypattaya/hermes-agent-dashboard
+cd hermes-agent-dashboard
 python tools/make_demo.py /tmp/demo      # invents an agent: 30 days of fake telemetry
 xdg-open /tmp/demo/index.html            # or: open /tmp/demo/index.html
 ```
@@ -147,12 +147,12 @@ These are the opinions of this dashboard — they are what its numbers mean.
 ## Install
 
 ```bash
-git clone https://github.com/itpartypattaya/hermes-dashboard ~/.hermes/hermes-dashboard
+git clone https://github.com/itpartypattaya/hermes-agent-dashboard ~/.hermes/hermes-agent-dashboard
 mkdir -p ~/.hermes/dashboard
-cp ~/.hermes/hermes-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
-cp ~/.hermes/hermes-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
+cp ~/.hermes/hermes-agent-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
+cp ~/.hermes/hermes-agent-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
 $EDITOR ~/.hermes/dashboard/dashboard.json      # name, timezone, providers, chats, out_dir …
-~/.hermes/hermes-dashboard/bin/hermes-dashboard build --config ~/.hermes/dashboard/dashboard.json
+~/.hermes/hermes-agent-dashboard/bin/hermes-agent-dashboard build --config ~/.hermes/dashboard/dashboard.json
 ```
 
 Then wire it up: `examples/crontab` for regeneration, `examples/nginx.conf` for
@@ -233,7 +233,7 @@ the settings page.
 ## Settings page
 
 ```bash
-hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
+hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
 ```
 
 Binds to **127.0.0.1** and expects to sit behind the same basic-auth as the pages. It
@@ -281,7 +281,7 @@ change every other setting, including which tabs are built.
 |---|---|
 | `HERMES_HOME` | the agent home; overrides `paths.hermes_home` |
 | `HERMES_DASHBOARD_CONFIG` | path of `dashboard.json` when `--config` is not given (then `$HERMES_HOME/dashboard/dashboard.json`) |
-| `HERMES_DASHBOARD_PYTHON` | interpreter used by `bin/hermes-dashboard` (default `python3`) |
+| `HERMES_DASHBOARD_PYTHON` | interpreter used by `bin/hermes-agent-dashboard` (default `python3`) |
 | `HERMES_DASHBOARD_TRUTH_REF` | overrides `config_map.truth_ref` for one build |
 | `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | Cost API access for real $ |
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | explicit path of a Cost Report CSV instead of the newest one in `cache/` |
@@ -334,7 +334,7 @@ demo by `python tools/make_screenshots.py` (needs `playwright`, `pillow`, `pyyam
 ## Tests
 
 ```bash
-bin/hermes-dashboard check
+bin/hermes-agent-dashboard check
 ```
 
 Runs against a synthetic `HERMES_HOME`: config validation, SQL classification (including
@@ -346,7 +346,7 @@ preserved in the budget file, the page rendering inside the design system), and 
 scan for classes of leaked identifiers. To check your own installation's strings too:
 
 ```bash
-HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-dashboard check
+HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-agent-dashboard check
 ```
 
 CI also runs `contract/` against the latest Hermes release, because the synthetic home cannot notice when
@@ -400,7 +400,7 @@ export format behind it may change between releases. It is off unless
    `store` is one file: the profile's `memory_store.db`, or one scope's `.db` for a map of one user or chat (scopes
    are never mixed). `python` empty uses `paths.venv_python`. `dreaming` adds what the nightly review
    ([hermes-dreaming](https://github.com/itpartypattaya/hermes-dreaming)) asks about this store.
-3. Build once by hand (`bin/hermes-dashboard build --config <your dashboard.json>`) and open the **Memory map** tab.
+3. Build once by hand (`bin/hermes-agent-dashboard build --config <your dashboard.json>`) and open the **Memory map** tab.
    "Memory map unavailable" names the reason (no plugin, no store, an exporter without `--config`, a timeout); the
    build log has `[section] memory-map failed: …`.
 4. Check the page is behind the password: a request without credentials must get `401`

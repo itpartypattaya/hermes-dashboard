@@ -9,6 +9,7 @@ from .common import esc, home, read_text_safe, yaml_get
 from .config import Config
 from .gen_cron import read_jobs
 from .i18n import _, pl
+from .render import view_head
 
 # hermes_cli/config_defaults.py, "memory": what the core uses when config.yaml says nothing
 CORE_LIMITS = {"memory_char_limit": 2200, "user_char_limit": 1375}
@@ -249,8 +250,7 @@ def view_memory(cfg: Config, k: dict, m: dict, deltas: dict, host: dict) -> str:
     layers = 1 + bool(bounded) + bool(external) + references
     return (
         '<section class="view" id="v-mem">'
-        f'<div class="vh"><div class="kick">{esc(pl(layers, _("{n} layer|{n} layers")))}</div><h1>{_("Memory")}</h1>'
-        f'<p>{esc(lead)}</p><div class="meta">{meta}</div></div>'
+        + view_head(cfg, esc(pl(layers, _("{n} layer|{n} layers"))), _("Memory"), esc(lead), meta) +
         f'<div class="kpis">{tiles}</div>'
         + map_link + host.get("approvals", "") + host.get("memwork", "") + host.get("rules", "")
         + memory_flow_svg(facts, s(k.get("MSGS")), pct_txt(m["MEMPCT"]), external=external, dreaming=dreaming, rules=rules_on,

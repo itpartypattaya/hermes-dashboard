@@ -1,0 +1,37 @@
+/* The page inside Hermes, on top of style.css. Hermes has the menu, the title, the tabs and the background; the page is
+   see-through, so it fits every skin, and its tiles are the ink of the theme at a few percent. Green says "fine" here and
+   nothing else. A separate installation does not load this file. */
+/* A browser paints a frame whose document has another colour scheme than what is around it, and the Webapp puts a document of
+   its own in between, a light one. So the root is light here, as the frame is in plugin.js, whatever the theme; the body has
+   the scheme of the theme, for its fields and scrollbars. */
+html[data-theme]{color-scheme:light}
+html[data-theme=dark] body{color-scheme:dark}
+html[data-theme=light] body{color-scheme:light}
+html[data-theme]{background:transparent;
+  --radius:8px; --radius-s:6px; --shadow:none; --shadow-h:none; --f-dis:system-ui,var(--f-cjk),sans-serif; --f-body:system-ui,var(--f-cjk),sans-serif}
+html[data-theme=light]{
+  --void:#fcfcfc; --tile:rgba(13,13,13,.05); --tile2:var(--tile);
+  --edge:rgba(13,13,13,.1); --edge2:rgba(13,13,13,.08); --edge3:rgba(13,13,13,.05);
+  --ink:#0d0d0d; --ink2:rgba(13,13,13,.8); --ink3:rgba(13,13,13,.68);
+  --lime:#0f6d4a; --lime-dim:#4d9a7c; --ok-bg:rgba(15,109,74,.1); --brand-bg:var(--ok-bg);
+  --flow-dim:rgba(13,13,13,.22); --row-hover:rgba(13,13,13,.04); --cfhead-bg:rgba(13,13,13,.08)}
+html[data-theme=dark]{
+  --void:#0d0d1c; --tile:rgba(242,242,242,.06); --tile2:var(--tile);
+  --edge:rgba(242,242,242,.11); --edge2:rgba(242,242,242,.09); --edge3:rgba(242,242,242,.05);
+  --ink:#f2f2f2; --ink2:rgba(242,242,242,.8); --ink3:rgba(242,242,242,.68);
+  --lime:#3fd68a; --lime-dim:#2b9460; --ok-bg:rgba(63,214,138,.13); --brand-bg:var(--ok-bg);
+  --flow-dim:rgba(242,242,242,.24); --row-hover:rgba(242,242,242,.05); --cfhead-bg:rgba(242,242,242,.1)}
+body{background:none}
+body::before,body::after,.tilebase>.glow,.tilebase>.rim{display:none}
+.work{padding:0 0 32px}
+.pad{padding:0;max-width:none}
+.vh{padding:0;border:0;margin:0 0 18px}
+.vh p{margin:0;font-size:14px;color:var(--ink2);max-width:760px}
+.vh .meta{margin-top:6px}
+.controls{position:static;padding:0;background:none;backdrop-filter:none}
+.fresh{display:none}                       /* the plugin shows it beside the title */
+/* its rows stand on the colour of the lines between them, and a see-through row would show it */
+.chainv{background:none}
+.chainv .lnk+.lnk{border-top:1px solid var(--edge)}
+/* the frame is as tall as the page, and the page starts right under the tabs */
+.pad>:first-child,.view>:first-child,.view>.sec:first-child{margin-top:0}
