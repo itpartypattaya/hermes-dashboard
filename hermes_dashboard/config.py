@@ -256,14 +256,14 @@ class Config:
     """Loaded dashboard.json merged over DEFAULTS, plus resolved paths."""
 
     def __init__(self, data: dict | None = None, path: Path | None = None):
-        self.given = data or {}             # as the file has it: what is not there was never chosen
+        # Written by hand: what is of the wrong kind is left out here, once, and named in validate()
+        self.not_lists = []
+        self.given = self._sections(data or {}, DEFAULTS)       # as the file has it: what is not there was never chosen
         self.raw = _deep_merge(DEFAULTS, self.given)
         self.path = path
         self.data: Path | None = None       # inside Hermes: the folder of the plugin, see embedded.py
         self.nonce = ""                     # and the word its scripts carry
         self.memo: dict = {}                # see common.recall()
-        # Lists of providers are edited by hand: what is not a list of objects is left out here, once, and named in validate()
-        self.not_lists = []
         providers = self.raw["providers"]
         for key in ("paid", "prices", "free"):
             given = providers[key]
@@ -272,6 +272,20 @@ class Config:
                 self.not_lists.append(f"providers.{key} must be a list of objects: [{{\"id\": \"…\"}}]")
         home = os.environ.get("HERMES_HOME") or self.raw["paths"]["hermes_home"]
         self.home = Path(os.path.expanduser(home))
+
+    def _sections(self, data: dict, known: dict, at: str = "") -> dict:
+        """`data` without the sections that are no objects. A zone may be just its name, see common.stated_zone()."""
+        out = {}
+        for k, v in data.items():
+            if isinstance(known.get(k), dict) and v is not None and not (at + k == "timezone" and isinstance(v, str)):
+                if not isinstance(v, dict):
+                    if set(known[k]) - {"en", "ru", "zh"}:          # a text in one language is written without them
+                        self.not_lists.append(f"{at}{k} must be an object: {{…}}")
+                        continue
+                else:
+                    v = self._sections(v, known[k], f"{at}{k}.")
+            out[k] = v
+        return out
 
     # ── access ────────────────────────────────────────────────────────
     def get(self, dotted: str, default=None):

@@ -536,7 +536,7 @@ class SettingsPageTests(unittest.TestCase):
                    "paths.hermes_home": "/tmp", "paths.out_dir": "/tmp", "memory_map.python": "/tmp/x",
                    "memory_map.plugin_dir": "plug", "memory_map.store": "other.db",
                    # overwritten by the build; read by it; an option smuggled into `git log`; searched line by line
-                   "paths.history_csv": "auth.json", "paths.config_descriptions": {"en": "auth.json"},
+                   "paths.history_csv": "auth.json", "providers.primary.quota_cache": "config.yaml", "paths.config_descriptions": {"en": "auth.json"},
                    "config_map.truth_ref": "--output=auth.json", "security.log_files": [".env"]}
 
     def test_the_web_form_cannot_choose_what_the_server_runs(self):

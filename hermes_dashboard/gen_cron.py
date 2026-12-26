@@ -14,7 +14,7 @@ import subprocess
 import time
 from contextlib import closing
 
-from .common import (active, connect_ro, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary, primary_id, recorded_id, reserves, reserves_stated,
+from .common import (active, connect_ro, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary, primary_id, recorded_id, reserves, reserves_stated,
                      sec, usage_from)
 from .config import current
 from .i18n import _, lang, pl
@@ -315,10 +315,11 @@ def undelivered_text(kind: str) -> str:
 
 
 def cron_db_stats() -> tuple[int, int]:
-    if not db_path().is_file():
+    db = connect_ro()
+    if db is None:
         return -1, -1
     try:
-        with closing(connect_ro()) as db:
+        with closing(db):
             row = db.execute("SELECT count(DISTINCT id), coalesce(sum(input_tokens),0) FROM " + usage_from() + " "
                              "WHERE source='cron' AND " + active() + " "
                              "AND started_at >= strftime('%s','now','-7 days')").fetchone()
@@ -406,12 +407,13 @@ ADMITTED_JOB = """(SELECT substr(a.request_id, 6, instr(substr(a.request_id, 6),
 
 
 def job_telemetry_card() -> str:
-    if not db_path().is_file():
+    db = connect_ro()          # with the history usage_from() reads
+    if db is None:
         return ""
     raw = read_jobs() or []
     names = {j.get("id"): j.get("name") or j.get("id", "?") for j in raw}
     try:
-        with closing(connect_ro()) as db:          # with the history usage_from() reads
+        with closing(db):
             # an older state.db has no admissions table: its sessions carry the job in their id
             admissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_admissions'"
                                     ).fetchone()

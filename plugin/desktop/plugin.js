@@ -46,7 +46,7 @@ const STRINGS = {
   ru: {
     title: 'Дашборд', refresh: 'Обновить', building: 'Собираю данные…', first: 'Первая сборка занимает до минуты.',
     built: t => `Собрано ${t}`, failed: 'Страница не пересобралась', unavailable: 'Не удалось открыть страницы', again: 'Повторить', large: 'Страница слишком велика, чтобы показать её здесь.',
-    enable: 'Включите плагин для этого агента и откройте страницу снова.'
+    enable: 'Включи плагин для этого агента и открой страницу снова.'
   },
   zh: {
     title: '仪表盘', refresh: '刷新', building: '正在收集数据…', first: '首次生成最多需要一分钟。',
@@ -74,7 +74,7 @@ const STRINGS = {
     enable: 'Activez le plugin pour cet agent, puis rouvrez la page.'
   },
   de: {
-    title: 'Dashboard', refresh: 'Aktualisieren', building: 'Daten werden gesammelt …', first: 'Der erste Aufbau dauert bis zu einer Minute.',
+    title: 'Dashboard', refresh: 'Aktualisieren', building: 'Daten werden gesammelt …', first: 'Der erste Build dauert bis zu einer Minute.',
     built: t => `Erstellt: ${t}`, failed: 'Die Seite wurde nicht neu erstellt', unavailable: 'Die Seiten konnten nicht geöffnet werden', again: 'Erneut versuchen', large: 'Die Seite ist zu groß, um hier angezeigt zu werden.',
     enable: 'Aktivieren Sie das Plugin für diesen Agenten und öffnen Sie die Seite dann erneut.'
   },

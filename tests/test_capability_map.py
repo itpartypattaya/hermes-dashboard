@@ -341,6 +341,11 @@ class Engine(MapCase):
         half = self.engine({"memory": {"user_profile_enabled": False}})["memory"]
         self.assertEqual((half["status"], half["sv"]), ("on", "MEMORY.md"))
 
+    def test_what_is_not_the_name_of_a_memory_is_not_shown(self):
+        """An address pasted where the name belongs may have a key in it."""
+        for value in ({"url": "https://mem.example/?key=sk-made-up"}, "https://mem.example/?key=sk-made-up"):
+            self.assertNotIn("sk-made-up", json.dumps(self.engine({"memory": {"provider": value}}), ensure_ascii=False, default=str))
+
     def test_a_memory_that_is_not_there(self):
         y = {"memory": {"provider": "holographic", "memory_enabled": False, "user_profile_enabled": False}}
         got = self.engine(y)

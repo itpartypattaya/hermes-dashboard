@@ -266,7 +266,7 @@ EOF
 | `agent` | 名称、图形符号、主机说明、页脚、图标、各语言的标语/描述、人员标签 |
 | `paths` | `hermes_home`、`out_dir`、`venv_python`、`hermes_cli`、`node`、`budgets_env`、各语言的 `config_descriptions`、`settings_url`、`gateway_unit`、`history_csv` |
 | `i18n` | 默认语言和要构建的语言列表 |
-| `timezone` | `name`，例如 `Asia/Bangkok`。未填写时使用 Hermes 的时区（`config.yaml` 中的 `timezone`），否则使用本机时区。`offset_hours` 和 `label` 可手动覆盖 |
+| `timezone` | `name`，例如 `Asia/Bangkok`。未填写时使用 Hermes 的时区（`config.yaml` 中的 `timezone`），否则使用本机时区。`offset_hours` 和 `label` 可手动覆盖。在 Windows 上，Python 通过 `tzdata` 包查找时区名称（`pip install tzdata`）；没有它时请填写 `offset_hours` |
 | `providers` | `primary`（计费类型、订阅价格及开始日期、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`prices[]`（用于 Hermes 没有价格的服务商：id 或主机名、货币、`per_month`、`in_per_m`、`out_per_m`；也用于免费密钥：`"free": true`，加上 `model` 则只针对该服务商的一个模型）；与它们并列的还有 `cny_per_usd`、`fallback_sources`、`cost_fresh_days`。这些都是可选的：主模型和备用链取自 `config.yaml`，价格取自 Hermes 自己的记录，Anthropic 的账单取自 `cache/`。`paid` 或 `free` 中的列表会整体取代备用链 |
 | `chats`、`sources` | chat_id → 名称，`sessions.source` → 说明 |
 | `usage` | OAuth 分组（SQL LIKE）、工具名称分组、STT 日志匹配模式 |

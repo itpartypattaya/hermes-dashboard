@@ -417,6 +417,37 @@ class TheRealBill(PeriodCase):
         self.assertEqual(self.paid(0), (6.85, 6.85), "2.00 kept + 0.10 + 0.75 + 4 estimated")
 
 
+class TheBillOfTheMainModel(PeriodCase):
+    """The main model is paid by usage, and the provider says what it has cost."""
+
+    def setUp(self):
+        super().setUp()
+        self.use({"providers": {"primary": {"id": "anthropic", "label": "Claude", "billing": "usage", "cost_cache": "cache/anthropic_cost.json"}}})
+        self.talk("now", 5, 1.0)
+        self.talk("before", 100, 4.0)       # older than any bill
+
+    bill = TheRealBill.bill
+
+    def economics(self, days: int) -> str:
+        return re.search(r"Economics · .*?Who answered", shown(self.tab(), days))[0]
+
+    def test_a_bill_is_not_called_an_estimate(self):
+        self.bill({d: 0.5 for d in range(1, 30)})
+        self.record()
+        for days, usd in ((7, "3.00"), (30, "14.50")):
+            card = self.economics(days)
+            self.assertIn(f"real money ${usd}", card)
+            self.assertNotIn("estimate", card)
+        self.assertIn("estimate ≈ $18.50", self.economics(0), "the time before the bill is estimated")
+
+    def test_one_estimated_part_makes_it_an_estimate(self):
+        self.bill({d: 0.5 for d in range(1, 30)})
+        self.session("other", provider="xai", model="grok-5", ago=2 * DAY, calls=1, input_tokens=10)
+        self.usage("other", "xai", "grok-5", calls=1, first=2 * DAY, input_tokens=10, estimated_cost_usd=1.0, cost_status="estimated")
+        self.record()
+        self.assertIn("estimate ≈ $4.00", self.economics(7))
+
+
 class ChatsOfThePeriod(PeriodCase):
     def test_the_chats_follow_the_choice(self):
         self.talk("a", 2, calls=4, chat_id="-1", chat_type="group", display_name="Garden club")

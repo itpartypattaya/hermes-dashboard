@@ -66,7 +66,7 @@ ENV_LINE_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 # editable from the browser it was also a shell on the server.
 SERVER_ONLY = ("paths.hermes_home", "paths.out_dir", "paths.venv_python", "paths.hermes_cli", "paths.node", "paths.budgets_env",
                "paths.history_csv", "paths.config_descriptions", "memory_map.plugin_dir", "memory_map.python",
-               "memory_map.store", "config_map.truth_ref", "security.log_files")
+               "memory_map.store", "config_map.truth_ref", "security.log_files", "providers.primary.quota_cache")
 NUMBER_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 # A number is enough to break the shell that sources budgets.env when it lands in one of these.
 RESERVED_RE = re.compile(r"PATH|HOME|IFS|ENV|SHELL|HERMES_HOME|(LD_|BASH|PYTHON).*")
