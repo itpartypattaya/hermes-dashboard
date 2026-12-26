@@ -122,6 +122,7 @@ DEFAULTS: dict[str, Any] = {
         # system crontab lines to plot: substring of the command → label
         "system_jobs": [
             {"match": "git-autosync", "label": {"en": "Config autosync", "ru": "Автосинк GitHub", "zh": "配置自动同步"}},
+            {"match": "hermes-agent-dashboard", "label": {"en": "Dashboard regeneration", "ru": "Регенерация дашборда", "zh": "重建仪表盘"}},
             {"match": "hermes-dashboard", "label": {"en": "Dashboard regeneration", "ru": "Регенерация дашборда", "zh": "重建仪表盘"}},
         ],
     },
@@ -424,9 +425,9 @@ def load_config(explicit: str | None = None) -> Config:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
-            raise SystemExit(f"hermes-dashboard: cannot read {p}: {e}")
+            raise SystemExit(f"hermes-agent-dashboard: cannot read {p}: {e}")
         if not isinstance(data, dict):
-            raise SystemExit(f"hermes-dashboard: {p} must contain a JSON object")
+            raise SystemExit(f"hermes-agent-dashboard: {p} must contain a JSON object")
     return Config(data, p)
 
 

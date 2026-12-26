@@ -387,10 +387,9 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
     o = [render.head(cfg, f'{name} — {_("capability map")}', lang, base="connectors"),
          render.rail(cfg, lang, "", host["dot"], host["gwt"], host["sync"], host["sha"], host["commit"], current_page="connectors"),
          '<main class="work"><div class="pad">',
-         f'<div class="vh"><div class="kick">connectors.html · {_("generated from the config")}</div>'
-         f'<h1>{_("Capability map")}</h1>'
-         f'<p>{_("What already works, what the engine can do, and what could be added — assembled automatically from the real config (mcp_servers, platforms, plugins/, skills/, cron) on every regeneration; nothing is maintained by hand.")}</p>'
-         f'<div class="meta">{_("snapshot")} <b>{asof}</b></div></div>',
+         render.view_head(cfg, "connectors.html · " + _("generated from the config"), _("Capability map"),
+                          _("What already works, what the engine can do, and what could be added — assembled automatically from the real config (mcp_servers, platforms, plugins/, skills/, cron) on every regeneration; nothing is maintained by hand."),
+                          f'{_("snapshot")} <b>{asof}</b>'),
          '<div class="sec"><div class="kpis">',
          kpi(n_ok, _("working in production"), "ok", ("p-ok", _("YES"))),
          kpi(len(skills), _("custom skills"), "", ("p-ok", "OK")),
@@ -413,9 +412,9 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
          section_html(_("What is missing — candidates"), _("curated in dashboard.json"), candidates),
          f'<div class="empty" id="empty">{_("Nothing matches the current filter.")}</div>',
          f'<footer><span>{_("Private dashboard")} · {_("the map is generated from the real config")}</span>'
-         f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-dashboard"}</span></footer>',
+         f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-agent-dashboard"}</span></footer>',
          '</div></main>', render.bottom_tabs(cfg, lang, "", current_page="connectors"),
-         render.script(), render.script_tag(render.CONNECTORS_JS), "</body></html>"]
+         render.script(host.get("built") if cfg.data else None, 0, host), render.script_tag(render.CONNECTORS_JS), "</body></html>"]
     return "\n".join(o)
 
 

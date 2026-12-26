@@ -667,6 +667,7 @@ def build() -> tuple[str, str]:
     stt, stt_since = log_count(str(cfg.get("usage.stt_log_regex", "Transcribed")))
     model_main = primary_model()
     prim_label = prim["label"]
+    prim_name = model_main if prim_label == _("Main model") else f"{prim_label} {model_main}"     # nobody could tell whose it is
     sub_usd, weekly_budget = prim["subscription_usd_month"], int(prim["weekly_input_budget"])
 
     # ── primary card ─────────────────────────────────────────────────
@@ -708,7 +709,7 @@ def build() -> tuple[str, str]:
     if is_sub and not sub_usd:
         main_note += " " + _("The price of the subscription is not set (providers.primary.subscription_usd_month), so it is not in the total.")
     c_primary = (
-        f'<div class="card full"><div class="uhead"><h3>{esc(_("Primary model"))} · {esc(prim_label)} {esc(model_main)}</h3>'
+        f'<div class="card full"><div class="uhead"><h3>{esc(_("Primary model"))} · {esc(prim_name)}</h3>'
         f'<span class="pill {pill_cls}">{esc(pill)}</span></div>'
         + main_money
         + (ubar(_("Input · 7 days"), cx7["in_tok"], weekly_budget, _("of the weekly reference budget")) if weekly_budget else "")

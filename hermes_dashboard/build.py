@@ -128,17 +128,19 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
     people = "".join(f'<span>{esc(p.get("label", ""))} · <b>{esc(p.get("handle", ""))}</b></span>'
                      for p in cfg.get("agent.people", []))
     fam = f'<div class="fam">{people}</div>' if people else ""
+    # inside Hermes all of this is in the line above the tabs, or nothing the reader has to be told on every visit
+    top = "" if cfg.data else (
+        f'<div class="vh"><div class="kick">{esc(cfg.text(cfg.get("agent.tagline"), lang))}</div>'
+        f'<h1>{_("System overview")}</h1><p>{esc(cfg.text(cfg.get("agent.description"), lang))}</p>{fam}'
+        f'<div class="meta">{_("built")} <b>{esc(host["now"])}</b> · {esc(host["freq"])}'
+        f' · {_("sync")} <b>{esc(host["sync"])}</b> · {_("commit")} <b>{esc(host["commit"])}</b></div></div>')
     fbclass, fb, fb_sub = fallback_words(k.get("FALLBACK7"), k.get("PAIDCLI7"), cfg)
     dot = host["dot"]
     pulse = "pip on" if host["gwcls"] == "ok" else "pip"
     load = load_class(host["load"], host["cores"])
     return (
         f'<section class="view on" id="v-over">'
-        f'<div class="vh"><div class="kick">{esc(cfg.text(cfg.get("agent.tagline"), lang))}</div>'
-        f'<h1>{_("System overview")}</h1><p>{esc(cfg.text(cfg.get("agent.description"), lang))}</p>{fam}'
-        f'<div class="meta">{_("built")} <b>{esc(host["now"])}</b> · {esc(host["freq"])}'
-        + ("" if cfg.data else f' · {_("sync")} <b>{esc(host["sync"])}</b> · {_("commit")} <b>{esc(host["commit"])}</b>') + '</div></div>'
-        + host["attention"]
+        + top + host["attention"]
         + '<div class="kpis prime" id="tiles">'
         f'<div class="kpi {host["gwcls"]}"><div class="l"><span class="{pulse}" style="background:{dot}"></span>Gateway</div><div class="v">{esc(host["gwt"])}</div><div class="x">{_("uptime")} {esc(host["up"])}</div></div>'
         f'<div class="kpi"><div class="l">{_("Sessions · 7 days")}</div><div class="v">{s(k["SESS7"])}</div><div class="x">{_("with a model call")} · cron: {s(k["CRON7"])} · {_("no answer")}: {s(k["PASSIVE7"])} {deltas.get("sess7", "")}</div></div>'
@@ -165,9 +167,8 @@ def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", cards: 
     quota = quota_history.source()
     return (
         '<section class="view" id="v-cost">'
-        f'<div class="vh"><div class="kick">{_("Money and limits")}</div><h1>{_("Cost")}</h1>'
-        f'<p>{gen_usage.intro()}</p>'
-        f'<div class="meta">{gen_usage.prices_from()}' + (f' · {_("live quota from")} <b>{esc(quota)}</b>' if quota else "") + '</div></div>'
+        + render.view_head(cfg, _("Money and limits"), _("Cost"), gen_usage.intro(),
+                           gen_usage.prices_from() + (f' · {_("live quota from")} <b>{esc(quota)}</b>' if quota else ""))
         + (f'<div class="sec">{advice}</div>' if advice else "")
         + (usage or f'<div class="sec"><div class="card"><div style="color:var(--ink3);font-size:13px">{_("Usage data unavailable (state.db).")}</div></div></div>')
         + models + analytics + (f'<div class="sec">{cards}</div>' if cards else "")
@@ -178,9 +179,9 @@ def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", cards: 
 def view_cron(cfg: Config, cron_html: str, host: dict) -> str:
     return (
         '<section class="view" id="v-cron">'
-        f'<div class="vh"><div class="kick">{_("Cron · schedule and price")}</div><h1>{_("Automation")}</h1>'
-        f'<p>{_("Simple reminders run without a single model call. Heavy jobs are woken by prechecks: no work — the model is not touched.")}</p>'
-        f'<div class="meta">{_("source")} — <b>cron/jobs.json</b> · {_("telemetry from")} <b>state.db</b></div></div>'
+        + render.view_head(cfg, _("Cron · schedule and price"), _("Automation"),
+                           _("Simple reminders run without a single model call. Heavy jobs are woken by prechecks: no work — the model is not touched."),
+                           f'{_("source")} — <b>cron/jobs.json</b> · {_("telemetry from")} <b>state.db</b>')
         + cron_html
         + f'<div class="printonly">{_("system dashboard")} · {_("Automation")}</div></section>'
     )
@@ -295,8 +296,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     _text, diskp = _safe("disk", sysinfo.disk, ("—", None))
     _text, ramp = _safe("ram", sysinfo.ram, ("—", None))
     gwcls, gwdot = sysinfo.gateway_look(gw)
-    every = _safe("cron-freq", lambda: sysinfo.cron_every_minutes("hermes-dashboard")
-                  or sysinfo.cron_every_minutes("dashboard-gen") or 0, 0)
+    every = _safe("cron-freq", lambda: next(filter(None, map(sysinfo.cron_every_minutes, ("hermes-agent-dashboard", "hermes-dashboard", "dashboard-gen"))), 0), 0)
     skills = _safe("skills", gen_connectors.our_skill_names, [])
     # The memory map runs the plugin's exporter once per build (it is the same in
     # every language) and only when the tab is on: off, nothing is spawned.
@@ -340,6 +340,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             "disk": _safe("disk", sysinfo.disk, ("—", None))[0], "diskp": diskp,
             "ram": _safe("ram", sysinfo.ram, ("—", None))[0], "ramp": ramp,
             "now": _safe("now", sysinfo.now_label, "—"),
+            "built": built,
             "sync": "—" if cfg.data else _safe("sync", sysinfo.last_sync, "—"),
             "sync_at": _safe("sync-at", lambda: sysinfo.cron_hhmm("autosync"), ""),
             "sha": sha, "commit": commit,
@@ -378,8 +379,8 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                 + (_safe("config-map", lambda: config_map_html(cfg, lang))
                    if cfg.get("views.config_map", True) else "")
                 + f'<footer><span>{_("Private dashboard")} · {_("generated")} {esc(host["now"])}</span>'
-                + f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-dashboard"}</span></footer>'
-                + '</div></main>' + render.bottom_tabs(cfg, lang, "over") + render.script(built, every)
+                + f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-agent-dashboard"}</span></footer>'
+                + '</div></main>' + render.bottom_tabs(cfg, lang, "over") + render.script(built, every, host)
                 + (gen_memory_map.script() if mmap_on else "") + '</body></html>')
         target = out_dir / render.page_name(lang, cfg)
         _atomic_write(target, punctuate(page))
@@ -451,7 +452,7 @@ def _lock_file(file) -> bool:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hermes-dashboard build")
+    ap = argparse.ArgumentParser(prog="hermes-agent-dashboard build")
     ap.add_argument("--config")
     ap.add_argument("--out")
     ap.add_argument("--lang")
