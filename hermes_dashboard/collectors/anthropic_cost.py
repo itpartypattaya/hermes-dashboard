@@ -117,7 +117,7 @@ def _fetch_api(key: str) -> list[dict] | None:
             "x-api-key": key,
             "anthropic-version": "2023-06-01",
             "accept": "application/json",
-            "user-agent": "hermes-dashboard/1.0 (+https://github.com/itpartypattaya/hermes-dashboard)",
+            "user-agent": "hermes-agent-dashboard/1.0 (+https://github.com/itpartypattaya/hermes-agent-dashboard)",
         })
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:

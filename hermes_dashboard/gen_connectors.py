@@ -412,7 +412,7 @@ def build_page(cfg: Config, lang: str, host: dict) -> str:
          section_html(_("What is missing — candidates"), _("curated in dashboard.json"), candidates),
          f'<div class="empty" id="empty">{_("Nothing matches the current filter.")}</div>',
          f'<footer><span>{_("Private dashboard")} · {_("the map is generated from the real config")}</span>'
-         f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-dashboard"}</span></footer>',
+         f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-agent-dashboard"}</span></footer>',
          '</div></main>', render.bottom_tabs(cfg, lang, "", current_page="connectors"),
          render.script(host.get("built") if cfg.data else None, 0, host), render.script_tag(render.CONNECTORS_JS), "</body></html>"]
     return "\n".join(o)

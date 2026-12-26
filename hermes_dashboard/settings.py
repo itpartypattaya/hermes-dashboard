@@ -769,7 +769,7 @@ FORM_JS = """
 # ── HTTP ────────────────────────────────────────────────────────────────
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "hermes-dashboard-settings"
+    server_version = "hermes-agent-dashboard-settings"
     state: State
 
     def log_message(self, fmt, *args):
@@ -937,7 +937,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hermes-dashboard settings")
+    ap = argparse.ArgumentParser(prog="hermes-agent-dashboard settings")
     ap.add_argument("--config")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8648)

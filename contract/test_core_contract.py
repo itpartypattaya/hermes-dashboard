@@ -410,9 +410,9 @@ class ThePluginInHermes(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="dashboard-plugin-", ignore_cleanup_errors=True)
         cls.addClassCleanup(tmp.cleanup)
         cls.home = Path(tmp.name)
-        cls.plugin = cls.home / "plugins" / "hermes-dashboard"
+        cls.plugin = cls.home / "plugins" / "hermes-agent-dashboard"
         build_plugin.write(cls.plugin)
-        (cls.home / "config.yaml").write_text("plugins:\n  enabled: [hermes-dashboard]\ntimezone: Asia/Bangkok\n", encoding="utf-8")
+        (cls.home / "config.yaml").write_text("plugins:\n  enabled: [hermes-agent-dashboard]\ntimezone: Asia/Bangkok\n", encoding="utf-8")
 
     def test_the_catalog_check_lets_it_in(self):
         said = " ".join(core(self.home, "plugins", "validate", str(self.plugin), "--require-sdk").split())
@@ -429,7 +429,7 @@ class ThePluginInHermes(unittest.TestCase):
 
     def serve(self, isolation):
         """The web server of the core with its own login: it mounts the backend, and gives it the folder and the home of the profile."""
-        (self.home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n  enabled: [hermes-dashboard]\ntimezone: Asia/Bangkok\n",
+        (self.home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n  enabled: [hermes-agent-dashboard]\ntimezone: Asia/Bangkok\n",
                                                encoding="utf-8")
         shutil.rmtree(self.home / "plugin-data", ignore_errors=True)
         script = """
@@ -443,7 +443,7 @@ from fastapi.testclient import TestClient
 from hermes_cli import web_server
 web = TestClient(web_server.app, base_url="http://127.0.0.1:9119", client=("127.0.0.1", 50000))
 key = {web_server._SESSION_HEADER_NAME: web_server._SESSION_TOKEN}
-at = "/api/plugins/hermes-dashboard"
+at = "/api/plugins/hermes-agent-dashboard"
 stranger = [web.get(at + "/status").status_code, web.post(at + "/rebuild").status_code, web.get(at + "/page/index").status_code]
 first = web.get(at + "/status", headers=key).json()
 started = web.post(at + "/rebuild", headers=key).json()
@@ -468,7 +468,7 @@ print(json.dumps({"stranger": stranger, "first": first, "started": started, "don
         self.assertIn('<html lang="ru"', got["html"])
         self.assertIn("UTC+7", got["html"])
         self.assertEqual(got["bad"], 404)
-        log = (self.home / "plugin-data" / "hermes-dashboard" / "build.log").read_text(encoding="utf-8")
+        log = (self.home / "plugin-data" / "hermes-agent-dashboard" / "build.log").read_text(encoding="utf-8")
         self.assertNotRegex(log, r"failed|YAML|Traceback")
 
 

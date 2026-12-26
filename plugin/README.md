@@ -23,15 +23,15 @@ All pictures show a made-up agent.
 
 ## Install
 
-In Hermes Desktop: **Hermes Market → Plugins** (classic interface: **Capabilities → Plugins**), find `hermes-dashboard`, install it
+In Hermes Desktop: **Hermes Market → Plugins** (classic interface: **Capabilities → Plugins**), find `hermes-agent-dashboard`, install it
 with both parts ticked, **Agent plugin** and **Desktop UI**, and turn it on. Then open **Dashboard** in the sidebar. The first
 build takes up to a minute. Needs Hermes 1.1.0 or newer.
 
 In a terminal, on the machine of the agent:
 
 ```bash
-hermes plugins install hermes-dashboard
-hermes plugins enable hermes-dashboard
+hermes plugins install hermes-agent-dashboard
+hermes plugins enable hermes-agent-dashboard
 ```
 
 Hermes Desktop shows the page only after its own part is there and on:
@@ -74,7 +74,7 @@ one exception is yours to make: if you save an `ANTHROPIC_ADMIN_KEY` in the sett
 from Anthropic, the build gets that key in its environment and a second Python process asks `api.anthropic.com` for the
 real bill.
 
-**Keeps**, all in `plugin-data/hermes-dashboard/` in the home of the agent: the pages, the log of the last build
+**Keeps**, all in `plugin-data/hermes-agent-dashboard/` in the home of the agent: the pages, the log of the last build
 (`build.log`), daily totals and quota readings (`cache/`), and the plan, limits and state of the keys as Hermes tells them, without
 the keys and their names. The pages hold names of chats and jobs, so on Linux and macOS the folder is closed to other users of the machine.
 
@@ -84,12 +84,12 @@ request, and run no script but its own.
 ## Settings
 
 None are needed. To name the agent, set a subscription price or another time zone, put a `dashboard.json` into the data folder;
-the fields are described in the [documentation of the dashboard](https://github.com/itpartypattaya/hermes-dashboard#configuration--dashboardjson).
+the fields are described in the [documentation of the dashboard](https://github.com/itpartypattaya/hermes-agent-dashboard#configuration--dashboardjson).
 
 ## What is not here
 
 The config map, the memory map, the settings page and the upload of a billing export belong to the
-[separate installation](https://github.com/itpartypattaya/hermes-dashboard), which builds the pages by cron on your own server.
+[separate installation](https://github.com/itpartypattaya/hermes-agent-dashboard), which builds the pages by cron on your own server.
 On macOS and Windows the tiles for load, memory and uptime show "—".
 
 MIT

@@ -65,7 +65,7 @@ class Case(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="hd-test-")
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name) / "home"
-        self.data = self.home / "plugin-data" / "hermes-dashboard"
+        self.data = self.home / "plugin-data" / "hermes-agent-dashboard"
         self.home.mkdir()
         env = mock.patch.dict(os.environ, {"HERMES_HOME": str(self.home)})
         env.start()
@@ -92,7 +92,7 @@ class TheBuild(Case):
         (self.home / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-5.5\n", encoding="utf-8")
         before = files(self.home)
         self.build()
-        outside = {f for f in files(self.home) - before if not f.startswith("plugin-data/hermes-dashboard/")}
+        outside = {f for f in files(self.home) - before if not f.startswith("plugin-data/hermes-agent-dashboard/")}
         self.assertEqual(outside, set())
         self.assertTrue(any(f.startswith("cache/") for f in files(self.data)), "the history has to be kept somewhere")
 
@@ -515,7 +515,7 @@ class TheBackend(Case):
         import build_plugin
         tmp = tempfile.TemporaryDirectory(prefix="hd-test-")
         cls.addClassCleanup(tmp.cleanup)
-        cls.root = Path(tmp.name) / "hermes-dashboard"
+        cls.root = Path(tmp.name) / "hermes-agent-dashboard"
         build_plugin.write(cls.root)
 
     def setUp(self):
@@ -688,7 +688,7 @@ class TheBackend(Case):
         class Off:
             @property
             def services(self):
-                raise RuntimeError("Plugin 'hermes-dashboard' is not active in this profile")
+                raise RuntimeError("Plugin 'hermes-agent-dashboard' is not active in this profile")
         routes = self.api.dashboard_backend.build_router(Off()).routes
         for call in (routes["GET", "/status"], routes["POST", "/rebuild"], lambda: routes["GET", "/page/{name}"](name="index")):
             with self.assertRaises(HTTPException) as no:

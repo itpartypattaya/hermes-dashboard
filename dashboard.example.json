@@ -206,6 +206,14 @@
         }
       },
       {
+        "match": "hermes-agent-dashboard",
+        "label": {
+          "en": "Dashboard regeneration",
+          "ru": "Регенерация дашборда",
+          "zh": "重建仪表盘"
+        }
+      },
+      {
         "match": "hermes-dashboard",
         "label": {
           "en": "Dashboard regeneration",

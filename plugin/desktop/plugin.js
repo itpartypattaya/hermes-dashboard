@@ -9,7 +9,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const ID = 'hermes-dashboard'
+const ID = 'hermes-agent-dashboard'
 const PATH = '/agent-pages'
 const POLL_MS = 2000
 const LONGEST = 2 * 1024 * 1024    // the longest address Chromium opens; past it the frame stays blank and says nothing

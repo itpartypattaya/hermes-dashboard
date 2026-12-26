@@ -1,11 +1,11 @@
-# hermes-dashboard
+# Hermes Agent Dashboard
 
 [English](README.md) · **Русский** · [简体中文](README.zh-CN.md)
 
 [![Hermes Agent: Dashboard](https://img.shields.io/badge/Hermes%20Agent-Dashboard-purple)](https://github.com/NousResearch/hermes-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Tests](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-dashboard/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-dashboard)](https://github.com/itpartypattaya/hermes-dashboard/releases/latest)
+[![Tests](https://github.com/itpartypattaya/hermes-agent-dashboard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/itpartypattaya/hermes-agent-dashboard/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/itpartypattaya/hermes-agent-dashboard)](https://github.com/itpartypattaya/hermes-agent-dashboard/releases/latest)
 
 **Статический системный дашборд** для агента [Hermes Agent](https://github.com/NousResearch/hermes-agent):
 состояние сервера, сторожа безопасности, маршрутизация моделей, расход API с **честной ценой**,
@@ -25,8 +25,8 @@
 ## Посмотреть до установки
 
 ```bash
-git clone https://github.com/itpartypattaya/hermes-dashboard
-cd hermes-dashboard
+git clone https://github.com/itpartypattaya/hermes-agent-dashboard
+cd hermes-agent-dashboard
 python tools/make_demo.py /tmp/demo      # выдумывает агента: 30 дней ненастоящей телеметрии
 xdg-open /tmp/demo/index.ru.html         # или: open /tmp/demo/index.ru.html
 ```
@@ -141,12 +141,12 @@ URI, поэтому статические страницы и сервер на
 ## Установка
 
 ```bash
-git clone https://github.com/itpartypattaya/hermes-dashboard ~/.hermes/hermes-dashboard
+git clone https://github.com/itpartypattaya/hermes-agent-dashboard ~/.hermes/hermes-agent-dashboard
 mkdir -p ~/.hermes/dashboard
-cp ~/.hermes/hermes-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
-cp ~/.hermes/hermes-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
+cp ~/.hermes/hermes-agent-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
+cp ~/.hermes/hermes-agent-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
 $EDITOR ~/.hermes/dashboard/dashboard.json      # имя, часовой пояс, провайдеры, чаты, out_dir …
-~/.hermes/hermes-dashboard/bin/hermes-dashboard build --config ~/.hermes/dashboard/dashboard.json
+~/.hermes/hermes-agent-dashboard/bin/hermes-agent-dashboard build --config ~/.hermes/dashboard/dashboard.json
 ```
 
 Потом подключи остальное: `examples/crontab` — регулярная пересборка, `examples/nginx.conf` — пароль на папку
@@ -224,7 +224,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # имя, часовой поя�
 ## Страница настроек
 
 ```bash
-hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
+hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
 ```
 
 Слушает **127.0.0.1** и рассчитана на тот же пароль, что и страницы. Выглядит как обычная вкладка дашборда, с теми же
@@ -265,7 +265,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 |---|---|
 | `HERMES_HOME` | папка агента; важнее, чем `paths.hermes_home` |
 | `HERMES_DASHBOARD_CONFIG` | путь к `dashboard.json`, если не указан `--config` (иначе `$HERMES_HOME/dashboard/dashboard.json`) |
-| `HERMES_DASHBOARD_PYTHON` | интерпретатор для `bin/hermes-dashboard` (по умолчанию `python3`) |
+| `HERMES_DASHBOARD_PYTHON` | интерпретатор для `bin/hermes-agent-dashboard` (по умолчанию `python3`) |
 | `HERMES_DASHBOARD_TRUTH_REF` | заменяет `config_map.truth_ref` на одну сборку |
 | `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` | доступ к Cost API для настоящих $ |
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | точный путь к CSV Cost Report вместо самого нового в `cache/` |
@@ -311,7 +311,7 @@ hermes-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 864
 ## Тесты
 
 ```bash
-bin/hermes-dashboard check
+bin/hermes-agent-dashboard check
 ```
 
 Идут на выдуманном `HERMES_HOME`: проверка конфига, классификация в SQL (в том числе что конфиг `{}` никогда не
@@ -322,7 +322,7 @@ bin/hermes-dashboard check
 строки своей установки:
 
 ```bash
-HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-dashboard check
+HERMES_DASHBOARD_SCAN_EXTRA="my-host,my-repo,@myhandle" bin/hermes-agent-dashboard check
 ```
 
 CI ещё запускает `contract/` на последнем релизе Hermes: выдуманная папка не заметит, что Hermes поменял свои форматы.
@@ -374,7 +374,7 @@ python -m unittest discover -s contract -v
    `store` — один файл: `memory_store.db` профиля или `.db` одной области для карты одного человека или чата (области
    никогда не смешиваются). Пустой `python` означает `paths.venv_python`. `dreaming` добавляет вопросы ночного разбора
    ([hermes-dreaming](https://github.com/itpartypattaya/hermes-dreaming)) об этой базе.
-3. Собери один раз руками (`bin/hermes-dashboard build --config <твой dashboard.json>`) и открой вкладку **«Карта
+3. Собери один раз руками (`bin/hermes-agent-dashboard build --config <твой dashboard.json>`) и открой вкладку **«Карта
    памяти»**. «Карта памяти недоступна» называет причину (нет плагина, нет базы, выгрузка без `--config`, не хватило
    времени); в логе сборки будет `[section] memory-map failed: …`.
 4. Проверь, что страница за паролем: запрос без него должен получить `401`

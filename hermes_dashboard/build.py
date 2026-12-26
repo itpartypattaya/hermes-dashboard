@@ -296,8 +296,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     _text, diskp = _safe("disk", sysinfo.disk, ("—", None))
     _text, ramp = _safe("ram", sysinfo.ram, ("—", None))
     gwcls, gwdot = sysinfo.gateway_look(gw)
-    every = _safe("cron-freq", lambda: sysinfo.cron_every_minutes("hermes-dashboard")
-                  or sysinfo.cron_every_minutes("dashboard-gen") or 0, 0)
+    every = _safe("cron-freq", lambda: next(filter(None, map(sysinfo.cron_every_minutes, ("hermes-agent-dashboard", "hermes-dashboard", "dashboard-gen"))), 0), 0)
     skills = _safe("skills", gen_connectors.our_skill_names, [])
     # The memory map runs the plugin's exporter once per build (it is the same in
     # every language) and only when the tab is on: off, nothing is spawned.
@@ -380,7 +379,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                 + (_safe("config-map", lambda: config_map_html(cfg, lang))
                    if cfg.get("views.config_map", True) else "")
                 + f'<footer><span>{_("Private dashboard")} · {_("generated")} {esc(host["now"])}</span>'
-                + f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-dashboard"}</span></footer>'
+                + f'<span>{esc(cfg.get("agent.config_repo_label", "")) or "hermes-agent-dashboard"}</span></footer>'
                 + '</div></main>' + render.bottom_tabs(cfg, lang, "over") + render.script(built, every, host)
                 + (gen_memory_map.script() if mmap_on else "") + '</body></html>')
         target = out_dir / render.page_name(lang, cfg)
@@ -453,7 +452,7 @@ def _lock_file(file) -> bool:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hermes-dashboard build")
+    ap = argparse.ArgumentParser(prog="hermes-agent-dashboard build")
     ap.add_argument("--config")
     ap.add_argument("--out")
     ap.add_argument("--lang")

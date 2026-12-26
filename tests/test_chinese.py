@@ -35,7 +35,7 @@ NAMES = set("""
     token cost cron crontab gateway hermes tirith dreaming holographic telegram line cli tui api stt tts ocr oauth mcp csv
     json llm ai pdf git utc url codex claude openrouter gemini anthropic openai google sheets drive docs calendar gmail
     chatgpt plus sql like fts5 systemd evals email fail-open fail-closed prompt id basic-auth web node python venv
-    shell html http chromium shield flash sonnet sqlite ip js en ru zh ok gb hermes-dashboard
+    shell html http chromium shield flash sonnet sqlite ip js en ru zh ok gb hermes-agent-dashboard
     glm kimi minimax qwen stepfun
 """.split())
 # what the invented agent itself brings: its models, its jobs and the technical names of its tools

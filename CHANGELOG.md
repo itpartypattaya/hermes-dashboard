@@ -1,14 +1,20 @@
 # Changelog
 
-## Unreleased
+## v0.14.0 — 2026-12-26
 
 - **Inside Hermes the pages look like a page of Hermes.** The second menu, the background and the title of its own are gone: the
   title, the tabs and **Refresh** are drawn by Hermes, the tabs stay in sight while you scroll, and the page is see-through, so it
   fits the light, the dark and the classic look. A separate installation looks as before.
 - The plugin is called **Dashboard** in the sidebar, no longer "Agent pages". Its README says what to do when the page does not
   show up after an installation in the terminal, and when the agent runs on another machine.
+- **One name: `hermes-agent-dashboard`**, so that nobody takes it for `hermes dashboard`, the web dashboard of Hermes itself. It is
+  the name of the repository, of the command and of the plugin. GitHub forwards the old address, and `bin/hermes-dashboard` stays:
+  a clone, a crontab and a service you already have go on as they are, also after a `git pull`. A plugin installed by hand as
+  `hermes-dashboard` has to be removed and installed again; its history of the quota starts anew.
 - A main model of a provider nobody could name is no longer introduced twice in the title of its card, and the Russian text
   no longer calls a model "he".
+
+Nothing has to change in a crontab or in `dashboard.json`.
 
 ## v0.13.1 — 2026-12-26
 

@@ -50,10 +50,11 @@ class TheAgeOfThePage(HomeCase):
     def test_the_page_carries_the_moment_and_the_rhythm_of_its_build(self):
         """The reader's clock does the rest, so a page nobody rebuilds grows old by itself."""
         before = int(time.time())
-        page = self.page(["*/30 * * * * hermes-dashboard build"])
-        built, every = map(int, re.search(r"var built = (\d+), every = (\d+)", page).groups())
-        self.assertTrue(before <= built <= time.time())
-        self.assertEqual(every, 30)
+        for line in ("$HOME/.hermes/hermes-dashboard/bin/hermes-dashboard build", "$HOME/.hermes/hermes-agent-dashboard/bin/hermes-agent-dashboard build", "dashboard-gen.sh"):
+            page = self.page(["*/30 * * * * " + line])
+            built, every = map(int, re.search(r"var built = (\d+), every = (\d+)", page).groups())
+            self.assertTrue(before <= built <= time.time())
+            self.assertEqual(every, 30, line)
         self.assertIn("every = 0", self.page(), "a rhythm nobody knows is not invented")
 
     def test_the_warning_is_hidden_until_the_page_is_old(self):
