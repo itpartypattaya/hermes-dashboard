@@ -21,13 +21,14 @@ def _nothing(why: str) -> str:
     return f'<div class="card"><div class="uhead"><h3>{esc(_("Requests by chat · 30 days"))}</h3></div><div class="algo">{esc(why)}</div></div>'
 
 
-def build() -> str:
+def last_month() -> list | None:
+    """The chats of 30 days, the busiest first. None: there is no database. sqlite3.Error: it is from before Hermes 0.20."""
     db = connect_ro()
     if db is None:
-        return ""
+        return None
     try:
         with db:
-            rows = db.execute(
+            return db.execute(
                 "SELECT coalesce(chat_id,'') cid, coalesce(chat_type,'') ctype, "
                 # the title of the newest session: SQLite takes a bare column from the row that gave max()
                 "coalesce(display_name,'') dn, max(started_at + (coalesce(display_name,'') <> '') * 1e10), count(*) sess, "
@@ -38,10 +39,17 @@ def build() -> str:
                 # by the chat, not by its title: a chat that was renamed is still one chat
                 "GROUP BY cid, CASE WHEN coalesce(chat_id,'') = '' THEN source || coalesce(display_name,'') END ORDER BY calls DESC"
             ).fetchall()
-    except sqlite3.Error:           # before Hermes 0.20 `sessions` had no chat columns
-        return _nothing(_("This state.db does not say which chat a request came from; Hermes records it since version 0.20."))
     finally:
         db.close()
+
+
+def build() -> str:
+    try:
+        rows = last_month()
+    except sqlite3.Error:           # before Hermes 0.20 `sessions` had no chat columns
+        return _nothing(_("This state.db does not say which chat a request came from; Hermes records it since version 0.20."))
+    if rows is None:
+        return ""
     if not rows:
         return _nothing(_("Nobody wrote to the agent through a messenger in the last 30 days."))
     names = current().get("chats.names", {}) or {}

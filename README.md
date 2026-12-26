@@ -218,8 +218,8 @@ the settings page.
 | `agent` | name, glyph, host caption, footer line, favicon, tagline/description per language, people chips |
 | `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | default language and the list to build |
-| `timezone` | name, whole-hour UTC offset, short label |
-| `providers` | `primary` (billing type, subscription price, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) with `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records |
+| `timezone` | `name`, for example `Asia/Bangkok`. Absent: the zone of Hermes (`timezone` in `config.yaml`), else that of the machine. `offset_hours` and `label` override it by hand |
+| `providers` | `primary` (billing type, subscription price, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) and for free keys (`"free": true`, with `model` for one model of the provider) with `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records, the bill of Anthropic from `cache/`. A list in `paid` or `free` replaces the chain as a whole |
 | `chats`, `sources` | chat_id → name, `sessions.source` → caption |
 | `usage` | OAuth groups (SQL LIKE), tool-name grouping, the STT log pattern |
 | `cron` | nightly-consolidation job id, watchdog tiles, owner prefixes to strip, timeline categories, system crontab lines to plot |
@@ -236,31 +236,30 @@ the settings page.
 hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
 ```
 
-Binds to **127.0.0.1** and expects to sit behind the same basic-auth as the pages. It
-renders as a regular dashboard view — same stylesheet, sidebar, tabs and theme — and is
-organised as:
+Binds to **127.0.0.1** and expects to sit behind the same basic-auth as the pages. It looks like a regular
+dashboard view and works like the settings of a phone: a line says what is set and **where it comes from** (from
+Hermes, set by you, by default), and opens when you click it.
 
-* **Data and rebuild** — upload a billing export CSV (it lands where the paid-provider
-  card reads it), rebuild now, read the build log.
-* **Budget file** — `budgets.env` shown key by key, each with its unit and what it
-  actually changes. It is a plain shell file of `KEY=value` lines; the build loads it
-  into the environment (a variable already exported wins), so the same numbers reach the
-  dashboard and any alert cron of yours that `source`s the file. The values are
-  **reference points, not limits** — nothing there throttles the agent. Precedence:
-  `dashboard.json` is the source for the weekly bar and the subscription price;
-  `CODEX_WEEKLY_INPUT_BUDGET` / `CODEX_SUB_USD_MO` fill in only while the config number
-  is `0`; `HERMES_DASHBOARD_QUOTA_ALERT_PCT` is read by the quota collector's `--alert`
-  mode. Saving rewrites only the values: comments, their order and unknown keys survive,
-  and a new variable can be appended from the form. Only plain numbers can be saved from the
-  browser, and not into names the shell itself uses (`PATH`, `HOME`…), because the file is
-  executed by whatever `source`s it.
-* **Five configuration sections** — identity; paths, language and timezone; providers and
-  money; telemetry labels; automation and security. Every setting is its own field with a
-  hint that explains the *consequence* of the value ("0 hides the bar", "a paid session
-  from these sources counts as an incident"). Repeatable things — paid providers, chats,
-  watchdogs, cron categories, tool groups — are rows you add and remove. Each section
-  saves on its own.
-* **Raw file** — the whole `dashboard.json`, for anything the form does not cover.
+* **On top** is only what the dashboard cannot find out by itself: a provider Hermes has no price for, a subscription
+  without a price, a list of reserve models written by hand that could be read from Hermes.
+* **Money; name, language, time; what to show** — eight lines for everyday use. Chats are listed by the name they have
+  in the messenger, providers without a price have a row ready, the time zone is that of Hermes until you choose one.
+* **For experts**, folded — reserve models by hand, tariffs for comparison, texts of the Overview, watchdogs and
+  categories of cron, captions, the security section, a billing export (CSV), `budgets.env`, the whole `dashboard.json`
+  and the log of the last update. Paths and patterns nobody changes from a browser are only in the file.
+* **One button** saves and rebuilds. A changed field is marked and says what it was; the page tells when the dashboard
+  is ready, and when the build has failed.
+
+Only what you changed is written. Everything else in the file stays, also keys the page does not know, and values
+equal to the defaults are not written down, so the dashboard goes on finding them out by itself.
+
+`budgets.env` is a plain shell file of `KEY=value` lines: the build loads it into the environment (a variable already
+exported wins), so the same numbers reach the dashboard and any alert cron of yours that `source`s the file. They are
+**reference points, not limits**. `dashboard.json` is the source for the weekly bar and the subscription price;
+`CODEX_WEEKLY_INPUT_BUDGET` / `CODEX_SUB_USD_MO` fill in only while the config number is `0`;
+`HERMES_DASHBOARD_QUOTA_ALERT_PCT` is read by the quota collector's `--alert` mode. Saving rewrites only the values, and
+only plain numbers are taken from the browser, not into names the shell itself uses (`PATH`, `HOME`…), because the file
+is executed by whatever `source`s it.
 
 Safety: every POST needs the CSRF token minted at start-up and a same-host Origin;
 **only paths declared in the form schema are written**, so an unknown field name cannot
@@ -270,8 +269,8 @@ one fixed command; uploads are size-capped and must look like a cost export. **W
 programs the build runs and the files it writes are not up to the browser**:
 `paths.hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `history_csv`,
 `config_descriptions`, `memory_map.plugin_dir`, `python`, `store`, `config_map.truth_ref` and
-`security.log_files` change only in `dashboard.json` on the server; the page shows them
-read-only or not at all. An uploaded export always lands in `cache/`, and the icon has to be
+`security.log_files` change only in `dashboard.json` on the server; the page does
+not show them. An uploaded export always lands in `cache/`, and the icon has to be
 an image inside the agent home or the engine. Whoever has the dashboard password can still
 change every other setting, including which tabs are built.
 
@@ -464,7 +463,7 @@ To try the tab without an agent, `python tools/make_demo.py /tmp/demo` builds th
 * The real-$ collector exists for one provider (Anthropic Cost API/CSV). Others: estimate only.
 * Quotas and balances are what `hermes usage` knows: Codex, a Claude subscription, OpenRouter, OpenCode Zen. What is
   left on an API account of Anthropic, OpenAI or Gemini those providers do not tell Hermes, and the page says so.
-* `timezone.offset_hours` is a whole-hour offset; no DST transitions.
+* The time zone is one offset, that of the moment of the build: days before the clocks changed are counted by it as well.
 * The Config view needs the agent's venv python; without it it is skipped.
 * Real money needs an export or a Cost API from your provider. A provider that publishes
   neither stays on an estimate — and the page says so.

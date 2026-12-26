@@ -504,9 +504,8 @@ class SettingsPageTests(unittest.TestCase):
         target = urlparse(urljoin("https://host/dashboard/settings/", sent["Location"]))
         self.assertEqual((target.netloc, target.path), ("host", "/dashboard/settings/"))
 
-    def test_saving_the_paths_section_keeps_the_gateway_tile_alive(self):
-        shown = re.search(r'name="paths\.gateway_unit" value="([^"]*)"', self.page()).group(1)
-        self.assertIsNone(self.st.save_settings({"paths.gateway_unit": shown, "timezone.offset_hours": "2"}))
+    def test_a_save_keeps_the_gateway_tile_alive(self):
+        self.assertIsNone(self.st.save_settings({"agent.name": "N", "paths.gateway_unit": ""}))
         with mock.patch.object(sysinfo, "_run", return_value="active\n") as run:
             sysinfo.gateway_state()
         self.assertEqual(run.call_args[0][0][-1], "hermes-gateway")
@@ -596,7 +595,7 @@ class SettingsPageTests(unittest.TestCase):
 
     def test_infinity_is_not_a_number_for_a_setting(self):
         before = self.path.read_text(encoding="utf-8")
-        for field in ("providers.primary.subscription_usd_month", "providers.cost_fresh_days"):
+        for field in ("providers.primary.subscription_usd_month", "providers.primary.weekly_input_budget"):
             for value in ("1e999", "nan", "-inf"):
                 self.assertIsNotNone(self.st.save_settings({field: value}), (field, value))
         for raw in ('{"timezone": {"offset_hours": 1e999}}',

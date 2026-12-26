@@ -194,8 +194,8 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | `agent` | 名称、图形符号、主机说明、页脚、图标、各语言的标语/描述、人员标签 |
 | `paths` | `hermes_home`、`out_dir`、`venv_python`、`hermes_cli`、`node`、`budgets_env`、各语言的 `config_descriptions`、`settings_url`、`gateway_unit`、`history_csv` |
 | `i18n` | 默认语言和要构建的语言列表 |
-| `timezone` | 名称、以整小时表示的 UTC 偏移、简短标签 |
-| `providers` | `primary`（计费类型、订阅价格、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`prices[]`（用于 Hermes 没有价格的服务商：id 或主机名、货币、`per_month`、`in_per_m`、`out_per_m`）以及 `cny_per_usd`、`fallback_sources`、`cost_fresh_days`。这些都是可选的：主模型和备用链取自 `config.yaml`，价格取自 Hermes 自己的记录 |
+| `timezone` | `name`，例如 `Asia/Bangkok`。未填写时使用 Hermes 的时区（`config.yaml` 中的 `timezone`），否则使用本机时区。`offset_hours` 和 `label` 可手动覆盖 |
+| `providers` | `primary`（计费类型、订阅价格、每周参考预算、市场参考单价、配额缓存）、`paid[]`（id、标签、单价、`model_like`/`exclude_models`、`cost_cache`、顺位）、`free[]`、`prices[]`（用于 Hermes 没有价格的服务商：id 或主机名、货币、`per_month`、`in_per_m`、`out_per_m`；也用于免费密钥：`"free": true`，加上 `model` 则只针对该服务商的一个模型）以及 `cny_per_usd`、`fallback_sources`、`cost_fresh_days`。这些都是可选的：主模型和备用链取自 `config.yaml`，价格取自 Hermes 自己的记录，Anthropic 的账单取自 `cache/`。`paid` 或 `free` 中的列表会整体取代备用链 |
 | `chats`、`sources` | chat_id → 名称，`sessions.source` → 说明 |
 | `usage` | OAuth 分组（SQL LIKE）、工具名称分组、STT 日志匹配模式 |
 | `cron` | 夜间记忆整理任务的 id、看门狗卡片、要去除的所有者前缀、时间轴类别、要绘制的系统 crontab 行 |
@@ -212,26 +212,27 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
 ```
 
-它绑定到 **127.0.0.1**，应与页面置于同一个 basic-auth 之后。它以普通仪表盘视图的形式呈现（相同的样式表、侧边栏、标签和主题），
-由以下部分组成：
+它绑定到 **127.0.0.1**，应与页面置于同一个 basic-auth 之后。它看起来就是仪表盘的一个普通页面，用法像手机的设置：每行显示当前的值以及
+**它从哪里来**（来自 Hermes、由你设定、默认），点击即可展开。
 
-* **Data and rebuild**（数据与重建）：上传账单导出 CSV（会存到付费服务商卡片读取的位置），立即重建，查看构建日志。
-* **Budget file**（预算文件）：逐项显示 `budgets.env`，每项都标明单位和实际影响。它是由 `KEY=value` 行组成的普通 shell 文件；
-  构建会将其加载到环境中（已导出的变量优先），因此仪表盘和任何 `source` 该文件的告警 cron 使用的是同一组数字。这些值是**参考值，
-  不是限额**，不会限制智能体。优先级：每周预算条和订阅价格以 `dashboard.json` 为准；仅当配置中的数字为 `0` 时，才使用
-  `CODEX_WEEKLY_INPUT_BUDGET` / `CODEX_SUB_USD_MO`；`HERMES_DASHBOARD_QUOTA_ALERT_PCT` 由配额采集器的 `--alert` 模式读取。
-  保存时只改写值：注释、顺序和未知的键都会保留，也可以从表单追加新变量。浏览器只能保存普通数字，且不能使用 shell 自身使用的名称
-  （`PATH`、`HOME`…），因为任何 `source` 该文件的程序都会执行它。
-* **五个配置部分**：智能体身份；路径、语言和时区；服务商与费用；遥测标签；自动化与安全。每项设置都有独立字段，并附有说明该值*后果*的提示
-  （“0 会隐藏进度条”，“来自这些来源的付费会话算作事故”）。可重复的内容（付费服务商、聊天、看门狗、cron 类别、工具分组）以行的形式
-  添加和删除。每个部分单独保存。
-* **Raw file**（原始文件）：完整的 `dashboard.json`，用于表单未涵盖的内容。
+* **最上方**只显示仪表盘自己查不到的内容：Hermes 没有价格的服务商、没有填写价格的订阅、本可以从 Hermes 读取却手动填写的备用模型列表。
+* **费用；名称、语言、时间；显示内容**：日常使用的八行。聊天已按聊天软件中的名称列出，没有价格的服务商已备好一行，时区在你选择之前与 Hermes 相同。
+* **高级设置**（默认折叠）：手动填写的备用模型、用于对比的价格、“概览”页的文字、cron 的监控卡片与分类、显示名称、安全部分、账单导出（CSV）、
+  `budgets.env`、完整的 `dashboard.json`，以及上次更新的日志。没有人会在浏览器里修改的路径和匹配模式只保留在文件中。
+* **一个按钮**完成保存和重建。改过的字段会有标记并显示原值；仪表盘更新完成或构建失败时，页面都会告诉你。
+
+只写入你改动的内容。文件中的其他内容都会保留，包括页面不认识的键；与默认值相同的值不会写入，仪表盘会继续自己查明。
+
+`budgets.env` 是由 `KEY=value` 行组成的普通 shell 文件：构建会将其加载到环境中（已导出的变量优先），因此仪表盘和任何 `source` 该文件的告警 cron
+使用的是同一组数字。它们是**参考值，不是限额**。每周进度条和订阅价格以 `dashboard.json` 为准；仅当配置中的数字为 `0` 时，才使用
+`CODEX_WEEKLY_INPUT_BUDGET` / `CODEX_SUB_USD_MO`；`HERMES_DASHBOARD_QUOTA_ALERT_PCT` 由配额采集器的 `--alert` 模式读取。保存时只改写值；
+浏览器只能提交普通数字，且不能使用 shell 自身使用的名称（`PATH`、`HOME`…），因为任何 `source` 该文件的程序都会执行它。
 
 安全性：每个 POST 都需要启动时生成的 CSRF 令牌和同主机的 Origin；**只会写入表单 schema 中声明的路径**，因此未知字段名无法注入键；
 数字会经过校验（输入错误会被拒绝，而不是悄悄存成 `0`）；`dashboard.json` 和 `budgets.env` 在被替换前会先备份；“重建”只运行一条固定命令；
 上传有大小限制，且内容必须像成本导出文件。**构建运行哪些程序、写入哪些文件，不由浏览器决定**：`paths.hermes_home`、`out_dir`、
 `venv_python`、`hermes_cli`、`node`、`budgets_env`、`history_csv`、`config_descriptions`、`memory_map.plugin_dir`、`python`、`store`、
-`config_map.truth_ref` 和 `security.log_files` 只能在服务器上的 `dashboard.json` 中修改；页面上它们为只读或根本不显示。上传的导出文件始终
+`config_map.truth_ref` 和 `security.log_files` 只能在服务器上的 `dashboard.json` 中修改；页面上不显示它们。上传的导出文件始终
 存入 `cache/`，图标必须是位于智能体目录或引擎内的图片。持有仪表盘密码的人仍可更改其他所有设置，包括构建哪些标签页。
 
 ## 环境变量
@@ -373,7 +374,7 @@ python -m unittest discover -s contract -v
   对应部分会显示 `unavailable`，而不是错误的数字。
 * 真实 $ 采集器只支持一个服务商（Anthropic Cost API/CSV）。其他服务商只有估算。
 * 配额和余额以 `hermes usage` 所知为准：Codex、Claude 订阅、OpenRouter、OpenCode Zen。Anthropic、OpenAI 和 Gemini 的 API 账户余额，服务商不向 Hermes 提供，页面会如实说明。
-* `timezone.offset_hours` 是整小时偏移；不处理夏令时切换。
+* 时区只有一个偏移量，即构建时的偏移：时钟调整之前的日期也按它计算。
 * Config 视图需要智能体 venv 的 python；没有则跳过。
 * 真实金额需要服务商提供导出文件或 Cost API。两者都不提供的服务商只能使用估算，页面也会如实说明。
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+**The settings page, made for a person.** It was 66 fields on sixteen screens; now it is eight lines that say what is set and
+where it comes from (from Hermes, set by you, by default), and open when you click them. On top is only what the dashboard cannot
+find out by itself, the rare settings are folded under "For experts", and paths and patterns are only in the file.
+
+- **Saving works in Chrome, Edge and Opera again.** The page told the browser to send no referrer, the browser then hid the
+  origin of the page's own forms, and every save was refused with "Request rejected".
+- One button saves and rebuilds; the page tells when the dashboard is ready and when the build has failed. A changed field is
+  marked and says what it was.
+- Only what was changed is written to `dashboard.json`. A save used to drop the keys of a row the form does not know, for example
+  in `providers.paid`, and to write all the defaults into the file, which turned off what the dashboard finds out by itself.
+- **No second list of the reserve models.** The real bill of Anthropic is found without `cost_cache`, and a key that costs nothing is
+  named in `providers.prices`: `{"id": "gemini", "model": "gemini-2.5-flash", "free": true}`. Those were the two reasons to keep
+  `providers.paid` and `providers.free`; the settings page offers to drop them.
+- Every entry of `fallback_providers` is a reserve of its own: two models of one provider were shown as one.
+- The time zone is that of Hermes when `dashboard.json` names none; until now it was UTC. `timezone.name` alone is enough, and
+  then the clocks change by themselves. A file with `offset_hours` works as before.
+
 ## v0.14.0 — 2026-12-26
 
 - **Inside Hermes the pages look like a page of Hermes.** The second menu, the background and the title of its own are gone: the

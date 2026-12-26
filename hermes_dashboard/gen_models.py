@@ -49,7 +49,7 @@ def cut(db, by: tuple, only: str = "1") -> list[tuple]:
         out += [(None, [dict(r, owner=f["provider"], kind=f["billing"], usd=None) for r in part(provider_cond(f))]) for f in free]
     rest = []
     for r in part(unlisted(cfg), ("billing_provider", "included", "endpoint")):
-        price = price_of(r["billing_provider"], r["url"], cfg)
+        price = price_of(r["billing_provider"], r["url"], cfg, r["model"])
         kind, usd = judge(r, price) if price or not stated else ("unknown", None)
         rest.append(dict(r, owner="" if kind == "unknown" else provider_name(r["billing_provider"], r["url"]), kind=kind, usd=usd,
                          tariff=has_tariff(price or {})))
