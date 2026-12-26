@@ -115,8 +115,9 @@ def read_style(name: str = "style.css") -> str:
 
 def view_list(cfg: Config) -> list[tuple[str, str]]:
     views = [("over", _("Overview")), ("cost", _("Cost")), ("mem", _("Memory")), ("cron", _("Automation"))]
-    if cfg.get("views.memory_map", False) and not cfg.data:       # inside Hermes it is a part of Memory
-        # off by default: the tab shows what the agent remembers, a choice to make, not a default
+    if cfg.get("views.memory_map", False):
+        # off by default in a separate installation: the tab shows what the agent remembers, a choice to make, not a default.
+        # Inside Hermes the build has looked by now whether there is a map
         views.insert(3, ("mmap", _("Memory map")))
     if cfg.get("views.config_map", True):
         views.append(("cfg", _("Config")))

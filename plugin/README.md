@@ -5,8 +5,8 @@ quota, what it remembers, what failed, and what to change. Read-only: it changes
 
 - **Overview**: what needs attention, the state of the gateway and of the machine, the model chain
 - **Cost**: for 7 days, 30 days or all time: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
-- **Memory**: how full the notes are, what the memory did, the rules the agent is given, and, with the Holographic memory
-  plugin, a map of the facts themselves: what the agent remembers, who said it, what argues with what
+- **Memory**: how full the notes are, what the memory did, the rules the agent is given
+- **Memory map**, with the Holographic memory plugin: the facts themselves, what the agent remembers, who said it, what argues with what
 - **Automation**: every cron job, when it runs and what it costs
 - **Config**: what is set in `config.yaml`, by subject and with a search; keys, ids, people and texts are not shown
 - **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed

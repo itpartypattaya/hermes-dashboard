@@ -187,6 +187,10 @@ function Pages({ ctx }) {
       const tabs = Array.isArray(said.tabs) ? Array.from(said.tabs) : []      // a list may come with holes, which every() skips
       if (tabs.length && tabs.every(one => Array.isArray(one) && isKey(one[0]) && typeof one[1] === 'string')) {
         setHead(old => ({ ...old, tabs, about: typeof said.about === 'string' ? said.about : '', ok: said.ok === true }))
+        if (!tabs.some(([key]) => key === view.current)) {      // there is no such view any more, and the page is at its first
+          view.current = 'over'
+          setTab(old => (old === 'connectors' ? old : 'over'))
+        }
       }
       if (typeof said.fresh === 'string') setHead(old => ({ ...old, fresh: said.fresh }))
       if (isPeriod(said.period)) {
