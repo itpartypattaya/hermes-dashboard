@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.18.0 — 2026-12-27
+
+**A calendar of the year, and the pages inside Hermes no longer mix up their sections.**
 
 - **The year by day**, at the bottom of the Cost tab: a cell is a day, its shade is how many requests the model answered on it. A long chat
   fills the days it went on and not the one it began on. A day without work and a day without data look different, the numbers of the shades
