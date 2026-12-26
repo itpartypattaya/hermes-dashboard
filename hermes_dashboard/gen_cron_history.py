@@ -118,12 +118,12 @@ def _strips(runs: list[dict], name, now: float) -> str:
                  for day in dates]
         # never 100% beside a failure, never 0% beside a success
         pct = 100 if not bad else 0 if bad == total else min(99, max(1, round((total - bad) * 100 / total)))
-        out += (f'<tr><td>{name(jid)}</td><td style="text-align:left">{day_strip(cells, words.format(n=total, b=bad))}</td>'
+        out += (f'<tr><td>{name(jid)}</td><td style="text-align:start">{day_strip(cells, words.format(n=total, b=bad))}</td>'
                 f'<td>{total}</td><td><b{amber if bad else ""}>{pct}%</b></td></tr>')
     if len(rows) > ROWS:
         out += f'<tr><td class="muted" colspan="4">{_("…and {n} more").format(n=len(rows) - ROWS)}</td></tr>'
     return (f'<div class="tw" style="margin-top:14px"><table class="jtab"><tr><th>{_("Job")}</th>'
-            f'<th style="text-align:left">{_("By day")}</th><th>{_("Runs")}</th>'
+            f'<th style="text-align:start">{_("By day")}</th><th>{_("Runs")}</th>'
             f'<th>{_("In order")}</th></tr>{out}</table></div>')
 
 

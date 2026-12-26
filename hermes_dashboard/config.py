@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .i18n import canonical
+from .i18n import _, canonical
 
 DEFAULTS: dict[str, Any] = {
     "agent": {
@@ -302,9 +302,10 @@ class Config:
         return p if p.is_absolute() else self.home / p
 
     def text(self, value, lang: str) -> str:
-        """Localised string from {"en":..,"ru":..} or plain str."""
+        """Localised string from {"en":..,"ru":..} or plain str. A language the value does not have gets the English one,
+        in the words of locales/ if it is one of ours: the defaults above name three languages, the engine knows more."""
         if isinstance(value, dict):
-            return str(value.get(lang) or value.get("en") or next(iter(value.values()), ""))
+            return str(value.get(lang) or _(value.get("en")) or next(iter(value.values()), ""))
         return str(value or "")
 
     def list_text(self, value, lang: str) -> list[str]:

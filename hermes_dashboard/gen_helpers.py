@@ -142,8 +142,8 @@ def card(data: dict | None) -> str:
 
     def line(label: str, paid: str, setting: str, model: str, part: list[dict], cls: str = "") -> str:
         calls, i, o = (sum(r[k] for r in part) for k in _SUMS)
-        return (f'<tr{cls}><td>{label}</td><td>{esc(paid)}</td><td style="text-align:left">{setting}</td>'
-                f'<td style="text-align:left">{model}</td><td>{num(calls)}</td><td>{fmt_tok(i)}</td><td>{fmt_tok(o)}</td></tr>')
+        return (f'<tr{cls}><td>{label}</td><td>{esc(paid)}</td><td style="text-align:start">{setting}</td>'
+                f'<td style="text-align:start">{model}</td><td>{num(calls)}</td><td>{fmt_tok(i)}</td><td>{fmt_tok(o)}</td></tr>')
 
     def total(part: list[dict]) -> str:
         usd = [r["usd"] for r in part if r["usd"] is not None]
@@ -157,8 +157,8 @@ def card(data: dict | None) -> str:
     if rest:
         body += line(f'<span class="muted">{esc(_("…and {n} more").format(n=len(rest)))}</span>', total(rest), "", "", rest)
     body += line(f'<b>{esc(_("Total"))}</b>', total(rows), "", "", rows, ' class="sum"')
-    heads = ((_("Task"), ""), (_("Money"), ""), (_("Setting in config.yaml"), ' style="text-align:left"'),
-             (_("Model"), ' style="text-align:left"'), (_("Requests"), ""), (_("Input"), ""), (_("Answer"), ""))
+    heads = ((_("Task"), ""), (_("Money"), ""), (_("Setting in config.yaml"), ' style="text-align:start"'),
+             (_("Model"), ' style="text-align:start"'), (_("Requests"), ""), (_("Input"), ""), (_("Answer"), ""))
     head = "".join(f"<th{style}>{esc(h)}</th>" for h, style in heads)
     notes = [_("Money is an estimate by the same rule as in the cards above; it is not added to them, it is a part of them."),
              _("To give a task another model, set <code>.provider</code> next to <code>.model</code>: the review after an answer and the side questions ignore a model without a provider."),

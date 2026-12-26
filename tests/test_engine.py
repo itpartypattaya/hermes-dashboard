@@ -628,11 +628,11 @@ class HardeningTests(unittest.TestCase):
     def test_a_language_without_a_locale_is_reported(self):
         """Two sources for "what languages exist": the config list and the files.
 
-        Unreconciled, the build wrote index.de.html full of English and labelled
-        it <html lang="de">, with the switcher offering the translation.
+        Unreconciled, the build wrote index.pl.html full of English and labelled
+        it <html lang="pl">, with the switcher offering the translation.
         """
-        errs = config.Config({"i18n": {"default": "en", "languages": ["en", "de"]}}).validate()
-        self.assertTrue(any("locales/de.json" in e for e in errs))
+        errs = config.Config({"i18n": {"default": "en", "languages": ["en", "pl"]}}).validate()
+        self.assertTrue(any("locales/pl.json" in e for e in errs))
         # en never has a file of its own, and a real locale must stay silent
         self.assertEqual(config.Config({"i18n": {"default": "ru",
                                                  "languages": ["ru", "en"]}}).validate(), [])
@@ -747,7 +747,7 @@ class HardeningTests(unittest.TestCase):
         from hermes_dashboard import build as bld
         src = inspect.getsource(bld._build_pages)
         for step in ("collect_kpis", "memory_facts", "gen_banner.build", "gen_banner.state",
-                     "sysinfo.git_head", "view_overview", "history.update_and_deltas"):
+                     "sysinfo.git_head", "view_overview", "history.update"):
             idx = src.find(step)
             self.assertGreater(idx, 0, f"{step} no longer runs in _build_pages")
             window = src[max(0, idx - 200):idx]

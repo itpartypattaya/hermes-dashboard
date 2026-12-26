@@ -51,7 +51,7 @@ from . import common, gen_banner, gen_chats, gen_usage, render
 from .common import atomic_write, cost_age_days, esc, read_json
 from .config import DEFAULTS, LANG_CHARS, Config, child_environment, load_config, set_current
 from .gen_cron import read_jobs
-from .i18n import _, available, canonical, date_fmt, name as lang_name, set_lang
+from .i18n import _, available, canonical, date_fmt, name as lang_name, punctuate, set_lang
 from .settings_schema import BUDGET_HELP, PAY_WAYS, SCHEMA
 
 MAX_UPLOAD = 5 * 1024 * 1024
@@ -935,7 +935,9 @@ def build_page(state: State, lang: str, host: dict) -> str:
         render.script(),
         "<script>" + FORM_JS + "</script></body></html>",
     ]
-    return "\n".join(page)
+    # Only the marks that keep to the text a person reads: those of Chinese and Japanese go over the whole page, and here it holds
+    # the owner's own words in the fields, which are saved as they stand.
+    return punctuate("\n".join(page)) if lang in ("ar", "fr") else "\n".join(page)
 
 
 FORM_JS = """

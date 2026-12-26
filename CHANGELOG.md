@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The dashboard speaks every language Hermes has.** Inside Hermes it follows all nine: new are German, French, Spanish,
+  Japanese, Traditional Chinese (it got the simplified one) and Arabic, whose page runs from right to left. Dates, numbers, plural
+  forms and marks are those of the language. The translations were made and proofread by language models, not by native speakers.
+- The plugin builds the pages of the language Hermes is in and no others, so a build takes about a third of the time. After a change
+  of the language the first page takes a build. The name in the sidebar changes with the language too, without a restart.
+  When the agent runs on another machine, update the plugin on both: the app and the agent have to agree on the language.
+- A separate installation builds English, Russian and Chinese as before; the other six are switched on in `i18n.languages`,
+  the settings page included. With five languages and more the switch and the rows of the settings page no longer run out of
+  the page. `zh-TW` and `zh-HK` in `dashboard.json` now mean Traditional Chinese.
+- `python tools/extract_strings.py <code>` also finds translations that lost a parameter, a tag or a plural form; `all` sums up every language.
 - **The capability map judges by the rules of Hermes.** It used to retell `config.yaml`: a plugin nobody had switched on was "YES", an MCP
   server without `enabled` was "available" although it was running, a channel written as `telegram:` was not there at all. Now
   every card says one of six things: **works** (a tool answered, a model replied or somebody wrote in the last 30 days, and when),

@@ -45,8 +45,10 @@ Hermes Desktop shows the page only after its own part is there and on:
 - **The agent runs on another machine.** The commands put nothing on this computer: install the plugin from the market
   of the app as well, and leave it installed here. The page is drawn by this computer, the numbers come from the agent.
 
-The sections are tabs under the title. The language (English, Russian, Chinese) and the light or dark theme are those of
-Hermes: **Settings → Appearance**. Any other language of Hermes shows the English pages.
+The sections are tabs under the title. The language and the light or dark theme are those of Hermes: **Settings → Appearance**.
+All nine languages of Hermes are there: English, 简体中文, 繁體中文, 日本語, العربية, Русский, Français, Deutsch, Español; a language
+that a pack adds to Hermes shows the English pages. The translations were made and proofread by language models, not by native
+speakers: corrections are welcome.
 
 With several agents in one Hermes, turn the plugin on for each one you want to look at. The page follows the agent you
 switch to, and each agent has its own pages in its own home.
@@ -55,7 +57,8 @@ switch to, and each agent has its own pages in its own home.
 
 When you open the page and the last build is older than 15 minutes, and when you press **Refresh**. There is no schedule,
 so comparisons with last week and the quota forecast only have the days on which you opened the page. A build runs as a
-process of its own, usually for less than a minute and for ten at most, and goes on if you leave the page.
+process of its own, usually for less than a minute and for ten at most, and goes on if you leave the page. It makes the pages of
+the language Hermes is in; after a change of the language the first page takes a build.
 
 ## What it reads, runs, sends and keeps
 

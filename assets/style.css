@@ -52,6 +52,7 @@
   /* after the web fonts, which may be off or out of reach, the font of the system, and only then the Chinese ones: they
      have Latin letters too, and would take the whole text. They stand before the generic name, which for monospace is a
      thin serif on Windows */
+  --along:90deg;                             /* the way a line of text runs, for gradients */
   --f-cjk:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC";
   --f-dis:"Unbounded",system-ui,var(--f-cjk),sans-serif;
   --f-body:"Onest",system-ui,var(--f-cjk),sans-serif;
@@ -125,7 +126,7 @@ a:hover{text-decoration:underline}
   letter-spacing:-.02em;color:var(--ink)}
 .brand .logo{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-size:16px;
   background:linear-gradient(150deg,var(--lime),var(--lime-dim))}
-.nav{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.nav{margin-inline-start:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .nav a{font-family:var(--f-body);font-size:12.5px;color:var(--ink3);padding:7px 13px;border-radius:9px;font-weight:600}
 .nav a:hover{background:var(--pill-hi);text-decoration:none;color:var(--ink2)}
 .nav a.cur{background:var(--brand-bg);color:var(--lime)}
@@ -136,9 +137,9 @@ a:hover{text-decoration:underline}
 .tbtn:active{transform:scale(.94)}
 
 /* --- dashboard sidebar --- */
-.rail{position:fixed;left:0;right:0;top:0;z-index:90;background:var(--rail);
+.rail{position:fixed;inset-inline-start:0;inset-inline-end:0;top:0;z-index:90;background:var(--rail);
   border-bottom:1px solid var(--edge);display:flex;align-items:center;gap:12px;padding:10px 14px}
-.rail .brandbox{display:flex;align-items:center;gap:10px;margin-right:auto;min-width:0}
+.rail .brandbox{display:flex;align-items:center;gap:10px;margin-inline-end:auto;min-width:0}
 .rail .glyph{width:30px;height:30px;flex:0 0 30px;border-radius:9px;display:grid;place-items:center;font-size:16px;
   background:linear-gradient(150deg,var(--lime),var(--lime-dim))}
 .rail .nm{min-width:0}
@@ -162,7 +163,7 @@ a:hover{text-decoration:underline}
 @keyframes pip{0%{box-shadow:0 0 0 0 var(--rim)}70%{box-shadow:0 0 0 9px transparent}100%{box-shadow:0 0 0 0 transparent}}
 
 /* bottom tabs (mobile) */
-.segs{position:fixed;left:0;right:0;bottom:0;z-index:90;display:flex;background:var(--rail);
+.segs{position:fixed;inset-inline-start:0;inset-inline-end:0;bottom:0;z-index:90;display:flex;background:var(--rail);
   border-top:1px solid var(--edge);overflow-x:auto;scrollbar-width:none}
 .segs::-webkit-scrollbar{display:none}
 /* the dashboard switches views with buttons, the capability map with links: shared styles */
@@ -172,6 +173,8 @@ a:hover{text-decoration:underline}
   padding:9px 2px 8px;text-decoration:none;
   display:flex;flex-direction:column;align-items:center;gap:5px;
   border-top:2px solid transparent;transition:color .16s,border-color .16s}
+/* German has one long word for a tab: Automatisierung, Einstellungen */
+@media(max-width:480px){.segs:lang(de) :is(button,a){letter-spacing:-.04em;padding-inline:1px}}
 .segs button svg,.segs a svg{width:17px;height:17px;display:block}
 .segs button.on,.segs a.on{color:var(--lime);border-top-color:var(--lime)}
 .segs a:hover{text-decoration:none;color:var(--ink2)}
@@ -209,7 +212,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .hero-sync{flex:0 0 auto;align-self:flex-start;margin-top:4px;min-width:210px;max-width:280px;
   background:linear-gradient(163deg,var(--tile2),var(--tile));border:1px solid var(--edge);
   border-radius:var(--radius);padding:13px 16px;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.hero-sync::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lime)}
+.hero-sync::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:3px;background:var(--lime)}
 .hero-sync .l{font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:500;letter-spacing:.04em;
   text-transform:uppercase;display:flex;align-items:center;gap:6px}
 .hero-sync .v{font-family:var(--f-num);font-size:14px;font-weight:500;margin-top:7px;line-height:1.2;color:var(--ink)}
@@ -259,7 +262,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
   text-transform:uppercase;color:var(--ink3);margin:0;padding:12px 15px;border-bottom:1px solid var(--edge2);
   display:flex;align-items:center;gap:9px;background:var(--pill-hi)}
 .blk>h2 em{font-style:normal;color:var(--lime)}
-.blk>h2 span{margin-left:auto;font-size:11px;font-weight:400;letter-spacing:.02em;color:var(--ink3);text-transform:none}
+.blk>h2 span{margin-inline-start:auto;font-size:11px;font-weight:400;letter-spacing:.02em;color:var(--ink3);text-transform:none}
 .blk .body{padding:14px 15px;position:relative;z-index:2}
 
 /* ============================================================
@@ -271,7 +274,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .kpi{position:relative;overflow:hidden;border-radius:var(--radius);padding:14px 15px;
   background:linear-gradient(163deg,var(--tile2),var(--tile));border:1px solid var(--edge);box-shadow:var(--shadow)}
 /* a coloured edge is a verdict (fine, look, act); a plain number has a grey one, so that a colour means something */
-.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--flow-dim);z-index:2}
+.kpi::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:3px;background:var(--flow-dim);z-index:2}
 .kpi.ok::before{background:var(--lime)}.kpi.warn::before{background:var(--amber)}
 .kpi.no::before{background:var(--red)}
 /* no reading: a plain tile is green, and green would claim health */
@@ -291,7 +294,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .kpis.sub .kpi .x{font-size:11px}
 
 .strip{display:grid;grid-template-columns:repeat(2,1fr)}
-.strip .c{padding:13px 14px;border-right:1px solid var(--edge2);border-bottom:1px solid var(--edge2);
+.strip .c{padding:13px 14px;border-inline-end:1px solid var(--edge2);border-bottom:1px solid var(--edge2);
   min-width:0;position:relative;z-index:2}
 .strip .c .k{font-family:var(--f-num);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);
   display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -302,7 +305,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .strip .c.hot .v{color:var(--amber)}.strip .c.good .v{color:var(--lime)}.strip .c.info .v{color:var(--cyan)}
 
 /* week-over-week delta badges */
-.dlt{display:inline-block;margin-left:5px;font-family:var(--f-num);font-size:11px;font-weight:500;
+.dlt{display:inline-block;margin-inline-start:5px;font-family:var(--f-num);font-size:11px;font-weight:500;
   padding:1px 5px;border-radius:20px;vertical-align:middle;letter-spacing:-.01em}
 .dlt-good,.dlt.good{color:var(--lime);background:var(--ok-bg)}
 .dlt-bad,.dlt.bad{color:var(--amber);background:var(--part-bg)}
@@ -359,7 +362,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 /* vertical chain (new view) */
 .chainv{display:flex;flex-direction:column;gap:1px;background:var(--edge2);border-radius:var(--radius-s);overflow:hidden}
 .chainv .lnk{display:flex;align-items:center;gap:11px;padding:12px 13px;background:var(--tile)}
-.chainv .lnk.act{background:linear-gradient(90deg,var(--ok-bg),var(--tile) 58%)}
+.chainv .lnk.act{background:linear-gradient(var(--along),var(--ok-bg),var(--tile) 58%)}
 .chainv .lnk .w{flex:1;min-width:0}
 .chainv .lnk .r{font-family:var(--f-num);font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3)}
 .chainv .lnk .n{font-size:13.5px;color:var(--ink);font-weight:600;margin-top:3px;letter-spacing:-.02em}
@@ -377,13 +380,13 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .blab i{display:block;font-style:normal;font-family:var(--f-num);font-size:11px;color:var(--ink3);
   font-weight:400;margin-top:2px}
 .btrack{flex:1;height:8px;background:var(--edge3);border-radius:4px;overflow:hidden}
-.bfill{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--lime-dim),var(--lime));
+.bfill{display:block;height:100%;border-radius:4px;background:linear-gradient(var(--along),var(--lime-dim),var(--lime));
   transition:width .6s cubic-bezier(.2,.85,.25,1)}
 /* a label from the data can be one long word */
 .blab{overflow-wrap:anywhere}
 .wideval .bval{flex-basis:104px;white-space:nowrap}
 .wideval .blab{flex-basis:clamp(96px,34%,210px)}
-.bval{flex:0 0 48px;text-align:right;font-family:var(--f-num);font-size:11px;font-weight:500;color:var(--ink)}
+.bval{flex:0 0 48px;text-align:end;font-family:var(--f-num);font-size:11px;font-weight:500;color:var(--ink)}
 
 .us2{grid-template-columns:repeat(auto-fit,minmax(400px,1fr))}
 @media(max-width:520px){.us2{grid-template-columns:1fr}}
@@ -420,7 +423,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .mini{display:flex;align-items:center;gap:10px}
 .mini .bar{flex:1;min-width:64px;height:5px;border-radius:3px;background:var(--edge3);overflow:hidden;margin:0}
 .mini .bar i{display:block;height:100%;width:0;border-radius:3px;transition:width 1.1s cubic-bezier(.2,.85,.25,1)}
-.mini .bar i.g{background:linear-gradient(90deg,var(--lime-dim),var(--lime))}
+.mini .bar i.g{background:linear-gradient(var(--along),var(--lime-dim),var(--lime))}
 .mini .bar i.a{background:var(--amber)}.mini .bar i.c{background:var(--cyan)}.mini .bar i.r{background:var(--red)}
 .mini b{font-family:var(--f-num);font-size:11px;color:var(--ink);font-weight:500;flex:0 0 auto}
 
@@ -439,7 +442,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .split{height:14px;border-radius:7px;overflow:hidden;display:flex;margin:8px 0 2px;background:var(--edge3);
   position:relative;z-index:2}
 .split span{display:block;height:100%;transition:width .6s ease}
-.split .free{background:linear-gradient(90deg,var(--lime-dim),var(--lime))}
+.split .free{background:linear-gradient(var(--along),var(--lime-dim),var(--lime))}
 .split .paid{background:var(--amber)}
 .spleg{display:flex;flex-wrap:wrap;gap:16px;font-size:11px;color:var(--ink3);margin-top:10px;position:relative;z-index:2}
 .spleg i{font-style:normal;display:inline-flex;align-items:center;gap:6px}
@@ -447,11 +450,11 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 
 /* "Tokens by day": the plot height, the column segments and the two scale lines all come from
    gen_usage.py; the left gutter holds the scale labels, so they never lie on a column */
-.tokch{position:relative;z-index:2;margin:14px 0 2px;padding-left:44px}
-.tokch .gl{position:absolute;left:44px;right:0;height:0;border-top:1px solid var(--edge)}
-.tokch .gl b{position:absolute;right:100%;top:0;transform:translateY(-50%);margin-right:7px;font-family:var(--f-num);
+.tokch{position:relative;z-index:2;margin:14px 0 2px;padding-inline-start:44px}
+.tokch .gl{position:absolute;inset-inline-start:44px;inset-inline-end:0;height:0;border-top:1px solid var(--edge)}
+.tokch .gl b{position:absolute;inset-inline-end:100%;top:0;transform:translateY(-50%);margin-inline-end:7px;font-family:var(--f-num);
   font-size:11px;font-weight:400;line-height:1;color:var(--ink3);white-space:nowrap}
-.tokch+.sparx{padding-left:44px}
+.tokch+.sparx{padding-inline-start:44px}
 .stack{display:flex;align-items:flex-end;gap:4px;position:relative;box-shadow:0 1px 0 var(--edge)}
 .stc{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;height:100%;
   border-radius:3px 3px 0 0;overflow:hidden}
@@ -487,14 +490,14 @@ a.att:hover .att-go{text-decoration:underline}
 .att-t{flex:1;min-width:0;overflow-wrap:anywhere}
 .att-t b{color:var(--ink);font-weight:600}
 .att-age,.att-go{flex:0 0 auto;font-family:var(--f-num);font-size:11.5px;white-space:nowrap;color:var(--ink3)}
-.att-go{color:var(--lime);min-width:118px;text-align:right}
+.att-go{color:var(--lime);min-width:118px;text-align:end}
 .att-more,.att-na{font-size:12px;color:var(--ink3);position:relative;z-index:2}
 .att-na{padding-top:9px;border-top:1px dashed var(--edge);line-height:1.5}
 @media(max-width:640px){
   .att{flex-wrap:wrap;gap:4px 10px}
   .att .att-t{flex:1 1 calc(100% - 22px)}
-  .att .att-age{margin-left:18px}
-  .att .att-go{min-width:0;margin-left:auto}
+  .att .att-age{margin-inline-start:18px}
+  .att .att-go{min-width:0;margin-inline-start:auto}
 }
 /* a link of the block must not leave the title of the card under the sticky header of the phone */
 #tiles,#security,#cronjobs,#cronruns,#approvals,#toolfail,#advice,#quota,#helpers,#answers,#skilluse,#prompt,#rules,#holowork,#dreaming{scroll-margin-top:16px}
@@ -503,12 +506,12 @@ a.att:hover .att-go{text-decoration:underline}
 /* checked and fine: one line, not a list */
 .att-ok{display:flex;flex-wrap:wrap;gap:5px 14px;padding-top:11px;border-top:1px solid var(--edge);font-size:12px;color:var(--ink3);
   position:relative;z-index:2}
-.att-ok span::before{content:"✓";color:var(--lime);font-weight:700;margin-right:5px}
+.att-ok span::before{content:"✓";color:var(--lime);font-weight:700;margin-inline-end:5px}
 .uhead+.att-ok{border-top:0;padding-top:2px}
 /* a conclusion: the problem, its numbers, what to do */
 .att-t .ev{display:block;margin-top:3px;font-size:12.5px;color:var(--ink3)}
 .att-t .do{display:block;margin-top:5px}
-.att-t .do em{font:600 11px/1 var(--f-num);letter-spacing:.05em;text-transform:uppercase;color:var(--lime);margin-right:7px}
+.att-t .do em{font:600 11px/1 var(--f-num);letter-spacing:.05em;text-transform:uppercase;color:var(--lime);margin-inline-end:7px}
 #advice a.att{align-items:flex-start}#advice a.att .edot{align-self:flex-start;margin-top:6px}
 /* a phone: the switch keeps its size, the name gives way; what needs attention comes before the introduction */
 @media(max-width:1023px){.rail .langsw{margin:0 2px}.rail .langsw a{flex:0 0 auto;padding:7px 8px}
@@ -551,10 +554,10 @@ a.att:hover .att-go{text-decoration:underline}
 .tw{overflow-x:auto;-webkit-overflow-scrolling:touch;position:relative;z-index:2}
 table,.jtab{width:100%;border-collapse:collapse;font-size:12px}
 th,.jtab th{font-family:var(--f-num);font-size:11px;font-weight:500;letter-spacing:.03em;text-transform:uppercase;
-  color:var(--ink3);text-align:right;padding:9px 13px;border-bottom:1px solid var(--edge);white-space:nowrap;
+  color:var(--ink3);text-align:end;padding:9px 13px;border-bottom:1px solid var(--edge);white-space:nowrap;
   background:var(--pill-hi)}
-th:first-child,td:first-child,.jtab th:first-child,.jtab td:first-child{text-align:left}
-td,.jtab td{padding:9px 13px;border-bottom:1px solid var(--edge2);text-align:right;white-space:nowrap;
+th:first-child,td:first-child,.jtab th:first-child,.jtab td:first-child{text-align:start}
+td,.jtab td{padding:9px 13px;border-bottom:1px solid var(--edge2);text-align:end;white-space:nowrap;
   font-variant-numeric:tabular-nums;color:var(--ink2)}
 td:first-child,.jtab td:first-child{white-space:normal;color:var(--ink);font-weight:500;max-width:340px}
 tr:last-child td{border-bottom:0}
@@ -638,7 +641,7 @@ td .sm{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top
   background:linear-gradient(163deg,var(--tile2),var(--tile));border:1px solid var(--edge);
   box-shadow:var(--shadow);transition:box-shadow .18s,transform .18s}
 .ccard:hover{box-shadow:var(--shadow-h);transform:translateY(-1px)}
-.ccard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lime);z-index:2}
+.ccard::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:3px;background:var(--lime);z-index:2}
 .ccard[data-status=ok]::before{background:var(--lime)}
 .ccard[data-status=part]::before{background:var(--amber)}
 .ccard[data-status=unknown]::before{background:var(--amber)}
@@ -662,8 +665,8 @@ td .sm{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top
    "PAID MODEL ACTIVE" BANNER
    ============================================================ */
 .paidbanner{display:flex;align-items:flex-start;gap:11px;margin:14px 0 0;padding:12px 15px;
-  background:linear-gradient(90deg,var(--no-bg),transparent 82%);
-  border:1px solid var(--red);border-left:4px solid var(--red);border-radius:11px;
+  background:linear-gradient(var(--along),var(--no-bg),transparent 82%);
+  border:1px solid var(--red);border-inline-start:4px solid var(--red);border-radius:11px;
   font-size:13px;color:var(--ink);position:relative;z-index:2}
 .paidbanner .pb-dot{flex:0 0 auto;width:10px;height:10px;margin-top:4px;border-radius:50%;background:var(--red);
   animation:pbpulse 1.8s infinite}
@@ -703,13 +706,13 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
   .segs button{flex-direction:row;justify-content:center;gap:8px;font-size:11.5px;letter-spacing:0;padding:12px 12px}
 }
 @media(min-width:1024px){
-  body.hasrail{padding-left:236px}
-  .rail{right:auto;width:236px;height:100vh;top:0;bottom:0;flex-direction:column;align-items:stretch;gap:0;
-    padding:0;border-bottom:0;border-right:1px solid var(--edge)}
-  .rail .brandbox{padding:17px 16px 16px;border-bottom:1px solid var(--edge2);margin-right:0}
+  body.hasrail{padding-inline-start:236px}
+  .rail{inset-inline-end:auto;width:236px;height:100vh;top:0;bottom:0;flex-direction:column;align-items:stretch;gap:0;
+    padding:0;border-bottom:0;border-inline-end:1px solid var(--edge)}
+  .rail .brandbox{padding:17px 16px 16px;border-bottom:1px solid var(--edge2);margin-inline-end:0}
   .rail nav{display:flex;flex-direction:column;gap:2px;padding:12px 10px;flex:1;overflow-y:auto}
   .rail nav button,.rail nav a{display:flex;align-items:center;gap:11px;background:none;border:0;cursor:pointer;
-    color:var(--ink3);font-family:var(--f-body);font-size:12.5px;font-weight:600;text-align:left;
+    color:var(--ink3);font-family:var(--f-body);font-size:12.5px;font-weight:600;text-align:start;
     text-decoration:none;padding:9px 12px;border-radius:9px;transition:background .15s,color .15s;width:100%}
   .rail nav button svg,.rail nav a svg{width:16px;height:16px;flex:0 0 16px;display:block}
   .rail nav button:hover,.rail nav a:hover{background:var(--pill-hi);color:var(--ink2);text-decoration:none}
@@ -724,7 +727,7 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
   .controls{top:0}   /* on desktop the sidebar is on the side, no top bar */
 }
 @media(min-width:1440px){
-  body.hasrail{padding-left:258px}
+  body.hasrail{padding-inline-start:258px}
   .rail{width:258px}
   .pad{padding:0 38px;max-width:1640px}
   .vh h1{font-size:42px}
@@ -782,32 +785,32 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
    border, space above and typography. A fill by itself is not enough. */
 .cfhead td{position:relative;background:var(--cfhead-bg);border-top:1px solid var(--edge);
   border-bottom:2px solid var(--lime-dim);padding:15px 13px 9px 18px;
-  white-space:nowrap;text-align:left}
+  white-space:nowrap;text-align:start}
 /* accent bar — same language as the KPI tiles: the header should read as
    structure, not as another data row */
-.cfhead td::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--lime)}
+.cfhead td::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:3px;background:var(--lime)}
 .cfhead .cfhk{font-family:var(--f-num);font-size:12.5px;font-weight:700;color:var(--ink);
   letter-spacing:-.02em}
 .cfhead .cfhk::before{content:"◆ ";color:var(--lime);font-size:11px;vertical-align:0}
 .cfhead .cfhm{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;text-transform:uppercase;
-  color:var(--ink2);margin-left:11px}
+  color:var(--ink2);margin-inline-start:11px}
 .cfhead .cfhd{color:var(--red);font-weight:600;background:var(--tile);border-radius:4px;padding:1px 5px}
 /* hover highlight is out of place on the header — it is not a data row */
 .cftab tbody tr.cfhead:hover{background:transparent}
-.cfrow.cfsub td:first-child{padding-left:30px;position:relative}
+.cfrow.cfsub td:first-child{padding-inline-start:30px;position:relative}
 /* a short tick at each group key ties the row to the header without
    turning the table into a tree of lines */
-.cfrow.cfsub td:first-child::before{content:"";position:absolute;left:16px;top:50%;
+.cfrow.cfsub td:first-child::before{content:"";position:absolute;inset-inline-start:16px;top:50%;
   width:7px;border-top:1px solid var(--edge)}
 .cftab td.cfdim{color:var(--ink3)}
 .cftab td.cflive{color:var(--ink);font-weight:600}
 .cftab td.cfdr{color:var(--red);border-bottom:1px dashed var(--red)}
-.cftab th.cfdh,.cftab td.cfd{text-align:left;width:auto}
+.cftab th.cfdh,.cftab td.cfd{text-align:start;width:auto}
 .cftab td.cfd{white-space:normal;color:var(--ink3);font-weight:400;line-height:1.5;
   min-width:340px;font-variant-numeric:normal}
 .cftab td.cfd code{font-family:var(--f-num);font-size:11px;color:var(--ink2)}
 .cfno{color:var(--ink3)}
-.cfpills{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:9px;vertical-align:middle}
+.cfpills{display:inline-flex;flex-wrap:wrap;gap:4px;margin-inline-start:9px;vertical-align:middle}
 .cfp{font-family:var(--f-num);font-size:11px;letter-spacing:.02em;text-transform:uppercase;
   padding:2px 6px;border-radius:999px;border:1px solid var(--edge);color:var(--ink3);white-space:nowrap}
 .cfp.over{color:var(--cyan);border-color:var(--avail);background:var(--avail-bg)}
@@ -816,14 +819,14 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
 .cfp.drift{color:var(--red);border-color:var(--no);background:var(--no-bg);border-style:dashed}
 .cfp.auto{color:var(--ink3)}
 .cfp.flag{color:var(--ink2);background:var(--pill-hi)}
-.cfcnt{font-family:var(--f-num);font-size:11px;color:var(--ink3);margin-left:auto;padding-right:4px}
+.cfcnt{font-family:var(--f-num);font-size:11px;color:var(--ink3);margin-inline-start:auto;padding-inline-end:4px}
 .cfcnt b{color:var(--lime);font-weight:600}
 .cfempty{padding:26px 4px;color:var(--ink3);font-size:13px}
 .cfsec{margin-top:22px}
 @media(max-width:640px){
   .cftab{min-width:760px}
   .cftab td.cfd{min-width:260px}
-  .cfpills{margin-left:6px}
+  .cfpills{margin-inline-start:6px}
 }
 
 @media print{
@@ -842,7 +845,7 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
     --paid-grad:rgba(138,82,0,.07); --paid-border:#8a5200; --spk-peak:#7a4900;
     --appbar-bg:#fff; --sticky-bg:#fff; --glow:transparent; --rim:transparent;
   }
-  body{background:#fff!important;padding-left:0!important;font-size:10.5pt}
+  body{background:#fff!important;padding-inline-start:0!important;font-size:10.5pt}
   body::before,body::after{display:none!important}
   .rail,.segs,.tbtn,.controls,.nav{display:none!important}
   .appbar{position:static;backdrop-filter:none;background:#fff;border-bottom:1.5px solid var(--edge)}
@@ -890,6 +893,11 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
 .langsw a:hover{color:var(--ink)}
 /* in the header of a phone a button is as wide as its word: 中文 must not break into two lines */
 @media(max-width:1023px){.rail .langsw{margin:0 2px}.rail .langsw a{flex:0 0 auto;padding:7px 8px;white-space:nowrap}}
+.langsw a[href*=".ar."]{letter-spacing:0}      /* the letters of an Arabic word are joined */
+/* five languages and more: whole words in several lines; in the header of a phone one line that scrolls, the chosen one first */
+@media(min-width:1024px){.langsw:has(a:nth-child(5)){flex-wrap:wrap}.langsw:has(a:nth-child(5)) a{flex:1 0 auto;padding:6px 8px;white-space:nowrap}}
+@media(max-width:1023px){.rail:has(.langsw a:nth-child(5)) .brandbox{flex:0 0 auto;max-width:60%}
+  .rail .langsw:has(a:nth-child(5)){flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}.langsw:has(a:nth-child(5)) a.on{order:-1}}
 @media print{.langsw{display:none}}
 
 /* ============================================================
@@ -954,11 +962,11 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
 .st-switch .fhint{grid-column:1}
 .st-switch input{appearance:none;-webkit-appearance:none;grid-column:2;grid-row:1/span 2;position:relative;width:42px;height:24px;margin:0;border-radius:99px;
   background:var(--edge);border:1px solid var(--ink3);cursor:pointer;transition:background .15s}
-.st-switch input::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--ink2);transition:transform .15s}
+.st-switch input::after{content:"";position:absolute;inset-inline-start:3px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--ink2);transition:transform .15s}
 .st-switch input:checked{background:var(--lime);border-color:var(--lime)}
 .st-switch input:checked::after{transform:translateX(18px);background:var(--tile)}
 .st-switch input:disabled{opacity:.45;cursor:not-allowed}
-.st-box1{display:flex;align-items:center;gap:8px;min-height:36px;margin-right:14px;font-size:14px;color:var(--ink);cursor:pointer}
+.st-box1{display:flex;align-items:center;gap:8px;min-height:36px;margin-inline-end:14px;font-size:14px;color:var(--ink);cursor:pointer}
 .st-box1 input{width:18px;height:18px;margin:0;accent-color:var(--lime)}
 .st-chat{flex:1 1 100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:6px 14px;align-items:center;padding:7px 0}
 .st-chat+.st-chat{border-top:1px solid var(--edge2)}
@@ -971,6 +979,9 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
 .ohead{align-items:end;font-size:12px;color:var(--ink3)}
 .ohead span{min-width:0;overflow-wrap:anywhere;line-height:1.3}
 .rc{display:flex;align-items:center;gap:6px;min-width:0}
+/* a text in up to three languages stands in one line; more of them go one under another, or they push the page aside */
+.rc:has(.minilang:nth-of-type(4)){display:grid;grid-template-columns:auto minmax(0,1fr)}
+.rc:has(.minilang:nth-of-type(4))::before{grid-column:1/-1}
 .st .rc :is(input,select){width:100%;padding:7px 9px;min-height:36px;font-size:12.5px;background:var(--tile)}
 .prow{display:flex;flex-wrap:wrap;gap:10px 12px;min-width:0}
 .prow+.rowdel{align-self:start;margin-top:20px}
@@ -1001,7 +1012,7 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
   padding:12px 16px;background:var(--tile);color:var(--ink);border:1px solid var(--amber);border-radius:var(--radius);box-shadow:0 6px 26px rgba(0,0,0,.22)}
 .st-bar[hidden]{display:none}
 .st-bar p{margin:0;flex:1 1 240px;font-size:14px}
-.st-bar p span{color:var(--ink3);margin-left:6px}
+.st-bar p span{color:var(--ink3);margin-inline-start:6px}
 .st-bar .b1{flex:1 1 0}
 .flash{border-radius:var(--radius-s);padding:12px 16px;margin-top:10px;font-size:14px;border:1px solid var(--edge);background:var(--tile);color:var(--ink)}
 .flash.ok{border-color:var(--lime)}
@@ -1026,8 +1037,27 @@ details summary{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;tex
 }
 
 /* ============================================================
-   CHINESE (html lang="zh-CN"): spacing and capitals are tools of the Latin alphabet. Tracking pulls the
-   characters apart or squeezes them, and a character has too many strokes for 8–11 px.
+   OTHER ALPHABETS: spacing and capitals are tools of the Latin alphabet. Tracking pulls the characters of Chinese and
+   Japanese apart or squeezes them and breaks the joined letters of Arabic, and 8–11 px are too few for their strokes.
+   Each language names its fonts itself: the Chinese ones have Japanese characters too, in their Chinese shapes.
    ============================================================ */
-:lang(zh) body *{letter-spacing:0!important}
-:lang(zh) .dg :is(.kd,.ms,.lb,.lbc,.lba,.lbd){font-size:11px}
+:is(:lang(zh),:lang(ja),:lang(ar)) body *{letter-spacing:0!important}
+:is(:lang(zh),:lang(ja),:lang(ar)) .dg :is(.kd,.ms,.lb,.lbc,.lba,.lbd){font-size:11px}
+/* these scripts break a line after any character, and a narrow table made a column one character wide of a name */
+:is(:lang(ja),:lang(zh-Hant)) td:first-child{min-width:8em}
+:root:lang(zh-Hant){--f-cjk:"PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans CJK TC","Noto Sans TC"}
+:root:lang(ja){--f-cjk:"Hiragino Sans","Yu Gothic UI","Meiryo","Noto Sans CJK JP","Noto Sans JP"}
+:root:lang(ar){--f-cjk:"SF Arabic","Geeza Pro","Segoe UI","Noto Sans Arabic","Noto Naskh Arabic","DejaVu Sans"}
+
+/* ============================================================
+   RIGHT TO LEFT: the rules above speak of start and end, so the page mirrors itself. A drawing keeps its coordinates, and
+   code, paths and commands read left to right inside an Arabic sentence (single words: i18n.punctuate).
+   ============================================================ */
+[dir=rtl]{--along:-90deg}
+[dir=rtl] :is(code,pre,textarea.mono){direction:ltr;unicode-bidi:isolate}
+[dir=rtl] .st :is(input,textarea:not(.mono)){unicode-bidi:plaintext}      /* a path or a name in either script */
+[dir=rtl] .st-switch input:checked::after{transform:translateX(-18px)}
+[dir=rtl] pre{text-align:left}
+[dir=rtl] .dg svg{direction:ltr}
+[dir=rtl] .dg text{unicode-bidi:plaintext}
+[dir=rtl] .cfhead td{padding:15px 18px 9px 13px}

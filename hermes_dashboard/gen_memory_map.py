@@ -34,7 +34,7 @@ from pathlib import Path
 from . import gen_memory, provider_status
 from .common import esc
 from .config import Config
-from .i18n import _, lang, pl, set_lang
+from .i18n import _, lang, number, pl, punctuate, set_lang
 from .render import read_style, script_tag
 
 ASSETS = Path(__file__).parent.parent / "assets"
@@ -107,7 +107,7 @@ def collect(cfg: Config) -> dict:
     return parse(text)
 
 
-def inside(cfg: Config) -> dict | None:
+def inside(cfg: Config, languages: list[str]) -> dict | None:
     """The snapshot for the Memory tab inside Hermes, None when there is nothing to show: then the tab says nothing of a map.
     A page over the limit of the frame stays blank, so a memory too large for it is asked for again with fewer facts: the
     command leaves out the oldest first and says how many there are."""
@@ -120,9 +120,9 @@ def inside(cfg: Config) -> dict | None:
             if not data["FACTS"]:
                 return None
             size = 0
-            for one in cfg.languages:
+            for one in languages:
                 set_lang(one)
-                size = max(size, len(view(cfg, data).encode("utf-8")))
+                size = max(size, len(punctuate(view(cfg, data)).encode("utf-8")))
             if size <= BYTES_INSIDE:
                 return data
             fewer = int(min(most, len(data["FACTS"])) * BYTES_INSIDE / size * 0.9)
@@ -815,7 +815,7 @@ def panel_fact(c: _Ctx, f) -> str:
     if helpful:
         usage += " · " + pl(helpful, _("marked useful {n} time|marked useful {n} times"))
     num = f.get("trust")
-    trust = (f'{esc(trust_label(f.get("trust_level")))} ({num:.2f} {_("of 1")}). '
+    trust = (f'{esc(trust_label(f.get("trust_level")))} ({number(f"{num:.2f}")} {_("of 1")}). '
              if isinstance(num, (int, float)) else "")
     kv = (f'<dl class="mm-kv"><dt>{_("Who stands behind it")}</dt><dd>{esc(origin_label(f.get("origin")))}</dd>'
           f'<dt>{_("Recorded")}</dt><dd>{" · ".join(rec)}</dd>'
@@ -862,7 +862,7 @@ def _merged(c: _Ctx, rows: list) -> str:
 def _leans_why(c: _Ctx, rel: dict, first: int, second: int) -> str:
     sides = rel.get("sides") if isinstance(rel.get("sides"), dict) else {}
     one, two = sides.get(str(first)) or {}, sides.get(str(second)) or {}
-    num = lambda v: f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"  # noqa: E731
+    num = lambda v: number(f"{v:.2f}") if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"  # noqa: E731
     if rel.get("why") == "floor":
         return _("Search does not find №{b} at all: its trust {t} is below the floor {f}.").format(
             b=second, t=num(two.get("trust")), f=num(c.floor))

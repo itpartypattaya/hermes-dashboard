@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .common import esc
 from .config import Config, current
-from .i18n import HTML_LANG, _, name as lang_name
+from .i18n import HTML_LANG, RTL, _, name as lang_name
 
 ASSETS = Path(__file__).parent.parent / "assets"
 FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
@@ -152,6 +152,7 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
     if cfg.data:
         start, policy = "", f'<meta http-equiv="Content-Security-Policy" content="{POLICY.format(nonce=cfg.nonce)}">'
     redirect = ""
+    side = ' dir="rtl"' if lang in RTL else ""
     if not cfg.data and len(langs) > 1 and base != "settings":
         # first load of the default page: honour a remembered language
         # Escaped for the same reason as cur= on the next line: a language code
@@ -161,7 +162,7 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
                     'pg={' + pages + '};if(hl&&hl!==cur&&pg[hl]&&!location.hash.match(/nolang/)){'
                     'location.replace(pg[hl]+location.hash)}}catch(e){}</script>')
     return (
-        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"><head><meta charset="utf-8">{policy}'
+        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"{side}><head><meta charset="utf-8">{policy}'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="robots" content="noindex, nofollow">'
         f'<title>{esc(title)}</title>' + favicon_link(cfg)

@@ -16,7 +16,7 @@ from . import provider_status
 from .common import (active, connect_ro, esc, is_free_row, is_paid_row, paid_label, primary, primary_id,
                      primary_model, provider_name, reserves, reserves_stated, src_in, switched, tz, usage_from, yaml_get)
 from .config import Config
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, number
 
 
 def _src_in() -> str:
@@ -153,7 +153,7 @@ def state() -> dict:
 def _price(billing: str, per_m: float) -> str:
     """The last column of the chain: a tariff only where somebody has set one."""
     if billing == "usage":
-        return f"${per_m:.2f}/1M" if per_m else _("usage")
+        return number(f"${per_m:.2f}/1M") if per_m else _("usage")
     return {"subscription": _("subscription"), "free": "$0", "local": _("own server")}.get(billing, _("price unknown"))
 
 

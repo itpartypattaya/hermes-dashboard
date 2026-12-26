@@ -284,7 +284,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     _safe("quota-history", quota_history.record)
     k = _safe("kpis", lambda: collect_kpis(cfg), defaultdict(lambda: None))   # no number is a dash
     m = _safe("memory", lambda: memory_facts(cfg), MEMORY_UNKNOWN)
-    deltas = _safe("history", lambda: history.update_and_deltas({
+    change = _safe("history", lambda: history.update({
         "facts": k.get("FACTS"), "input7d": k.get("TOK7_IN"),
         "fallback7": k.get("FALLBACK7"), "sess7": k.get("SESS7"),
     }), {})
@@ -300,7 +300,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     built = int(time.time())
     mmap_on = bool(cfg.get("views.memory_map", False))
     if mmap_on and cfg.data:
-        mmap, mmap_err = _safe("memory-map", lambda: gen_memory_map.inside(cfg), None, detail=False), None
+        mmap, mmap_err = _safe("memory-map", lambda: gen_memory_map.inside(cfg, [only_lang] if only_lang else cfg.languages), None, detail=False), None
         mmap_on = cfg.raw["views"]["memory_map"] = mmap is not None       # and with it the links to the map
     else:
         mmap, mmap_err = (_safe("memory-map", lambda: gen_memory_map.load(cfg), (None, None), detail=False)
@@ -366,6 +366,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                          _safe("answers", lambda: gen_turns.card(turns)),
                          _safe("tool-failures", lambda: gen_tool_failures.card(tools)),
                          _safe("skills-unused", lambda: gen_skill_use.card(skill_use))))
+        deltas = history.badges(change)
         usage, analytics = _safe("usage", gen_usage.build, ("", ""))
         title = f'{cfg.get("agent.name")} — {_("system dashboard")}'
         page = (render.head(cfg, title, lang)

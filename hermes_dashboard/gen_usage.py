@@ -27,7 +27,7 @@ from .common import (
 )
 from .config import DEFAULTS, current
 from .gen_cron import dow_label
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, number
 from .quota_history import QUOTA_FRESH_S
 
 # ── queries ─────────────────────────────────────────────────────────────
@@ -425,7 +425,7 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
     stale = have_export and not real
 
     est_lbl = (_("Hermes core estimate") if est_src == "core" else _("core estimate + tariff") if est_src == "mixed"
-               else _("tariff estimate ${i}/${o} per 1M").format(i=f"{in_rate:.2f}", o=f"{out_rate:.2f}"))
+               else _("tariff estimate ${i}/${o} per 1M").format(i=number(f"{in_rate:.2f}"), o=number(f"{out_rate:.2f}")))
     if real:
         sub = _("real $ over 30 days") + f" · {fmt_usd(usd7)} " + _("over 7d")
         pill = (f'<span class="pill p-part">{esc(_("PAID · billing export"))}</span>' if source == "csv"
@@ -437,7 +437,7 @@ def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30
         pill = f'<span class="pill p-part">{esc(_("PAID · usage billing"))}</span>'
         src_note = ((_("Hermes core estimate from its own price table (estimated_cost_usd).") if est_src != "tariff" else "")
                     + ("" if est_src == "core" else " " + _("Estimate by the public tariff (${i}/1M input, ${o}/1M output).").format(
-                        i=f"{in_rate:.2f}", o=f"{out_rate:.2f}")
+                        i=number(f"{in_rate:.2f}"), o=number(f"{out_rate:.2f}"))
                        + " " + _("Cache reads and writes are not part of the tariff estimate — the real bill is usually higher."))
                     ).strip() + " "
         if kind == "noprice":

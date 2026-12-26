@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import hermes_words as hw  # noqa: E402
 import make_demo  # noqa: E402
 import test_memory_map as mmap  # noqa: E402
-from hermes_dashboard import build, gen_memory_map  # noqa: E402
+from hermes_dashboard import build, gen_memory_map, i18n  # noqa: E402
 from test_plugin_mode import Case  # noqa: E402
 
 LONGEST = 2 * 1024 * 1024       # plugin/desktop/plugin.js
@@ -141,11 +141,22 @@ class TheMap(Inside):
         with mock.patch.object(gen_memory_map, "_ask_hermes", side_effect=lambda cfg, most: snap(most)) as asked:
             pages = self.pages({})
         self.assertGreater(asked.call_count, 1)
-        for name in ("index.html", "index.ru.html", "index.zh.html"):
+        self.assertEqual(len([name for name in pages if name.startswith("index")]), len(i18n.available()))
+        for name in (name for name in pages if name.startswith("index")):       # Arabic and Japanese take more bytes for the same facts
             self.assertLess(len(base64.b64encode(pages[name].encode("utf-8"))) + 200, LONGEST, name)
             self.assertIn('id="v-mmap"', pages[name])
         said = re.sub(r"<script.*?</script>|<[^>]+>", " ", self.memory(pages["index.html"]), flags=re.S)
         self.assertRegex(said, r"it shows \d{2,3} of 1.?000 facts")
+
+    def test_the_map_is_tried_on_in_the_language_that_is_built(self):
+        """Hermes asks for one language of nine. Drawing the map in all of them, to see whether it fits, took longer than the page."""
+        drawn, view = [], gen_memory_map.view
+        with mock.patch.object(gen_memory_map, "_ask_hermes", return_value=json.dumps(mmap.snapshot())), \
+                mock.patch.object(gen_memory_map, "view", side_effect=lambda *a, **kw: drawn.append(i18n.lang()) or view(*a, **kw)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(build.main(["--embedded", str(self.data), "--lang", "de"]), 0)
+        self.assertEqual(set(drawn), {"de"})
+        self.assertIn("Varya is in class 2B.", (self.data / "pages" / "index.de.html").read_text(encoding="utf-8"))
 
     def test_a_map_beside_a_very_long_page_gives_way(self):
         """The limit is that of the whole page: a blank frame would take the other sections with it."""

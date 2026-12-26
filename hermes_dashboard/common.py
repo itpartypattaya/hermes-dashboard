@@ -31,7 +31,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import ADMIN_KEYS, Config, current
-from .i18n import _, lang
+from .i18n import _, lang, number
 
 
 def read_text_safe(path: Path, default: str = "") -> str:
@@ -946,18 +946,18 @@ def esc(s) -> str:
 def fmt_tok(n) -> str:
     n = int(n or 0)
     if n >= 1_000_000:
-        return f"{n/1_000_000:.1f}M"
+        return number(f"{n/1_000_000:.1f}M")
     if n >= 1_000:
         return f"{n/1_000:.0f}K"
     return str(n)
 
 
 def fmt_usd(x: float) -> str:
-    return f"${x:.0f}" if x >= 100 else f"${x:.2f}"
+    return f"${x:.0f}" if x >= 100 else number(f"${x:.2f}")
 
 
 def num(n) -> str:
-    return f"{int(n):,}".replace(",", " ")
+    return number(f"{int(n):,}")
 
 
 # ── HTML bricks ───────────────────────────────────────────────────────

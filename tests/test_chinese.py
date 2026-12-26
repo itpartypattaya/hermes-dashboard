@@ -116,7 +116,8 @@ class ChinesePageTests(PageCase):
         page = page.replace(str(self.home), "~")
         shown = Shown(page).pieces
         self.assertIn("模型价格", " ".join(t for _w, t in shown))
-        found = foreign(shown, OWN | {"index", "public", "systemctl", "is-active", "dashboard"})
+        found = foreign(shown, OWN | {"index", "public", "systemctl", "is-active", "dashboard",
+                                     "de", "es", "fr"})        # the languages to tick are named as in the switch: EN, RU, DE
         self.assertEqual(found, [], "\n".join(found))
 
 
