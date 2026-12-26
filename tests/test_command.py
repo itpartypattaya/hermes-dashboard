@@ -23,9 +23,16 @@ from hermes_dashboard.config import Config, set_current  # noqa: E402
 BOTH = ("hermes-agent-dashboard", "hermes-dashboard")
 
 
+def bash() -> str | None:
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")       # the `bash` of Windows itself is the one of WSL, which may have no system in it
+    beside = [folder / "bin" / "bash.exe" for folder in Path(git).parents] if git else []
+    return next((str(path) for path in beside if path.is_file()), None)
+
+
 class TheCommand(unittest.TestCase):
-    # `bash` of Windows itself is the one of WSL, which may not be there
-    BASH = shutil.which("bash") if os.name != "nt" else None
+    BASH = bash()
 
     def run_it(self, name: str, *args: str):
         return subprocess.run([self.BASH, str(ROOT / "bin" / name), *args], capture_output=True, text=True, encoding="utf-8", timeout=60,
@@ -42,10 +49,13 @@ class TheCommand(unittest.TestCase):
     @unittest.skipUnless(BASH, "the command is a shell script")
     def test_an_argument_with_a_space_arrives_whole(self):
         with tempfile.TemporaryDirectory(prefix="hd test ") as tmp:
+            broken = os.path.join(tmp, "broken settings.json")
+            with open(broken, "w", encoding="utf-8") as file:
+                file.write('{"agent": ')
             for name in BOTH:
-                done = self.run_it(name, "build", "--config", str(Path(tmp) / "not there.json"))
-                self.assertNotEqual(done.returncode, 0)
-                self.assertIn("not there.json", done.stderr)
+                done = self.run_it(name, "build", "--config", broken)
+                self.assertNotEqual(done.returncode, 0, name)
+                self.assertIn(f"cannot read {broken}", done.stderr, name)
 
     def test_both_can_be_started(self):
         listed = subprocess.run(["git", "ls-files", "-s", "bin"], cwd=ROOT, capture_output=True, text=True)
