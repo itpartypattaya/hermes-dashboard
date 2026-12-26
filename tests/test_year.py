@@ -246,7 +246,8 @@ class NotByColourAlone(YearCase):
         self.record()
         self.addCleanup(i18n.set_lang, "en")
         for code, first in (("en", 6), ("ja", 6), ("zh-hant", 6), ("ru", 0), ("de", 0), ("fr", 0), ("es", 0), ("zh", 0), ("ar", 5)):
-            with self.subTest(lang=code):
+            # the list of missing words is that of the whole run: here only what this card asks for
+            with self.subTest(lang=code), mock.patch.object(i18n, "_missing", set()):
                 i18n.set_lang(code)
                 cells = len(CELL.findall(self.card()))
                 today = common.today()
