@@ -6,7 +6,7 @@ cards; what no setting describes is listed without a price and stays out of the 
 """
 from __future__ import annotations
 
-from .common import (connect_ro, esc, fmt_tok, fmt_usd, free_cond, num, price_of, prices, primary, primary_cond, provider_cond,
+from .common import (connect_ro, esc, fmt_tok, fmt_usd, free_cond, num, on_free_key, price_of, primary, primary_cond, provider_cond,
                      provider_name, reserves, reserves_stated, sec, unlisted)
 from .config import current
 from .gen_usage import agg_where, fresh_bill, has_plan, has_tariff, judge, main_entry, tariff_only, usage_rows
@@ -42,15 +42,16 @@ def cut(db, by: tuple, only: str = "1") -> list[tuple]:
     out += [(p, priced({**p, "stated": stated and not has_plan(p)}, provider_cond(p))) for p in paid if p.get("id")]
     if stated:
         out.append((None, [dict(r, owner="", kind="free", usd=None) for r in part(free_cond(cfg))]))
-        if not prices(cfg):
+        if not cfg.get("providers.prices"):
             out.append((None, [dict(r, owner="", kind="unknown", usd=None) for r in part(unlisted(cfg))]))
             return out
     else:
         out += [(None, [dict(r, owner=f["provider"], kind=f["billing"], usd=None) for r in part(provider_cond(f))]) for f in free]
     rest = []
     for r in part(unlisted(cfg), ("billing_provider", "included", "endpoint")):
+        route = (r["billing_provider"], r["model"], r["url"], cfg)
         price = price_of(r["billing_provider"], r["url"], cfg, r["model"])
-        kind, usd = judge(r, price) if price or not stated else ("unknown", None)
+        kind, usd = judge(r, price) if price or not stated or on_free_key(*route) else ("unknown", None)
         rest.append(dict(r, owner="" if kind == "unknown" else provider_name(r["billing_provider"], r["url"]), kind=kind, usd=usd,
                          tariff=has_tariff(price or {})))
     out.append((None, rest))

@@ -17,7 +17,9 @@ find out by itself, the rare settings are folded under "For experts", and paths 
   `providers.paid` and `providers.free`; the settings page offers to drop them.
 - Every entry of `fallback_providers` is a reserve of its own: two models of one provider were shown as one.
 - The time zone is that of Hermes when `dashboard.json` names none; until now it was UTC. `timezone.name` alone is enough, and
-  then the clocks change by themselves. A file with `offset_hours` works as before.
+  then the clocks change by themselves. A file with `offset_hours` works as before. The alert about the quota names the hour in the
+  same zone.
+- The bill of Anthropic is not added to an estimate of the same calls when the main model and a reserve are both of Anthropic.
 
 ## v0.14.0 — 2026-12-26
 

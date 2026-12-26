@@ -144,6 +144,7 @@ def state() -> dict:
     if problem and active_key == "primary":
         first, when = _reserve_first(), "next"
         active_key = "" if first is None else first["id"] if first in reserves()[0] else "free"
+        entry = _names(first)[0] if first else ""
     kind, detail = problem or ("ok", "")
     return {"active": active_key, "primary": kind, "reset": detail if kind == "cooldown" else "", "other": other,
             "entry": entry, "when": when}

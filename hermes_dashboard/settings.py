@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import email.parser
 import functools
+import hashlib
 import hmac
 import html as html_lib
 import json
@@ -158,7 +159,7 @@ def _read_field(f: dict, fields: dict[str, str], was, langs: list[str]):
     if kind == "csv":
         return None if raw is None else _csv_list(raw)
     if kind in ("i18n", "i18n_lines"):
-        got = {l: fields[f"{path}.{l}"].strip() for l in langs if f"{path}.{l}" in fields}
+        got = {l: fields[f"{path}.{l}"].replace("\r\n", "\n").strip() for l in langs if f"{path}.{l}" in fields}
         if kind == "i18n_lines":
             got = {l: [x.strip() for x in v.splitlines() if x.strip()] for l, v in got.items()}
         return _with_texts(was, got, langs) if got else None
@@ -173,6 +174,8 @@ def _read_field(f: dict, fields: dict[str, str], was, langs: list[str]):
     rows = _rows(fields, f"{path}.{'__k' if kind in ('map', 'chats') else 'id' if kind == 'prices' else f['item'][0]['key']}")
     if rows is None:
         return None
+    if fields.get(f"{path}.__was", _mark(was)) != _mark(was):
+        raise ValueError(_("this list has been changed in the file while the page was open. Open the page again and repeat the change."))
     if kind in ("map", "chats"):
         out = {}
         for i in rows:
@@ -190,6 +193,11 @@ def _read_field(f: dict, fields: dict[str, str], was, langs: list[str]):
         if item or old and item == old:
             out.append(item)
     return out
+
+
+def _mark(value) -> str:
+    """Tells one state of a list from another: its rows are known to the form by their numbers."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _same(raw: str, value) -> bool:
@@ -268,15 +276,15 @@ def _read_price(f: dict, fields: dict[str, str], i: int, old: dict, _langs) -> d
 def _apply_zone(data: dict, fields: dict[str, str]) -> None:
     """"=" is what the file says now, "" the zone of Hermes, anything else a name; the offset is counted from it at every build."""
     name = fields.get("timezone.name", "=")
-    now = data.get("timezone") if isinstance(data.get("timezone"), dict) else {}
+    now = common.stated_zone(data)
+    others = {k: v for k, v in now.items() if k not in ("name", "offset_hours", "label")}
     if name == "=" or name == (now.get("name") if "offset_hours" not in now else None):
         return
-    if not name:
-        data.pop("timezone", None)
-    elif name in zones():
-        data["timezone"] = {**{k: v for k, v in now.items() if k not in ("name", "offset_hours", "label")}, "name": name}
-    else:
+    if name and name not in zones():
         raise ValueError(f"«{name}» is not a time zone")
+    data.pop("timezone", None)
+    if name or others:
+        data["timezone"] = {**others, **({"name": name} if name else {})}
 
 
 def _reserves_from_hermes(data: dict) -> None:
@@ -506,9 +514,12 @@ class State:
                 if locked and tries < 20:
                     tries += 1
                     time.sleep(LOCK_WAIT_S)
-                elif not self.build_again:
-                    break
-            self.build_running = False
+                    continue
+                self.build_failed = self.build_failed or locked     # the pages are still the old ones
+                with self.lock:                 # a save holds it too: it finds a build that will look once more, or none
+                    if not self.build_again:
+                        self.build_running = False
+                        return
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -678,13 +689,13 @@ def zones() -> list[str]:
 
 
 def _zone_text(cfg: Config) -> str:
-    zone, by_hand = cfg["timezone"], "offset_hours" in (cfg.given.get("timezone") or {})
+    zone, by_hand = cfg["timezone"], "offset_hours" in (common.stated_zone(cfg.given))
     offset = f"UTC{common.tz().utcoffset(None).total_seconds() / 3600:+g}".replace("UTC+0", "UTC") if by_hand else zone["label"]
     return ", ".join(dict.fromkeys(filter(None, (str(zone.get("name") or ""), offset))))
 
 
 def _zone_field(cfg: Config, f: dict) -> str:
-    given = cfg.given.get("timezone") or {}
+    given = common.stated_zone(cfg.given)
     hermes = str(common.yaml_get("timezone"))
     first = _("As in Hermes ({z})").format(z=hermes) if hermes else _("As on this server")
     options = [("", first)]
@@ -728,7 +739,8 @@ def render_field(cfg: Config, f: dict, langs: list[str], unpriced: list[dict]) -
     composite = {"objects": lambda: _objects(f, cur, langs), "map": lambda: _map(f, cur), "chats": lambda: _chats(f, cur),
                  "prices": lambda: _prices(f, cur, unpriced)}
     if kind in composite:
-        return _fld(f, composite[kind](), hint=hint)
+        mark = f'<input type="hidden"{FORM} name="{esc(path)}.__was" value="{_mark(cur)}">'
+        return _fld(f, mark + composite[kind](), hint=hint)
     return _fld(f, _input(path, cur, kind, f.get("placeholder", ""), options=f.get("list", "")), ident, f.get("unit", ""), hint)
 
 
@@ -743,7 +755,8 @@ def _is_mine(cfg: Config, data: dict, path: str) -> bool:
 
 def summaries(cfg: Config, unpriced: list[dict], known: bool) -> dict:
     """{id of a card: (its value in words, where it comes from or "", whether an answer is missing)}."""
-    prim, chats = common.primary(cfg), cfg.get("chats.names") or {}
+    prim, chats = common.primary(cfg), cfg.get("chats.names")
+    chats = chats if isinstance(chats, dict) else {}
     words = {"subscription": _("subscription"), "usage": _("usage"), "free": "$0", "local": _("own server")}.get(prim["billing"], _("price unknown"))
     if prim["billing"] == "subscription" and prim["subscription_usd_month"]:
         words += f' ${prim["subscription_usd_month"]:g}/' + _("mo")

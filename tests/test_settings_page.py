@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -164,6 +165,31 @@ class NothingIsLost(Case):
         self.path.write_text(json.dumps({"agent": {"name": "Bot", "glyph": "X"}, "added": 1}), encoding="utf-8")
         self.assertEqual(self.save({"agent.name": "New"}), {"agent": {"name": "New", "glyph": "X"}, "added": 1})
 
+    def test_a_list_that_was_changed_on_the_server_meanwhile(self):
+        """A row is known by its number: against another list the edit would land on a stranger and bring back what was removed."""
+        two = [{"id": "a", "label": "A", "note": 1}, {"id": "b", "label": "B", "note": 2}]
+        for path, ident, stored, edit in (("providers.paid", "id", two, {"providers.paid.label.1": "B2"}),
+                                          ("providers.prices", "id", [{"id": "a", "in_per_m": 1}, {"id": "b", "in_per_m": 2}],
+                                           {"providers.prices.in_per_m.1": "3"})):
+            with self.subTest(path):
+                key = path.partition(".")[2]
+                form = self.open({"providers": {key: stored}})
+                sent = {k: v for k, v in form.sent(**edit).items() if k.startswith(path)}
+                now = {"providers": {key: stored[1:]}}
+                self.path.write_text(json.dumps(now), encoding="utf-8")
+                self.assertIn(path, self.st.save_settings(sent) or "", "it says so instead of guessing")
+                self.assertEqual(self.saved(), now)
+
+    def test_lines_of_a_text_are_lines_in_the_file(self):
+        """A browser sends the lines of a text field with \\r\\n."""
+        text_ = {"en": "one\ntwo"}
+        form = self.open({"agent": {"description": text_}, "security": {"shield_bullets": {"en": ["a", "b"]}}})
+        sent = {k: v.replace("\n", "\r\n") for k, v in form.sent().items()}
+        before = self.path.read_bytes()
+        self.save(sent)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.save({"agent.description.en": "one\r\nthree"})["agent"]["description"]["en"], "one\nthree")
+
     def test_what_is_not_on_the_page_cannot_be_posted(self):
         self.open(self.RICH)
         for name in ("usage.stt_log_regex", "memory_map.timeout_s", "paths.gateway_unit", "providers.cost_fresh_days", "agent.favicon",
@@ -211,7 +237,9 @@ class RoughInput(Case):
             if db is not None:
                 (self.home / "state.db").write_bytes(db)
             for data in ({}, {"providers": {"paid": "x", "prices": [1], "cost_fresh_days": "six"}, "chats": {"names": []},
-                              "timezone": {"offset_hours": "seven"}, "cron": {"watchdogs": ["a", {"id": 5, "label": "L"}]}}):
+                              "timezone": {"offset_hours": "seven"}, "cron": {"watchdogs": ["a", {"id": 5, "label": "L"}]}},
+                         {"chats": {"names": ["a"]}, "timezone": 7}, {"providers": {"free": [{"model": "x"}]}},
+                         {"providers": {"paid": [{"in_per_m": 3}]}}, {"timezone": "Asia/Tokyo"}):
                 with self.subTest(db=db and len(db), data=data):
                     self.open(data)
                     self.assertIn("Agent name", self.words)
@@ -305,17 +333,34 @@ class TheZone(Case):
         self.assertRegex(self.row("zone"), r"Asia/Tokyo, UTC\+9 set by you$")
         self.assertNotIn("timezone", self.save(form.sent(**{"timezone.name": ""})))
         self.assertEqual(common.tz_label(), "UTC+7")
+        form = self.open({"timezone": {"name": "UTC", "mine": 42}})
+        self.assertEqual(self.save(form.sent(**{"timezone.name": ""}))["timezone"], {"mine": 42})
+        form = self.open({"timezone": "Asia/Tokyo"})
+        self.assertRegex(self.row("zone"), r"Asia/Tokyo, UTC\+9 set by you$")
+        before = self.path.read_bytes()
+        self.save(form.sent())
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_the_build_uses_the_same_zone(self):
         from hermes_dashboard import build
         self.yaml(YAML + "timezone: Asia/Bangkok\n")
-        for given, label in (({}, "UTC+7"), ({"timezone": {"name": "Asia/Tokyo"}}, "UTC+9"),
+        for given, label in (({}, "UTC+7"), ({"timezone": {"name": "Asia/Tokyo"}}, "UTC+9"), ({"timezone": "Asia/Tokyo"}, "UTC+9"),
                              ({"timezone": {"name": "Asia/Tokyo", "offset_hours": 2, "label": "MINE"}}, "MINE")):
             self.path.write_text(json.dumps(given), encoding="utf-8")
             seen = []
             with mock.patch.object(build, "build_all", side_effect=lambda cfg, *a: seen.append(common.tz_label()) or []):
                 build.main(["--config", str(self.path)])
             self.assertEqual(seen, [label], given)
+
+    def test_the_alert_about_the_quota_names_the_same_hour(self):
+        """It is a program of its own, started by cron."""
+        self.yaml(YAML + "timezone: Asia/Bangkok\n")
+        for given, label in (({}, "UTC+7"), ({"timezone": {"name": "Asia/Tokyo"}}, "UTC+9")):
+            self.path.write_text(json.dumps({**given, "paths": {"hermes_cli": "off"}}), encoding="utf-8")
+            out = subprocess.run([sys.executable, "-c", "from hermes_dashboard.collectors import codex_quota\n"
+                                  "from hermes_dashboard import common\ncodex_quota._snapshot()\nprint(common.tz_label())"], capture_output=True, text=True,
+                                 cwd=str(Path(__file__).resolve().parent.parent), env={**os.environ, "HERMES_HOME": str(self.home)})
+            self.assertEqual(out.stdout.strip(), label, out.stderr)
 
     def test_a_name_that_is_not_a_zone_is_refused(self):
         self.open({})
@@ -432,6 +477,42 @@ class SaveAndRefresh(Case):
             self.post(action="rebuild")
             self.assertIs(self.wait()["failed"], False)
         self.assertEqual(answers, [], "it is not done while the pages are the old ones")
+
+    def test_a_build_that_never_got_its_turn_is_not_called_done(self):
+        self.open({})
+        busy = types.SimpleNamespace(returncode=0, stdout="", stderr="[build] another build holds x — skipping this run\n")
+        with mock.patch.object(settings.subprocess, "run", return_value=busy), mock.patch.object(settings, "LOCK_WAIT_S", 0):
+            self.post(action="rebuild")
+            self.assertIs(self.wait()["failed"], True)
+
+    def test_a_save_at_the_very_end_of_a_build_is_not_forgotten(self):
+        """Between the last look at "once more?" and "not running" there was a gap."""
+        self.open({})
+        builds, state = [], self.st
+
+        class Late(settings.State):
+            armed = True
+
+            def __setattr__(self, name, value):
+                if name == "build_running" and value is False and Late.armed and "token" in self.__dict__:
+                    Late.armed = False
+                    late = threading.Thread(target=late_save)
+                    late.start()
+                    late.join(0.3)          # it either gets in before the flag falls or waits for it
+                super().__setattr__(name, value)
+
+        def late_save():
+            with state.lock:
+                state.rebuild()
+        state.__class__ = Late
+        with mock.patch.object(settings.subprocess, "run", side_effect=lambda *a, **k: builds.append(1) or
+                               types.SimpleNamespace(returncode=0, stdout="", stderr="")):
+            self.post(action="rebuild")
+            end = time.time() + 5
+            while len(builds) < 2 and time.time() < end:
+                time.sleep(0.02)
+            self.wait()
+        self.assertEqual(len(builds), 2)
 
     def test_a_failed_build_is_not_called_done(self):
         self.open({})

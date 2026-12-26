@@ -1674,5 +1674,6 @@
   "watchdog tiles, categories, names": "плитки сторожей, категории, названия",
   "what the last update from this page said": "что вывело последнее обновление с этой страницы",
   "whose skills are shown, nightly review on the map": "чьи навыки показывать, ночной разбор на карте",
-  "{p}: no price": "{p}: нет цены"
+  "{p}: no price": "{p}: нет цены",
+  "this list has been changed in the file while the page was open. Open the page again and repeat the change.": "этот список изменили в файле, пока страница была открыта. Открой страницу заново и повтори правку."
 }

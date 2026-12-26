@@ -1664,5 +1664,6 @@
   "watchdog tiles, categories, names": "监控卡片、分类、名称",
   "what the last update from this page said": "本页上次更新的输出",
   "whose skills are shown, nightly review on the map": "显示哪些技能、地图上的夜间检查",
-  "{p}: no price": "{p}：没有价格"
+  "{p}: no price": "{p}：没有价格",
+  "this list has been changed in the file while the page was open. Open the page again and repeat the change.": "页面打开期间，文件中的这个列表已被修改。请重新打开页面后再改一次。"
 }

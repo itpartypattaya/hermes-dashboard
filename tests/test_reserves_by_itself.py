@@ -99,6 +99,47 @@ class AFreeKey(Case):
         self.assertEqual(self.total(), "≈$0.25", "a longer name is another model")
 
 
+    def test_a_free_key_says_nothing_about_the_other_models(self):
+        """The key of one model is free; what the same provider answers with another one is money."""
+        other = "- provider: gemini\n  model: gemini-2.5-flash\n"
+        for head in ("model:\n  default: gemini-2.5-flash\n  provider: gemini\n",
+                     "model:\n  default: gpt-5.6-terra\n  provider: openai-codex\nfallback_providers:\n" + other,
+                     "model:\n  default: gpt-5.6-terra\n  provider: openai-codex\n"):
+            with self.subTest(head):
+                (self.home / "state.db").unlink(missing_ok=True)
+                self.yaml(head)
+                self.tables()
+                self.answer("gemini", "gemini-2.5-flash", 0.2, calls=3)
+                self.answer("gemini", "gemini-3.1-pro", 0.5, calls=2, source="cli")
+                self.prices(FREE)
+                self.assertEqual(self.total(), "≈$0.50")
+                self.assertRegex(self.models, r"gemini-3\.1-pro Gemini ≈\$0\.50 2 ")
+
+    def test_a_tariff_is_not_charged_for_the_free_key(self):
+        """Hermes knows no price for either model: the tariff is about the one that costs money."""
+        for head in ("model:\n  default: gemini-9-pro\n  provider: gemini\n",
+                     "model:\n  default: gpt-5.6-terra\n  provider: openai-codex\nfallback_providers:\n- provider: gemini\n  model: gemini-9-pro\n"):
+            with self.subTest(head):
+                (self.home / "state.db").unlink(missing_ok=True)
+                self.yaml(head)
+                self.tables()
+                sid = self.answer("gemini", "gemini-9-pro", None, i=1_000_000, o=0)
+                self.answer("gemini", "gemini-2.5-flash", None, i=5_000_000, o=0, task="title", session=sid)
+                self.prices(FREE, {"id": "gemini", "in_per_m": 2})
+                self.assertEqual(self.total(), "≈$2.00")
+
+    def test_the_banner_knows_that_the_key_is_free(self):
+        self.yaml("model:\n  default: gpt-5.6-terra\n  provider: openai-codex\n")
+        self.tables()
+        self.answer("gemini", "gemini-2.5-flash", 0.2)
+        self.prices(FREE, paid=[{"id": "gemini", "label": "Gemini"}])
+        self.assertEqual(self.total(), "≈$0.00")
+        self.assertNotIn("paid model", text(gen_banner.build()))
+        self.prices(FREE, paid=[{"id": "xai", "label": "Grok"}])
+        self.cost()
+        self.assertRegex(self.models, r"gemini-2\.5-flash Gemini free 1 ", "a list that does not name it, and the word that it is free")
+
+
 class EveryStepOfTheChain(Case):
     """config.yaml has four entries, so there are four reserves, also when two of them are at one provider."""
 
@@ -129,6 +170,9 @@ class EveryStepOfTheChain(Case):
         self.tables()
         with mock.patch.object(gen_banner, "primary_credential_problem", return_value=("cooldown", "")):
             self.assertIn("Meanwhile the reserve model answers (Gemini gemini-9).", text(gen_banner.build()))
+            card = self.steps()
+        self.assertEqual(card.count("next in line"), 1)
+        self.assertRegex(card, r"Gemini gemini-9 takes over when the previous model fails · next in line")
 
 
 class TheRealBill(Case):
@@ -162,6 +206,11 @@ class TheRealBill(Case):
         (self.home / "cache" / "cost_export.csv").unlink()
         with mock.patch.dict(os.environ, {"ANTHROPIC_ADMIN_KEY": "made-up"}):
             self.assertEqual(self.started(), 1)
+        export = self.home / "elsewhere.csv"
+        with mock.patch.dict(os.environ, {"HERMES_DASHBOARD_ANTHROPIC_COST_CSV": str(export)}):
+            self.assertEqual(self.started(), 0, "named, but not there")
+            export.write_text("usage_date_utc,cost_usd\n2026-01-01,1\n", encoding="utf-8")
+            self.assertEqual(self.started(), 1, "an export kept elsewhere")
         self.yaml("model:\n  default: gpt-5.6-terra\n  provider: openai-codex\n")
         with mock.patch.dict(os.environ, {"ANTHROPIC_ADMIN_KEY": "made-up"}):
             self.assertEqual(self.started(), 0, "the agent does not use this provider")
@@ -174,6 +223,8 @@ class TheRealBill(Case):
         self.answer("anthropic", "claude-sonnet-5", 2.0)
         self.bill()
         self.assertEqual(self.total(), "≈$5.00")
+        self.use({"providers": {"primary": {"cost_cache": "cache/anthropic_cost.json"}}})
+        self.assertEqual(self.total(), "≈$5.00", "also where the file is named by hand")
 
     def test_a_list_of_ones_own_still_wins(self):
         self.yaml(CHAIN)
