@@ -1769,5 +1769,15 @@
   "paid fallback {u}, only when the primary was down": "احتياطي مدفوع {u}، فقط عندما تعطّل النموذج الأساسي",
   "the main model outside of it {u}": "النموذج الأساسي خارج الاشتراك {u}",
   "the subscription {u}": "الاشتراك {u}",
-  "This period could not be counted; the log of the build says why.": "تعذّر حساب هذه الفترة؛ والسبب في سجل الإنشاء."
+  "This period could not be counted; the log of the build says why.": "تعذّر حساب هذه الفترة؛ والسبب في سجل الإنشاء.",
+  "The year by day": "السنة يومًا بيوم",
+  "requests the model answered": "الطلبات التي أجاب عنها النموذج",
+  "Days with work": "أيام فيها عمل",
+  "Busiest day": "أكثر الأيام انشغالًا",
+  "By month": "حسب الشهر",
+  "Month": "الشهر",
+  "{n} of {m}": "{n} من {m}",
+  "The first request here is of {d}.": "أول طلب هنا بتاريخ {d}.",
+  "Chats deleted in Hermes before {d} are not counted.": "المحادثات المحذوفة في Hermes قبل {d} غير محتسبة.",
+  "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "كل خطوة للوكيل باستخدام أداة هي طلب، بما في ذلك المهام المجدولة وعمل الوكلاء الفرعيين. ما اكتفى الوكيل بقراءته في المجموعات لا يُحتسب، ولا الطلبات المساعِدة."
 }
