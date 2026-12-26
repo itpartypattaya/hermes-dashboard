@@ -23,7 +23,7 @@ from . import (embedded, gen_advice, gen_approvals, gen_attention, gen_banner, g
                gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, gen_year, history, periods, provider_status, quota_history, render, sysinfo,
                usage_history)
 from .common import (active, atomic_write, bills, deliberate_paid, esc, fallback, fill_zone, fmt_tok, home, lost_zone,
-                     primary, primary_id, read_text_safe, recorded_id, scalar, sessions_from, usage_from, yaml_get)
+                     read_text_safe, recorded_id, scalar, sessions_from, usage_from, yaml_get)
 from .gen_banner import chain_card, fallback_words
 from .gen_memory import (MEMORY_UNKNOWN, facts_tile, facts_total, holo_store, _memory_dict, facts_caption, memory_facts, pct_txt, s,  # noqa: F401
                          view_memory)
@@ -137,7 +137,7 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
     pulse = "pip on" if host["gwcls"] == "ok" else "pip"
     load = load_class(host["load"], host["cores"])
     return (
-        f'<section class="view on" id="v-over">'
+        '<section class="view on" id="v-over">'
         + top + host["attention"]
         + '<div class="kpis prime" id="tiles">'
         f'<div class="kpi {host["gwcls"]}"><div class="l"><span class="{pulse}" style="background:{dot}"></span>Gateway</div><div class="v">{esc(host["gwt"])}</div><div class="x">{_("uptime")} {esc(host["up"])}</div></div>'
@@ -400,6 +400,8 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             if chtml:
                 _atomic_write(ctarget, punctuate(chtml))
                 written.append(ctarget)
+    if cfg.data and only_lang and written:
+        embedded.forget_other_languages(cfg, only_lang, out_dir)
     return written
 
 

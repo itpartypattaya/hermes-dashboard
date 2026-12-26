@@ -480,7 +480,7 @@ def paid_card(p: dict, a: dict, side: int, answers: dict, forced: dict, days: in
     stale_note = ""
     if cost and "usd_30d" in cost and not bill:
         stale_note = (
-            f'<div class="cfempty" style="margin:10px 0">'
+            '<div class="cfempty" style="margin:10px 0">'
             + esc(_("A billing export exists but ends on {d} ({n} days ago) and is not used in the numbers. A fresh export replaces the estimate with real $.").format(
                 d=cost.get("data_through"), n=cost_age_days(cost)))
             + '</div>')
@@ -633,7 +633,7 @@ def without_price() -> list[dict] | None:
     db = connect_ro()
     if db is None:
         return None
-    cfg, prim, found = current(), primary(), {}
+    prim, found = primary(), {}
     told = {e["id"] for e in reserves()[0] if has_tariff(e)}
     if prim["billing"] in ("subscription", "free", "local") or has_tariff({"in_per_m": prim["ref_in_per_m"], "out_per_m": prim["ref_out_per_m"]}):
         told.add(prim["id"])
@@ -849,7 +849,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
         + f'<div class="cxpanel"><div class="cxpt">{esc(_("Efficiency"))} · {esc(period)}</div>'
         + eff_bar(_("Context cache"), cache_hit, _("{t} read from cache — context is not recomputed").format(t=fmt_tok(cx["cache"])), "var(--ok)")
         + eff_bar(_("Reasoning to output"), reason_share, _("{t} reasoning tokens before answers").format(t=fmt_tok(cx["reason"])), "var(--avail)")
-        + '<div class="umrow" style="grid-template-columns:repeat(3,1fr);margin-top:13px">'
+        + '<div class="umrow three">'
         + f'<div class="um"><div class="uml">{esc(_("Processed"))}</div><div class="umv">{fmt_tok(total_proc)}</div></div>'
         + f'<div class="um"><div class="uml">{esc(_("Avg tokens/session"))}</div><div class="umv">{fmt_tok(avg_tok)}</div></div>'
         + f'<div class="um"><div class="uml">{esc(_("Avg requests/session"))}</div><div class="umv">{avg_calls:.0f}</div></div>'
@@ -857,7 +857,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
         + f'<div class="cxpanel"><div class="cxpt">{esc(_("Session sources"))} · {esc(period)}</div>' + src_bars
         + f'<div class="algo" style="margin-top:12px;border-top:0;padding-top:0">{esc(_("Where the work comes from: chats, autonomous cron, CLI and subagents."))}</div></div>'
         + '</div>'
-        + f'<div class="algo" style="margin-top:16px">'
+        + '<div class="algo" style="margin-top:16px">'
         + esc(_("In this period: {i} input · {o} output · {r} reasoning · {c} requests · {t} tool calls. Processed ≈{p} tokens ({h}% from cache).").format(
             i=fmt_tok(cx["in_tok"]), o=fmt_tok(cx["out_tok"]), r=fmt_tok(cx["reason"]), c=num(cx["calls"]),
             t=num(cx["tools"]), p=fmt_tok(total_proc), h=f"{cache_hit:.0f}"))
@@ -947,7 +947,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
         + simple_bar(_("Web · search + extract"), web, amax, "var(--ok)")
         + simple_bar(_("TTS · voice"), tts, amax, "var(--part)")
         + simple_bar(_("Images"), img, amax, "var(--no)")
-        + f'<div class="algo" style="margin-top:12px">'
+        + '<div class="algo" style="margin-top:12px">'
         + esc(_("Calls {over} from state.db; STT — from agent.log, whatever the period: as far back as the log goes ({s}). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (stt.provider, tts.provider in config.yaml), not the model that decides.").format(
             over=over, s=stt_since or _("start unknown"), b=vis_bill))
         + '</div></div>'
@@ -995,7 +995,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
                    (_("Covered by subscription"), covered), (_("Paid share"), f"{paid_share:.0f}%")]
                   + ([(_("Other models"), tile(other_usd, other_blank))] if other_usd or other_blank else [])
                   + ([(_("Other subscriptions"), monthly(plans_usd, fixed["plans"]))] if plans_usd else []))
-        + f'<div class="algo" style="margin-top:14px">'
+        + '<div class="algo" style="margin-top:14px">'
         + esc(total_words)
         + '</div></div>'
     )

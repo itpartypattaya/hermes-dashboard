@@ -254,6 +254,8 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .sec-h h2{font-family:var(--f-num);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
   color:var(--ink3);margin:0;font-weight:500}
 .sec-h .ln{flex:1;height:1px;background:var(--edge)}
+.sec-h h2,.kpi .l,.uml{text-wrap:balance}
+@media(max-width:640px){.sec-h{flex-wrap:wrap;gap:4px 11px}.sec-h .note{flex-basis:100%}.chip{display:inline-block}}
 .sec-h .note{margin:0;padding:0;border:0;font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:400;letter-spacing:.02em}
 
 .blk{margin-top:16px;position:relative;border-radius:var(--radius);overflow:hidden;
@@ -284,7 +286,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .kpi .v{position:relative;z-index:2;font-family:var(--f-dis);font-size:22px;font-weight:700;letter-spacing:-.055em;
   margin-top:9px;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
 .kpi .v small{font-size:11px;font-weight:300;color:var(--ink3);letter-spacing:0}
-.kpi .x{position:relative;z-index:2;font-size:11px;color:var(--ink3);margin-top:5px}
+.kpi .x{text-wrap:pretty;position:relative;z-index:2;font-size:11px;color:var(--ink3);margin-top:5px}
 .kpis.prime .kpi{padding:17px 18px}
 .kpis.prime .kpi .v{font-size:28px;margin-top:10px}
 .kpis.sub .kpi{padding:11px 13px;border-radius:var(--radius-s)}
@@ -316,6 +318,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
    ============================================================ */
 .grid{display:grid;gap:15px}
 .g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.sec>.card+.card{margin-top:15px}
 .g3{grid-template-columns:repeat(auto-fit,minmax(265px,1fr))}
 .card{position:relative;overflow:hidden;border-radius:var(--radius);padding:16px 18px;
   background:linear-gradient(163deg,var(--tile2),var(--tile));border:1px solid var(--edge);
@@ -399,24 +402,27 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .ubt{height:7px;background:var(--edge3);border-radius:4px;overflow:hidden}
 .ubf{display:block;height:100%;border-radius:4px;transition:width .7s cubic-bezier(.2,.85,.25,1)}
 .ubp{font-family:var(--f-num);font-size:11px;color:var(--ink3);margin-top:6px}
-.umrow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:15px;position:relative;z-index:2}
+.umrow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:15px;position:relative;z-index:2}
 .um{background:var(--tile2);border:1px solid var(--edge2);border-radius:var(--radius-s);padding:9px 11px}
-.uml{font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:500;text-transform:uppercase;
+.uml{overflow-wrap:anywhere;font-family:var(--f-num);font-size:11px;color:var(--ink3);font-weight:500;text-transform:uppercase;
   letter-spacing:.03em;line-height:1.3}
 .umv{font-family:var(--f-dis);font-size:16px;font-weight:700;margin-top:6px;letter-spacing:-.05em;color:var(--ink);
   font-variant-numeric:tabular-nums}
-@media(max-width:640px){.umrow{grid-template-columns:repeat(2,1fr)}.uhead{flex-wrap:wrap}}
+.umrow.three{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:13px}
+@media(max-width:640px){.umrow,.umrow.three{grid-template-columns:repeat(2,minmax(0,1fr))}.uhead{flex-wrap:wrap}.uhead .pill{white-space:normal}}
 /* two cards in a row and a narrow window: four cells would cut a word like "subscription" */
-@media(min-width:860px) and (max-width:1023px),(min-width:1100px) and (max-width:1280px){
-  .card:not(.full) .umrow{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:641px) and (max-width:1023px),(min-width:1100px) and (max-width:1280px){
+  .card:not(.full) .umrow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* German has one word of seventeen letters for a model that is paid for */
+@media(min-width:1100px) and (max-width:1560px){.card:not(.full):lang(de) .umrow{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .bigusd{font-family:var(--f-dis);font-size:32px;font-weight:700;letter-spacing:-.055em;color:var(--amber);
   line-height:1.05;margin:2px 0 4px;position:relative;z-index:2;font-variant-numeric:tabular-nums}
-.bigusd span{display:block;font-family:var(--f-num);font-size:11px;font-weight:400;color:var(--ink3);
+.bigusd span{line-height:1.4;display:block;font-family:var(--f-num);font-size:11px;font-weight:400;color:var(--ink3);
   letter-spacing:.02em;margin-top:6px}
 .bignum{font-family:var(--f-dis);font-size:32px;font-weight:700;letter-spacing:-.055em;color:var(--lime);
   line-height:1.05;margin:2px 0 4px;position:relative;z-index:2;font-variant-numeric:tabular-nums}
-.bignum span{display:block;font-family:var(--f-num);font-size:11px;font-weight:400;color:var(--ink3);
+.bignum span{line-height:1.4;display:block;font-family:var(--f-num);font-size:11px;font-weight:400;color:var(--ink3);
   letter-spacing:.02em;margin-top:6px}
 
 /* gauge inside a table row */
@@ -593,9 +599,9 @@ td .sm{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top
 @media(max-width:640px){.jtab{font-size:11px}.jtab td,.jtab th{padding:6px 7px}}
 
 /* wide Codex card — inner panels */
-.cxsplit{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:16px;border-top:1px dashed var(--edge);
+.cxsplit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px;margin-top:16px;border-top:1px dashed var(--edge);
   padding-top:16px;position:relative;z-index:2}
-@media(max-width:720px){.cxsplit{grid-template-columns:1fr;gap:16px}}
+@media(max-width:720px){.cxsplit{grid-template-columns:minmax(0,1fr);gap:16px}}
 .cxpt{font-family:var(--f-num);font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink3);
   font-weight:500;margin-bottom:12px}
 .cxpanel .ubar{margin-bottom:14px}
@@ -672,10 +678,11 @@ td .sm{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top
 .ccard[data-status=on]::before{background:var(--cyan)}
 .ccard[data-status=off]::before{background:var(--ink3)}
 .ccard[data-status=lack]::before,.ccard[data-status=none]::before{background:var(--red)}
-.ccard .top{display:flex;justify-content:space-between;align-items:flex-start;gap:9px;position:relative;z-index:2}
-.ccard .nm{font-size:14px;font-weight:700;color:var(--ink);letter-spacing:-.02em}
+.ccard .top{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:flex-start;gap:9px;position:relative;z-index:2}
+.ccard .top>div:first-child{flex:1 1 9em;min-width:0}
+.ccard .nm{text-wrap:balance;font-size:14px;font-weight:700;color:var(--ink);letter-spacing:-.02em}
 .ccard .sv{font-family:var(--f-num);font-size:11px;color:var(--ink3);letter-spacing:.02em;text-transform:uppercase;margin-top:3px}
-.ccard .ds{font-size:12px;color:var(--ink3);margin-top:9px;line-height:1.55;position:relative;z-index:2}
+.ccard .ds{text-wrap:pretty;font-size:12px;color:var(--ink3);margin-top:9px;line-height:1.55;position:relative;z-index:2}
 .ccard .how{font-size:11px;color:var(--ink3);background:var(--pill-hi);border:1px solid var(--edge2);
   border-radius:8px;padding:8px 10px;margin-top:10px;line-height:1.5;position:relative;z-index:2}
 .ccard .how b{color:var(--ink2)}
@@ -727,7 +734,7 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
   .cgrid{grid-template-columns:repeat(2,1fr)}
   .vh h1{font-size:34px}
   .hero h1{font-size:44px}
-  .segs button{flex-direction:row;justify-content:center;gap:8px;font-size:11.5px;letter-spacing:0;padding:12px 12px}
+  .segs :is(button,a){flex-direction:row;justify-content:center;gap:8px;font-size:11.5px;letter-spacing:0;padding:12px 12px}
 }
 @media(min-width:1024px){
   body.hasrail{padding-inline-start:236px}
@@ -917,7 +924,7 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
 .langsw a:hover{color:var(--ink)}
 /* in the header of a phone a button is as wide as its word: 中文 must not break into two lines */
 @media(max-width:1023px){.rail .langsw{margin:0 2px}.rail .langsw a{flex:0 0 auto;padding:7px 8px;white-space:nowrap}}
-.langsw a[href*=".ar."]{letter-spacing:0}      /* the letters of an Arabic word are joined */
+.langsw a[href*=".ar."]{letter-spacing:0;font-family:"Segoe UI","SF Arabic","Geeza Pro","Noto Sans Arabic","DejaVu Sans",sans-serif}      /* the letters of an Arabic word are joined */
 /* five languages and more: whole words in several lines; in the header of a phone one line that scrolls, the chosen one first */
 @media(min-width:1024px){.langsw:has(a:nth-child(5)){flex-wrap:wrap}.langsw:has(a:nth-child(5)) a{flex:1 0 auto;padding:6px 8px;white-space:nowrap}}
 @media(max-width:1023px){.rail:has(.langsw a:nth-child(5)) .brandbox{flex:0 0 auto;max-width:60%}
@@ -1068,7 +1075,11 @@ details summary{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;tex
 :is(:lang(zh),:lang(ja),:lang(ar)) body *{letter-spacing:0!important}
 :is(:lang(zh),:lang(ja),:lang(ar)) .dg :is(.kd,.ms,.lb,.lbc,.lba,.lbd){font-size:11px}
 /* these scripts break a line after any character, and a narrow table made a column one character wide of a name */
-:is(:lang(ja),:lang(zh-Hant)) td:first-child{min-width:8em}
+:is(:lang(ja),:lang(zh)) td:first-child{min-width:9em}
+@media(max-width:640px){.tw td:first-child{min-width:8em}
+  :is(:lang(ja),:lang(zh)) .dg svg{min-width:820px}}      /* it scrolls; made smaller, the strokes of a character run together */
+:root:lang(ja){line-break:strict}
+:lang(ja) :is(h1,h2,h3,.uml,.kpi .l,.kpi .x,td:first-child){word-break:auto-phrase}
 :root:lang(zh-Hant){--f-cjk:"PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans CJK TC","Noto Sans TC"}
 :root:lang(ja){--f-cjk:"Hiragino Sans","Yu Gothic UI","Meiryo","Noto Sans CJK JP","Noto Sans JP"}
 :root:lang(ar){--f-cjk:"SF Arabic","Geeza Pro","Segoe UI","Noto Sans Arabic","Noto Naskh Arabic","DejaVu Sans"}
@@ -1083,6 +1094,8 @@ details summary{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;tex
 [dir=rtl] .st-switch input:checked::after{transform:translateX(-18px)}
 [dir=rtl] pre{text-align:left}
 [dir=rtl] .dg svg{direction:ltr}
+[dir=rtl] .dg{direction:ltr}      /* on a phone it scrolls, and the names of the rows are at its left end */
+[dir=rtl] .own li{unicode-bidi:plaintext;text-align:right}      /* rules of the owner, in the language of the owner */
 [dir=rtl] .dg text{unicode-bidi:plaintext}
 [dir=rtl] .cfhead td{padding:15px 18px 9px 13px}
 

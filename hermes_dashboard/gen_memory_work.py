@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .common import connect_ro, duration, esc, fmt_age, home, metrics, num, parse_ts, read_json, read_text_safe, tz, yaml_get
+from .common import connect_ro, duration, esc, fmt_age, home, metrics, num, parse_ts, read_json, read_text_safe, tz
 from .config import current
 from .gen_cron import job_problems, read_jobs
 from .gen_cron_history import never_ran, read_ledger, when
@@ -392,7 +392,7 @@ def _card(ident: str, head: str, pill: str, body: str) -> str:
 
 
 def _strip(title: str, days: list, note: str) -> str:
-    return (f'<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:12px"><span class="ubp" style="margin:0;min-width:150px">{esc(title)}</span>'
+    return (f'<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:12px"><span class="ubp" style="margin:0;min-width:170px">{esc(title)}</span>'
             f'{day_strip(days, title + ": " + note)}<span class="ubp" style="margin:0">{esc(note)}</span></div>')
 
 

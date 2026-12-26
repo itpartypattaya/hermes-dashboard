@@ -236,6 +236,10 @@ def rail(cfg: Config, lang: str, active_view: str, gw_dot: str, gw_txt: str, syn
     )
 
 
+# seven tabs on a phone leave a word about fifty pixels: these two may be divided there
+LONG_TABS = {"Automatisierung": "Automati&shy;sierung", "Einstellungen": "Einstel&shy;lungen"}
+
+
 def bottom_tabs(cfg: Config, lang: str, active_view: str, current_page: str = "index",
                 link_prefix: str = "") -> str:
     if cfg.data:
@@ -253,6 +257,8 @@ def bottom_tabs(cfg: Config, lang: str, active_view: str, current_page: str = "i
         tabs += f'<a{cls} href="{conn}">{ICONS["map"]}{esc(_("Map"))}</a>'
     if current_page == "settings":
         tabs += f'<a class="on" href="./">{ICONS["set"]}{esc(_("Settings"))}</a>'
+    for word, parts in LONG_TABS.items():
+        tabs = tabs.replace(f">{word}</", f">{parts}</")
     return f'<nav class="segs">{tabs}</nav>'
 
 

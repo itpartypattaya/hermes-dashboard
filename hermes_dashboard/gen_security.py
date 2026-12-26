@@ -133,13 +133,13 @@ def build() -> str:
             lis += f"<li>{_('Tirith command scanner')}: <b>{esc(state)}</b> · {esc(fo_note)}</li>"
         pill = (f'<span class="pill p-ok">{_("updated")} {esc(file_git_date(shield))}</span>' if shield else "")
         cards += (f'<div class="card"><div class="uhead"><h3>{_("Shield — rules of the agent")}</h3>{pill}</div>'
-                  f'<ul>{lis}</ul></div>')
+                  f'<ul class="own">{lis}</ul></div>')
     evals = str(cfg.get("security.evals_path", "") or "")
     ebul = cfg.list_text(cfg.get("security.evals_bullets", {}), lang())
     if evals:
         n = evals_count(evals)
         cards += (f'<div class="card"><div class="uhead"><h3>{_("Prompt-injection evals")}</h3>'
-                  f'<span class="pill p-avail">{n} {_("scenarios")}</span></div><ul>'
+                  f'<span class="pill p-avail">{n} {_("scenarios")}</span></div><ul class="own">'
                   + "".join(f"<li>{b}</li>" for b in ebul) + '</ul></div>')
 
     if not tiles and not cards:

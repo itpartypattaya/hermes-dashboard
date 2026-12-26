@@ -32,13 +32,13 @@ class Style(NamedTuple):
     day: str = "%d.%m"
     date: str = "%d.%m.%Y"
     decimal: str = "."
-    thousands: str = " "
+    thousands: str = "\u00a0"      # a number is not broken between two lines
     week: int = 0           # the day it begins with, 0 is Monday
 
 
 STYLES = {
     "en": Style(week=6),
-    "zh": Style("%m-%d", "%Y-%m-%d"),
+    "zh": Style("%m-%d", "%Y-%m-%d", ".", ","),
     "zh-hant": Style("%m/%d", "%Y/%m/%d", ".", ",", 6),
     "ja": Style("%m/%d", "%Y/%m/%d", ".", ",", 6),
     "ar": Style("%d/%m", "%d/%m/%Y", ".", ",", 5),
@@ -209,8 +209,12 @@ _WORD = rf"[^\s{_ARABIC}()\[\]«»“”\"·|←→—\u2066-\u2069]+"
 # a word in brackets inside a list belongs to it: Signal, iMessage (Photon), IRC
 _FIGURE = r"[$€≈−+-]*\d[\d.,:/]*%?"
 # figures and a colon are a run of their own: in "since 18/03: 3 of 10" the date is read first, and held together with the 3 it came second
-_RUN = re.compile(rf"{_FIGURE}(?: {_FIGURE})*:(?=\s)|{_WORD}(?:(?: \({_WORD}(?: {_WORD})*\),?)? {_WORD})*")
-_PLAIN = re.compile(r"\d[\d.,:/]*%?")       # reads the same without help
+# a name with a word in brackets after it: Gemini (paid). A lone figure takes none: the brackets after it belong to the sentence
+_NAMED = rf"(?:{_WORD} )*?(?=[^\s{_ARABIC}]*[A-Za-z]){_WORD} \({_WORD}(?: {_WORD})*\)(?!,? {_WORD})"
+_RUN = re.compile(rf"{_FIGURE}(?: {_FIGURE})*:(?=\s)|{_NAMED}|{_WORD}(?:(?: \({_WORD}(?: {_WORD})*\),?)? {_WORD})*")
+_PLAIN = re.compile(r"\d[\d.,:/]*")       # reads the same without help; a "%" after it does not, once an Arabic letter came before
+_LEADING = re.compile(r"\s*(?:[·—←→]\s+)*")      # what stands between this and the words before it
+_STEP = re.compile(r"(\s+[←→]\s+)")      # a chain runs the way of the page, each of its names its own way
 
 
 def _arabic(html: str) -> str:
@@ -230,7 +234,10 @@ def _arabic(html: str) -> str:
         if re.search(f"[{_ARABIC}]| · ", text):
             text = _RUN.sub(isolate, text)
         else:       # words of the owner: the full stop at the end is theirs too
-            text = re.sub(r"\S(?:.*\S)?", lambda m: m[0] if _PLAIN.fullmatch(m[0]) or not re.search(r"\w", m[0]) else f"\u2066{m[0]}\u2069", text, count=1, flags=re.S)
+            def hold(m: re.Match) -> str:
+                return m[0] if _PLAIN.fullmatch(m[0]) or not re.search(r"\w", m[0]) else f"\u2066{m[0]}\u2069"
+            lead = _LEADING.match(text)[0]
+            text = lead + "".join(re.sub(r"[^\s←→](?:.*\S)?", hold, one, count=1, flags=re.S) for one in _STEP.split(text[len(lead):]))
         for latin, arabic in (",،", ";؛", "?؟"):
             text = re.sub(rf"(?:(?<=[{_ARABIC}])|^){re.escape(latin)}(?=\s|$)|{re.escape(latin)}(?=\s+[{_ARABIC}])", arabic, text)
         return html_lib.escape(text, quote=False).replace('"', "&quot;")
