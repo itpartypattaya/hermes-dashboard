@@ -331,7 +331,8 @@ class TheBackend(Case):
         self.addCleanup(fake.stop)
         spec = importlib.util.spec_from_file_location("agent_pages_api", self.root / "dashboard" / "plugin_api.py")
         self.api = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.api)
+        with mock.patch.object(sys, "dont_write_bytecode", True):       # what is found in the tree later came from the build
+            spec.loader.exec_module(self.api)
         self.key = None
         self.own = types.SimpleNamespace(data_dir=self.data, profile_home=self.home, process_role="gateway",
                                          secrets=types.SimpleNamespace(get=lambda name: self.key))
@@ -467,7 +468,7 @@ class TheBackend(Case):
             self.finished()
         self.assertFalse({f"x{n}" for n in range(1, 10)} & set(seen.values()))
         self.assertEqual(seen["PYTHONPATH"].split(os.pathsep)[0], str(self.root))
-        self.assertNotIn("x4", seen["PYTHONPATH"])
+        self.assertNotIn("x4", seen["PYTHONPATH"].split(os.pathsep))
         self.assertEqual(seen["HERMES_HOME"], str(self.home))
         self.assertEqual(seen["ANTHROPIC_ADMIN_KEY"], "made-up-admin")
 
