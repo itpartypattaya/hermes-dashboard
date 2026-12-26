@@ -1,5 +1,5 @@
 name: hermes-agent-dashboard
-version: "0.17.1"
+version: "0.18.0"
 description: Read-only pages about the agent - what it costs, what is left of the quota, what it remembers, what failed and what to change.
 author: itpartypattaya
 license: MIT

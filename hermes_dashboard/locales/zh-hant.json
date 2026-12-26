@@ -1769,5 +1769,15 @@
   "paid fallback {u}, only when the primary was down": "付費備用模型 {u}（僅在主要模型無法使用時）",
   "the main model outside of it {u}": "訂閱以外的主要模型 {u}",
   "the subscription {u}": "訂閱 {u}",
-  "This period could not be counted; the log of the build says why.": "無法統計這段期間；原因請見產生頁面的記錄檔。"
+  "This period could not be counted; the log of the build says why.": "無法統計這段期間；原因請見產生頁面的記錄檔。",
+  "The year by day": "全年每日活動",
+  "requests the model answered": "模型已回應的請求",
+  "Days with work": "有工作的天數",
+  "Busiest day": "最忙的一天",
+  "By month": "按月",
+  "Month": "月份",
+  "{n} of {m}": "{n} / {m}",
+  "The first request here is of {d}.": "這裡最早的請求是 {d}。",
+  "Chats deleted in Hermes before {d} are not counted.": "{d} 之前在 Hermes 中刪除的聊天不計入。",
+  "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "代理每次使用工具的步驟都算一次請求，cron 工作和子代理的也算。代理在群組中只是讀到的內容不計入，輔助請求也不計入。"
 }

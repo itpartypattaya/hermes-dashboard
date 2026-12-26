@@ -1802,5 +1802,15 @@
   "paid fallback {u}, only when the primary was down": "付费回退 {u}，仅在主模型不可用时产生",
   "the main model outside of it {u}": "订阅之外的主模型 {u}",
   "the subscription {u}": "订阅 {u}",
-  "This period could not be counted; the log of the build says why.": "这个时段无法统计；原因见构建日志。"
+  "This period could not be counted; the log of the build says why.": "这个时段无法统计；原因见构建日志。",
+  "The year by day": "全年每日活动",
+  "requests the model answered": "模型已回应的请求",
+  "Days with work": "有工作的天数",
+  "Busiest day": "最忙的一天",
+  "By month": "按月",
+  "Month": "月份",
+  "{n} of {m}": "{n} / {m}",
+  "The first request here is of {d}.": "这里最早的请求是 {d}。",
+  "Chats deleted in Hermes before {d} are not counted.": "{d} 之前在 Hermes 中删除的聊天不计入。",
+  "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "智能体每次使用工具的步骤都算一次请求，定时任务和子智能体的也算。智能体在群组中只是读到的内容不计入，辅助请求也不计入。"
 }

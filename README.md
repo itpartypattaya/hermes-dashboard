@@ -49,6 +49,7 @@ Hermes Desktop shows the page only after its own part is there and on:
   with an agent of this device chosen. Then turn **Dashboard** on there.
 - **The agent runs on another machine.** The commands put nothing on this computer: install the plugin from the market
   of the app as well, leave it installed here, and update both together. The page is drawn by this computer, the numbers come from the agent.
+  After an update from the terminal, restart the service the app talks to (`hermes dashboard`): it keeps the code it was started with.
 
 The sections are tabs under the title. The language and the light or dark theme are those of Hermes: **Settings → Appearance**.
 All nine languages of Hermes are there: English, 简体中文, 繁體中文, 日本語, العربية, Русский, Français, Deutsch, Español; a language

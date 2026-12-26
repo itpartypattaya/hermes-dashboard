@@ -1769,5 +1769,15 @@
   "paid fallback {u}, only when the primary was down": "secours payant {u}, seulement quand le modèle principal était en panne",
   "the main model outside of it {u}": "le modèle principal hors abonnement {u}",
   "the subscription {u}": "l’abonnement {u}",
-  "This period could not be counted; the log of the build says why.": "Cette période n’a pas pu être calculée ; le journal de génération en donne la raison."
+  "This period could not be counted; the log of the build says why.": "Cette période n’a pas pu être calculée ; le journal de génération en donne la raison.",
+  "The year by day": "L’année jour par jour",
+  "requests the model answered": "requêtes auxquelles le modèle a répondu",
+  "Days with work": "Jours avec du travail",
+  "Busiest day": "Jour le plus chargé",
+  "By month": "Par mois",
+  "Month": "Mois",
+  "{n} of {m}": "{n} sur {m}",
+  "The first request here is of {d}.": "La première requête ici date du {d}.",
+  "Chats deleted in Hermes before {d} are not counted.": "Les chats supprimés dans Hermes avant le {d} ne sont pas comptés.",
+  "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "Chaque étape de l’agent avec un outil est une requête, y compris dans les tâches planifiées et chez les sous-agents. Ce que l’agent a seulement lu dans les groupes n’est pas compté, les requêtes auxiliaires non plus."
 }
