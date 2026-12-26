@@ -66,7 +66,8 @@ def record() -> None:
             _answers(db)
             db.execute("COMMIT")
         except sqlite3.Error as e:
-            db.execute("ROLLBACK")
+            if db.in_transaction:       # another build may hold the file, and then nothing has begun
+                db.execute("ROLLBACK")
             print(f"[usage-history] the days of the answers are not kept: {type(e).__name__}: {e}", file=sys.stderr)
         for name in bills():        # one that cannot be read must not take the conversations along
             try:

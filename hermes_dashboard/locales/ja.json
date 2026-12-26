@@ -1776,7 +1776,7 @@
   "Busiest day": "最も忙しかった日",
   "By month": "月別",
   "Month": "月",
-  "{n} of {m}": "{m} 日中 {n} 日",
+  "{n} of {m}": "{n} / {m}",
   "The first request here is of {d}.": "ここでの最初のリクエストは {d} です。",
   "Chats deleted in Hermes before {d} are not counted.": "{d} より前に Hermes で削除されたチャットは含まれません。",
   "Every step of the agent with a tool is a request, also in scheduled jobs and in the work of subagents. What the agent only read in groups is not counted, and neither are helper requests.": "ツールを使うエージェントの各ステップが 1 件のリクエストです。cron ジョブやサブエージェントの処理も含みます。グループで読んだだけのものと補助的なリクエストは数えません。"

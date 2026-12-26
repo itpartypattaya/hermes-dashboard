@@ -67,6 +67,13 @@ class ADayIsTheDayOfTheAnswer(YearCase):
                 self.record()
                 self.assertEqual(self.days(), {(night - timedelta(days=1)).strftime("%d.%m.%Y"): 1, night.strftime("%d.%m.%Y"): 1})
 
+    def test_the_last_moment_of_a_day_is_that_day(self):
+        """SQLite rounds a time to the next second when it makes a date of it."""
+        midnight = datetime.now(common.tz()).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=3)
+        self.insert("messages", session_id="n", role="assistant", finish_reason="stop", timestamp=midnight.timestamp() - 0.0002)
+        self.record()
+        self.assertEqual(self.days(), {(midnight - timedelta(days=1)).strftime("%d.%m.%Y"): 1})
+
     def test_another_zone_in_the_settings_moves_the_answers_and_adds_none(self):
         self.answer("a", 3)
         self.answer("a", 3.5)
@@ -75,7 +82,12 @@ class ADayIsTheDayOfTheAnswer(YearCase):
         for hours in (0, 12, -11):
             self.use(dict(self.conf, timezone={"offset_hours": hours}))
             self.record()
-            self.assertEqual(sum(self.days().values()), 2, hours)
+            zone = timezone(timedelta(hours=hours))
+            want: dict = {}
+            for d in (3, 3.5):
+                day = datetime.fromtimestamp(self.now - d * DAY, zone).strftime("%d.%m.%Y")
+                want[day] = want.get(day, 0) + 1
+            self.assertEqual(self.days(), want, hours)
 
 
 class OneAnswerIsCountedOnce(YearCase):
@@ -154,7 +166,7 @@ class WhatIsNotKnown(YearCase):
         self.answer("a", 7)
         self.record()
         shades = [m[0] for m in CELL.findall(self.card())]
-        self.assertEqual(shades[-11:], ["a1", "a0", "a0", "a1"] + ["a0"] * 7)
+        self.assertEqual(shades[-11:], ["a4", "a0", "a0", "a4"] + ["a0"] * 7)
         self.assertEqual(set(shades[:-11]), {"no"})
         self.assertGreaterEqual(len(shades), 365)
         page = text(self.card())
@@ -205,6 +217,14 @@ class TheShades(YearCase):
         self.assertEqual((shade[0], shade[1], shade[90]), ("a0", "a1", "a4"))
         self.assertEqual(len(set(order)), 5)
 
+    def test_the_busiest_day_is_the_brightest(self):
+        for days in ((5,), (1, 1, 1, 100), (1, 2, 2, 3)):
+            with self.subTest(days=days):
+                self.sql("DELETE FROM messages")
+                (self.cfg.cache / usage_history.FILE).unlink(missing_ok=True)
+                self.busy(*days)
+                self.assertEqual(self.shade()[max(days)], "a4")
+
     def test_one_huge_day_does_not_make_the_others_pale(self):
         self.busy(20, 30, 40, 50, 60, 70, 80, 900)
         shade = self.shade()
@@ -238,8 +258,21 @@ class NotByColourAlone(YearCase):
         self.assertRegex(page, r"Requests 4 Days with work 2 of 41 ")
         self.assertRegex(page, rf"Busiest day · {self.day(0, '%d.%m')} 3")
         months = re.findall(r"<tr><td>([^<]*)</td><td>(\d+)</td><td>(\d+)</td></tr>", self.card())
-        self.assertEqual(sum(int(n) for _m, n, _d in months), 4)
-        self.assertEqual(sum(int(d) for _m, _n, d in months), 2)
+        ago = datetime.fromtimestamp(self.now - 40 * DAY, common.tz())      # 40 days are always another month
+        self.assertEqual(months, [(datetime.now(common.tz()).strftime("%b %Y"), "3", "1"), (ago.strftime("%b %Y"), "1", "1")])
+
+    def test_every_month_that_begins_in_the_calendar_has_its_name(self):
+        for shift in range(0, 400, 3):
+            end = datetime(2026, 1, 1).date() + timedelta(days=shift)
+            with mock.patch.object(gen_year, "today", return_value=end), mock.patch.object(gen_year, "_counted", return_value=({end: 1}, end)):
+                html = gen_year.card()
+            start = end - timedelta(days=len(CELL.findall(html)) - 1)
+            begun = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+            want = [(i // 7 + 1, d.strftime("%b")) for i, d in enumerate(begun) if d.day == 1 and i // 7 < 52]
+            named = [(int(c), m) for c, m in re.findall(r'<b style="grid-column:(\d+)">([^<]+)</b>', html)]
+            self.assertLessEqual(set(want), set(named), end)
+            columns = [c for c, _m in named]
+            self.assertTrue(all(b - a > 2 for a, b in zip(columns, columns[1:])), (end, named))
 
     def test_the_week_begins_as_in_the_language(self):
         self.answer("a", 1)
@@ -252,6 +285,9 @@ class NotByColourAlone(YearCase):
                 cells = len(CELL.findall(self.card()))
                 today = common.today()
                 self.assertEqual(cells, 52 * 7 + (today.weekday() - first) % 7 + 1)
+                rows = re.search(r'<div class="yrw"[^>]*>(.*?)</div>', self.card())[1].count("<b>")
+                named = [i for i, b in enumerate(re.findall(r"<b>([^<]*)</b>", self.card())[:rows]) if b]
+                self.assertEqual((rows, named), (7, sorted((d - first) % 7 for d in (0, 2, 4))), "Monday, Wednesday and Friday stand by their rows")
                 self.assertEqual(i18n.missing(), set())
 
 
@@ -286,6 +322,31 @@ class ABrokenCountCostsTheCalendarOnly(YearCase):
         self.forget("a")
         self.assertRegex(shown(self.tab(), 0), r"Total ≈\$1\.00 ")
 
+    def test_new_days_are_not_empty_when_the_count_could_not_be_kept(self):
+        self.answer("a", 3)
+        self.record()
+        self.answer("a", 1)
+        with mock.patch.object(usage_history, "_answers", side_effect=sqlite3.OperationalError("database is locked")), contextlib.redirect_stderr(io.StringIO()):
+            self.record()
+        self.assertEqual(self.days(), {self.day(3): 1, self.day(1): 1})
+
+    def test_another_build_that_holds_the_history(self):
+        """It takes the lock between the conversations and the answers: the bills behind them are written all the same."""
+        class Busy(sqlite3.Connection):
+            begun = 0
+
+            def execute(self, sql, *args):
+                Busy.begun += sql == "BEGIN IMMEDIATE"
+                if sql == "BEGIN IMMEDIATE" and Busy.begun == 2:
+                    raise sqlite3.OperationalError("database is locked")
+                return super().execute(sql, *args)
+        connect = sqlite3.connect
+        with mock.patch.object(usage_history.sqlite3, "connect", lambda *a, **k: connect(*a, **{**k, "factory": Busy})), \
+                mock.patch.object(usage_history, "bills", return_value=["bill.json"]), mock.patch.object(usage_history, "_bill") as bill, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.record()
+        self.assertTrue(bill.called)
+
     def test_a_history_of_the_version_before(self):
         self.answer("a", 2)
         self.record()
@@ -296,15 +357,17 @@ class ABrokenCountCostsTheCalendarOnly(YearCase):
         self.record()
         self.assertEqual(self.days(), {self.day(2): 1})
 
+    def columns(self, names: str):
+        self.sql(f"CREATE TABLE fewer AS SELECT {names} FROM messages", "DROP TABLE messages", "ALTER TABLE fewer RENAME TO messages")
+
     def test_a_journal_of_an_old_hermes(self):
         self.answer("a", 2)
         self.answer("a", 1, None)
-        self.sql("ALTER TABLE messages DROP COLUMN reasoning")
+        self.columns("id, session_id, role, tool_name, timestamp, content, tool_calls, finish_reason, display_kind")
         self.record()
         self.assertEqual(self.days(), {self.day(2): 1})
         (self.cfg.cache / usage_history.FILE).unlink()
-        for column in ("finish_reason", "tool_calls", "display_kind"):
-            self.sql(f"ALTER TABLE messages DROP COLUMN {column}")
+        self.columns("id, session_id, role, tool_name, timestamp, content")
         self.record()
         self.assertEqual(self.days(), {self.day(2): 1, self.day(1): 1}, "nothing says which of them the model wrote")
 

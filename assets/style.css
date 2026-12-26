@@ -488,6 +488,7 @@ body.lit .tilebase>.glow,body.lit .tilebase>.rim{opacity:1}
 .yrd{margin-top:14px;font-size:12px;position:relative;z-index:2}
 .yrd summary{cursor:pointer;color:var(--ink2)}
 .yrd table{margin-top:8px;max-width:460px}
+@media print{.yrw,.yrg,.yrm{--c:clamp(6px,(100cqi - 40px - 156px) / 53,18px)}}     /* paper does not scroll */
 
 /* bars (new view) */
 .cols{display:flex;align-items:flex-end;gap:5px;height:74px;position:relative;z-index:2}

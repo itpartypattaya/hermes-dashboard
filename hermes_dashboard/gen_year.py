@@ -23,12 +23,13 @@ def _counted() -> tuple[dict, date] | None:
         if db is None:
             return None
         with contextlib.closing(db):
+            sources, since = [usage_history.answers(db, "main")], None      # also when the history could not be written: the new days are here
             if kept_columns(db, "kept_answers"):
-                source = "SELECT at FROM kept.kept_answers"
+                sources.append("SELECT at FROM kept.kept_answers")
                 since = db.execute("SELECT value FROM kept.kept_meta WHERE key = 'answers since'").fetchone()
-            else:       # the history could not be written: what Hermes has today
-                source, since = usage_history.answers(db, "main"), None
-            days = {date.fromisoformat(d): n for d, n in db.execute(f"SELECT {local_day('at')} d, count(*) FROM ({source}) GROUP BY d")} if source else {}
+            source = " UNION ".join(filter(None, sources))
+            day = local_day("CAST(at AS INTEGER)")          # SQLite rounds the last moment of a day up to the next one
+            days = {date.fromisoformat(d): n for d, n in db.execute(f"SELECT {day} d, count(*) FROM ({source}) GROUP BY d")} if source else {}
         return days, datetime.fromtimestamp(since[0], tz()).date() if since else today()
     return recall(("year",), count)
 
@@ -52,8 +53,11 @@ def card() -> str:
         return ""
     first, cuts = min(days), _cuts(list(seen.values()))
 
+    # the busiest days are the brightest, however few shades there are
+    names = ["a0"] + [f"a{1 + round(3 * i / len(cuts))}" for i in range(len(cuts) + 1)] if cuts else ["a0", "a4"]
+
     def shade(n: int) -> str:
-        return f"a{sum(n > c for c in cuts) + 1 if n else 0}"
+        return names[sum(n > c for c in cuts) + 1 if n else 0]
 
     def told(d: date) -> str:
         return f'{date_fmt(d, "%d.%m.%Y")}: {num(seen.get(d, 0))}'
@@ -62,18 +66,18 @@ def card() -> str:
         d = start + timedelta(days=i)
         cells += '<i class="no"></i>' if d < first else f'<i class="{shade(seen.get(d, 0))}" title="{esc(told(d))}"></i>'
         # a month is named over the week it begins in; the one the calendar opens in, only where there is room
-        if d.day == 1 and i // 7 < WEEKS - 1 or i == 0 and d.day < 15:
+        if d.day == 1 and i // 7 < WEEKS - 1 or i == 0 and d.day < 9:
             if i // 7 - labelled > 2:
                 months += f'<b style="grid-column:{i // 7 + 1}">{esc(_(MONTHS[d.month - 1]))}</b>'
                 labelled = i // 7
-    names = [_("Mon"), _("Tue"), _("Wed"), _("Thu"), _("Fri"), _("Sat"), _("Sun")]
-    week = "".join(f"<b>{esc(names[d]) if d in (0, 2, 4) else ''}</b>" for d in ((first_weekday() + i) % 7 for i in range(7)))
+    week_names = [_("Mon"), _("Tue"), _("Wed"), _("Thu"), _("Fri"), _("Sat"), _("Sun")]
+    week = "".join(f"<b>{esc(week_names[d]) if d in (0, 2, 4) else ''}</b>" for d in ((first_weekday() + i) % 7 for i in range(7)))
 
     top = max(seen.values())
     lows = [1] + [c + 1 for c in cuts]
-    ranges = [str(a) if a == b else f"{a}–{b}" for a, b in zip(lows, cuts + [top])]
+    ranges = [num(a) if a == b else f"{num(a)}–{num(b)}" for a, b in zip(lows, cuts + [top])]
     legend = (f'<i><span class="dot no"></span>{esc(_("no data"))}</i>' if first > start else "") + '<i><span class="dot a0"></span>0</i>' + "".join(
-        f'<i><span class="dot a{n}"></span>{r}</i>' for n, r in enumerate(ranges, 1))
+        f'<i><span class="dot {name}"></span>{r}</i>' for name, r in zip(names[1:], ranges))
 
     per_month: dict[tuple, list] = {}
     for d in sorted(seen, reverse=True):
