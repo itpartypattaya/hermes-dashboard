@@ -49,7 +49,7 @@ class TheTables(Case):
         self.assertEqual(set(re.findall(r"^  '?([\w-]+)'?: \{$", strings, re.M)), HERMES)
         for block in re.split(r"^  '?[\w-]+'?: \{$", strings, flags=re.M)[1:]:
             self.assertEqual(re.findall(r"(?:^ +|', |`, )(\w+): ", block, re.M),
-                             ["title", "refresh", "building", "first", "built", "failed", "unavailable", "again", "large", "enable"])
+                             ["title", "refresh", "building", "first", "built", "failed", "unavailable", "again", "large", "enable", "older"])
 
     def test_every_phrase_is_translated_and_whole(self):
         """The check a session runs by hand is the one that fails here: tools/extract_strings.py <lang>."""

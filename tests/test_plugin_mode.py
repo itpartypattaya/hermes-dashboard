@@ -227,8 +227,9 @@ heard.message({source: parent, data: {type: "hd-view", view: "gone"}});
 heard.message({source: parent, data: {type: "hd-view", view: "cost"}});
 steps.push(open());
 const before = Object.assign({}, ...said), named = said.filter(m => "view" in m).length;
+const shown = said.filter(m => "shown" in m).map(m => m.shown);
 clicked.click({preventDefault() {}});
-console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open()}));
+console.log(JSON.stringify({before, named, shown, steps, link: said.at(-1), after: open()}));
 """
         words = {lang: json.loads((i18n.LOCALES / f"{lang}.json").read_text(encoding="utf-8"))["updated just now"] for lang in i18n.available()[1:]}
         self.assertEqual((words["ru"], words["zh"]), ("обновлено только что", "刚刚更新"))
@@ -240,6 +241,7 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
             self.assertEqual(got["before"]["fresh"], words.get(name.split(".")[1], "updated just now"), name)
             self.assertEqual((got["before"]["height"], len(got["before"]["tabs"])), (1235, 6), name)
             self.assertEqual(got["steps"], ["v-cost", "", "v-cost", "dark", "v-over", "v-cost"], name)
+            self.assertEqual((got["shown"][0], got["shown"][-2:]), ("cost", ["over", "cost"]), f"{name}: the plugin waits for it to show the frame")
             self.assertEqual(got["named"], 0, f"{name}: an echo takes the reader back to a tab already left")
             self.assertEqual(got["link"], {"type": "hd-page", "view": "over", "at": 321, "height": 1235}, name)
             self.assertEqual(got["after"], "v-over", name)
@@ -289,6 +291,69 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
             const told = ui.forget();
             ui.loaded();
             return [told, ui.tab(), ui.view()];"""), ["cost", "cost", "cost"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_the_section_before_is_not_seen_under_the_next_tab(self):
+        """The tab is marked at once, the page in the frame changes later: for a moment one section stood under the name of another."""
+        got = self.plugin("""
+            ui.loaded(); ui.say({shown: 'over', height: 500}); const steps = [ui.seen()];
+            ui.click('cost'); steps.push(ui.seen());
+            ui.say({shown: 'over', height: 500}); steps.push(ui.seen());          // the answer to an earlier click
+            ui.say({shown: 'cost', height: 900}); steps.push(ui.seen(), ui.panel().style.height);
+            return steps;""")
+        self.assertEqual(got, ["<html>index</html>", "", "", "<html>index</html>", 900])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_nor_while_the_other_page_is_on_its_way(self):
+        got = self.plugin("""
+            ui.loaded(); ui.say({shown: 'over', height: 500}); const steps = [];
+            ui.click('connectors'); steps.push(ui.seen());
+            await ui.answer('/page/connectors', map); steps.push(ui.seen());      // it is here, and the frame still draws the old one
+            ui.loaded(); steps.push(ui.seen());
+            ui.click('cost'); steps.push(ui.seen());
+            return steps;""")
+        self.assertEqual(got, ["", "", "<html>map</html>", ""])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_page_seen_before_does_not_wait_for_the_agent(self):
+        """The agent may be far away, and the reader goes to and fro."""
+        got = self.plugin("""
+            ui.loaded(); ui.say({shown: 'over', height: 500});
+            ui.click('connectors'); await ui.answer('/page/connectors', map); ui.loaded();
+            ui.click('cost'); const steps = [ui.html()];                          // nobody has answered yet
+            ui.loaded(); ui.say({shown: 'cost', height: 900}); steps.push(ui.seen());
+            await ui.answer('/page/index', {...index, html: '<html>new</html>'}); steps.push(ui.html());
+            return steps;""")
+        self.assertEqual(got, ["<html>index</html>", "<html>index</html>", "<html>new</html>"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_link_in_the_page_does_not_blink(self):
+        """There the page has changed already when it says so."""
+        self.assertEqual(self.plugin("ui.loaded(); ui.say({shown: 'over', height: 500}); ui.say({view: 'cost', at: 900, height: 4000}); return [ui.tab(), ui.seen()];"),
+                         ["cost", "<html>index</html>"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_page_of_an_earlier_version_is_seen_too(self):
+        """It was built before the update and does not say what it shows."""
+        self.assertEqual(self.plugin("ui.loaded(); await ui.wait(900); ui.click('cost'); const before = ui.seen(); await ui.wait(900); return [before, ui.seen()];"),
+                         ["", "<html>index</html>"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_an_agent_that_does_not_know_the_language_gives_the_english_page(self):
+        """The service the app talks to keeps the code it was started with. After an update it refused Spanish, and the reader was
+        told to turn on a plugin that was on."""
+        got = self.plugin("""
+            ui.speak('es'); const steps = [ui.asked().at(-1)];
+            await ui.refuse('/page/index', '404: {"detail":"No such page"}'); steps.push(ui.problem(), ui.asked().at(-1));
+            await ui.answer('/page/index', index); steps.push(ui.html(), ui.line());
+            ui.press(); steps.push(ui.asked().at(-1));
+            return steps;""")
+        self.assertEqual(got, ["/page/index?lang=es", "", "/page/index?lang=en", "<html>index</html>", "older", "/rebuild?lang=en"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_plugin_that_is_off_is_still_said_to_be_off(self):
+        self.assertEqual(self.plugin("""ui.speak('es'); await ui.refuse('/page/index', '404: {"detail":"Not Found"}'); return [ui.problem(), ui.asked().at(-1)];"""),
+                         ['enable (404: {"detail":"Not Found"})', "/page/index?lang=es"])
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_link_in_the_page_moves_the_tab_and_the_scrollbar(self):

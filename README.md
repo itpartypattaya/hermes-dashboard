@@ -194,7 +194,8 @@ Plugins**), turn **Dashboard** on there and open it in the sidebar. The first bu
 
 * **The agent runs on another machine than Hermes Desktop:** run the command on both, also when you update. The computer with Hermes
   Desktop draws the page, the numbers come from the agent.
-* **To update**, run the command again with `--force`. **To go back**, do the same with an earlier commit of that branch.
+* **To update**, run the command again with `--force`. Where the app talks to an agent on another machine, restart the service it talks to
+  (`hermes dashboard`): it keeps the code of the plugin it was started with. **To go back**, do the same with an earlier commit of that branch.
 * **To remove it**: `hermes plugins remove hermes-agent-dashboard`. The pages and the history are in
   `plugin-data/hermes-agent-dashboard/` in the home of the agent: delete that folder too if they should go.
 

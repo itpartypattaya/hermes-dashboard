@@ -17,7 +17,6 @@ from hermes_sdk.services import DashboardServices, Services
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ("index", "connectors")
-LANGUAGES = {"en", *(p.stem for p in (ROOT / "hermes_dashboard" / "locales").glob("*.json"))}
 TIMEOUT_S = 600
 OLD_S = 900                 # a page older than this is built anew when it is opened
 # Names of variables that may hold a key or an address with one in it; hermes_dashboard/config.py has the same idea.
@@ -31,8 +30,13 @@ _failed: dict = {}          # the same -> why the last build gave no pages
 _turns: dict = {}           # folder -> the lock of its builds: they share the history and the readings of the quota
 
 
+def _languages() -> set:
+    """Looked up each time: the engine is updated on the disk while this module stays in the memory of a service that goes on."""
+    return {"en", *(p.stem for p in (ROOT / "hermes_dashboard" / "locales").glob("*.json"))}
+
+
 def _file(data: Path, name: str, lang: str) -> Path:
-    if name not in PAGES or lang not in LANGUAGES:
+    if name not in PAGES or lang not in _languages():
         raise HTTPException(404, "No such page")
     return data / "pages" / (f"{name}.html" if lang == "en" else f"{name}.{lang}.html")
 

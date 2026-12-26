@@ -327,6 +327,7 @@ SCRIPT = r"""
     buttons.forEach(function(b){ b.classList.toggle("on", b.dataset.v === key); });
     replay(document.getElementById("v-" + key));
     try{ history.replaceState(null, "", "#" + key); }catch(e){}
+    if(window.hdFrame) hdFrame.shown(key);
   }
   buttons.forEach(function(b){
     b.addEventListener("click", function(){
@@ -349,15 +350,18 @@ SCRIPT = r"""
   });
   var h = (location.hash || "").replace("#","") || document.documentElement.getAttribute("data-view");
   if(h && document.getElementById("v-" + h)) show(h);
-  if(window.hdFrame) hdFrame.show = function(key){ var v = document.getElementById("v-" + key); if(v && !v.classList.contains("on")) show(key); };
+  if(window.hdFrame){
+    hdFrame.show = function(key){ var v = document.getElementById("v-" + key); if(v) v.classList.contains("on") ? hdFrame.shown(key) : show(key); };
+    views.forEach(function(v){ if(v.classList.contains("on")) hdFrame.shown(v.id.slice(2)); });
+  }
   replay(document.querySelector(".view.on"));
 })();
 """
 
 
 # Inside Hermes the page has no address, no menu and no scrollbar of its own. It tells the plugin around the frame which tabs
-# there are, how tall it is and where a link in it leads; it is told the theme and the tab to open. It does not repeat what it
-# was told: by then the reader may have chosen another tab. See plugin/desktop/plugin.js.
+# there are, how tall it is and where a link in it leads; it is told the theme and the tab to open, and says when it shows it: until
+# then the plugin keeps the frame out of sight. See plugin/desktop/plugin.js.
 FRAME_JS = r"""
 (function(){
   var page = __PAGE__;
@@ -366,6 +370,7 @@ FRAME_JS = r"""
   function height(){ return Math.ceil(document.body.getBoundingClientRect().height); }
   window.hdFrame = {
     went: function(key, el){ tell({view: key, at: Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top), height: height()}); },
+    shown: function(key){ tell({shown: key, height: height()}); },
     fresh: function(words){ tell({fresh: words}); },
     period: function(key){ tell({period: key}); },
     shift: function(moved){ tell({shift: moved, height: height()}); }
