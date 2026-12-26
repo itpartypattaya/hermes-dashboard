@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.13.0 — 2026-12-26
+
+**The pages inside Hermes.** `plugin/` is a Hermes plugin that shows the dashboard as a page of Hermes Desktop and of the
+Webapp: no clone, no cron line, no web server. It is not in the plugin catalog yet; `python tools/build_plugin.py OUT` puts its
+tree together. The language and the theme are those of Hermes. The config map, the memory map and the settings page stay
+with the separate installation.
+
+**For a separate installation**
+
+- Skills that came with Hermes, and folders such as `.hub`, are no longer counted as the agent's own when there is no list of
+  yours in `.gitignore`. The number of custom skills can go down.
+- The capability map and the config map read `config.yaml` with `ruamel.yaml` where Hermes no longer has PyYAML.
+- A build that was killed does not keep the next one out for fifteen minutes any more: the system holds the lock. The empty
+  `.hermes-dashboard.lock` stays in the output folder, and that is normal.
+
+Nothing has to change in a crontab or in `dashboard.json`.
+
 ## v0.12.0 — 2026-12-26
 
 **The dashboard no longer opens the files with the keys of Hermes** (`.env`, `auth.json`). It asks Hermes instead, with two of
