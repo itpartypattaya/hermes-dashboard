@@ -21,6 +21,22 @@ find out by itself, the rare settings are folded under "For experts", and paths 
   same zone.
 - The bill of Anthropic is not added to an estimate of the same calls when the main model and a reserve are both of Anthropic.
 
+**Two sections more inside Hermes.**
+
+- **Config**: what is set in `config.yaml` of the agent, by subject, with a search. Hermes writes only what differs from its
+  defaults into that file, so this is the list of what was changed. Keys, addresses beyond the host, ids, people, folders and
+  texts are not shown, it is only said that they are there. The view of a separate installation, with the defaults of Hermes and the drift, stays as it was.
+- **The memory map is a part of Memory** and appears by itself when the memory of the agent is Holographic 0.61.0 or newer, which has the command
+  `hermes holographic map`. The page of the plugin then holds the texts of the facts. `"views": {"memory_map": false}` in the
+  `dashboard.json` of the plugin leaves it out. The plugin starts no file of another plugin, only the command `hermes`.
+- The capability map names an MCP server by its command or by the host of its address. The whole address stood there before, with a key if
+  there was one in it.
+- A `config.yaml` that does not parse no longer puts the line with the mistake, and the key that may stand in it, into the log of the build.
+
+For a separate installation: the last two points hold there too, and a time zone with half an hour (`"offset_hours": 5.5`) reaches the dates of the memory map. West of
+Greenwich the memory map failed ("exit code 2"), because the zone was taken for an option; it works now. Nothing has to change in a
+crontab or in `dashboard.json`.
+
 ## v0.14.0 — 2026-12-26
 
 - **Inside Hermes the pages look like a page of Hermes.** The second menu, the background and the title of its own are gone: the

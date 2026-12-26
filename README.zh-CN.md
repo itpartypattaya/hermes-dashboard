@@ -91,7 +91,7 @@ flowchart LR
 | **Overview**（总览） | 最先是 **Needs attention**（需要关注）：最多五行，说明发生了什么、多久以前、去哪里查看，哪些已检查且正常、哪些内容未能检查，以及页面的新旧程度；然后是 Gateway、运行时长、负载、磁盘、内存，带周环比的会话数与回退指标，标出*当前*生效环节的路由链，精选事件流，安全卡片（扫描器故障放行（fail-open）次数、看门狗状态、规则文件日期、evals 数量） |
 | **Cost**（成本） | 最先是 **What to change**（可以改什么）：按简单规则得出最多三条结论，每条都附数字和具体做法，直至设置名称；随后是主模型卡片（每周预算条、缓存命中率、推理占比、会话来源），实时订阅配额及其**预测**（按当前速度能否撑到重置），每个**付费**服务商一张卡片，金额分三个可信层级，免费额度，OAuth 连接器，辅助服务商；**按模型统计的支出**，与各卡片总和一致；**后台任务**（聊天标题、图片、压缩等）：每项花费多少、由哪个设置决定所用模型；随后是分析：费用与节省、路由健康度、每日 token（不含缓存，带刻度）、活跃度、常用工具、按聊天统计的请求；失败、触及上限或最昂贵的**回答**；按天显示的**反复失败的工具**；**每次请求携带的内容**（在你说第一个字之前）：智能体的性格、项目规则、笔记、技能、工具说明；**一直没用到的技能** |
 | **Memory**（记忆） | 持久事实（存储了多少、智能体还能回忆起多少）及其增长，**等待你批准**的记忆和技能修改（只显示数量和等待时间，绝不显示文本），有上限的文件与其限额的对比，记忆工具调用，消息总数；**Holographic 的工作情况**：7 天和 30 天内新增、修改、遗忘了什么，记忆被使用的频率；**Dreaming 的工作情况**：最近几晚运行得如何，哪些问题等你回答；**智能体能否看到自己的规则**：SOUL.md、AGENTS.md / CLAUDE.md 和笔记是完整送达模型，还是被截断或隐藏；以及该智能体实际拥有的记忆的流水线示意图 |
-| **Memory map**（记忆地图）*（实验性）* | *默认关闭*（`views.memory_map`）；风险见[记忆地图（实验性）](#记忆地图实验性)。展示智能体实际记住的内容，来自 holographic 插件的只读导出：按月份以普通句子列出事实本身，最近一条新事实的时间，以及搜索已经找不到的内容；关联图；每个名字和每条事实一张卡片（来源、用文字表述的可信度、版本）；需要你处理的事项，引用双方原文并给出回复方式；最近一周，以及已遗忘和已关闭的内容（被遗忘的事实只剩编号和日期） |
+| **Memory map**（记忆地图）*（实验性）* | *默认关闭*（`views.memory_map`）；在 Hermes 内它是 **Memory** 的最后一部分，会[自动出现](#在-hermes-内)；风险见[记忆地图（实验性）](#记忆地图实验性)。展示智能体实际记住的内容，来自 holographic 插件的只读导出：按月份以普通句子列出事实本身，最近一条新事实的时间，以及搜索已经找不到的内容；关联图；每个名字和每条事实一张卡片（来源、用文字表述的可信度、版本）；需要你处理的事项，引用双方原文并给出回复方式；最近一周，以及已遗忘和已关闭的内容（被遗忘的事实只剩编号和日期） |
 | **Automation**（自动化） | 所有 cron 任务（智能体 cron + 系统 crontab）的一日时间轴，空运行节省，按计费方式分组的任务，每个任务的 token 用量，**运行历史**：每个任务按天显示，以及失败、跳过和未送达的运行 |
 | **Config**（配置） | 实时配置对照：引擎默认值 ↔ 生效的 `config.yaml` ↔ git 中的基准引用，带 **drift**（漂移）列和人工撰写的说明 |
 | **Capability map**（能力地图） | 独立页面：MCP 连接器、渠道、插件、模型链、网络访问、自定义技能、内置技能包，全部读取自真实配置 |
@@ -151,7 +151,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | **能力地图**页面 | `paths.venv_python`，或构建页面所用的 Python 中装有 PyYAML 或 ruamel.yaml：两者都没有时，地图只显示不依赖 `config.yaml` 的内容。 |
 | **订阅配额**和**密钥与余额**卡片 | `hermes` 命令，0.21.4 或更新版本：构建时会对主模型及其备用模型运行 `hermes auth list` 和 `hermes usage --provider X --json`。程序会依次在 `paths.venv_python` 旁、`$HERMES_HOME/hermes-agent/venv`、`~/.local/bin` 和 `PATH` 中查找；可在 `paths.hermes_cli` 中指定其他路径，填写 `off` 则不查询。供自有脚本使用的配额副本写入 `providers.primary.quota_cache`。 |
 | **付费服务商卡片上的真实 $** | 在**构建环境**的 `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` 中提供 Anthropic 管理员密钥（不读取 Hermes 的 `.env`），**或者**在 `cache/` 中放入 Cost Report CSV（可在设置页面上传）。其他服务商仍使用估算。 |
-| **Memory map** 标签页 | holographic 记忆插件，其 `memory_map.py` 导出程序位于 `memory_map.plugin_dir`，并设置 `views.memory_map: true`。导出程序在独立进程中运行并有超时限制；可以展示什么由插件决定，标签页只负责绘制。导出失败时，标签页会如实说明，绝不显示数字。 |
+| **Memory map** 标签页 | holographic 记忆插件，其 `memory_map.py` 导出程序位于 `memory_map.plugin_dir`，并设置 `views.memory_map: true`。导出程序在独立进程中运行并有超时限制；可以展示什么由插件决定，标签页只负责绘制。导出失败时，标签页会如实说明，绝不显示数字。在 Hermes 内无需任何设置：只要有 Holographic 0.61.0 或更高版本即可（见[在 Hermes 内](#在-hermes-内)）。 |
 | **配置说明**（Config 视图的文字列） | 每种语言一个手写 JSON，路径为 `paths.config_descriptions.<lang>`；格式见 `examples/config-descriptions.en.json`。 |
 | **周环比** | 无需任何东西，但需要历史数据：构建每天向 `paths.history_csv` 追加一行，因此一周后才会出现对比。 |
 | **配额预测** | 订阅配额卡片以及历史数据：每次新读数都会追加到 `cache/dashboard-quota-history.csv`。当前窗口的读数覆盖足够长的时间之前（短窗口至少一小时，每周窗口至少一天），不会给出预测。 |
@@ -166,7 +166,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 事实，以及 Holographic 的工作情况 | 插件的存储（`memory_store.db` 或其 `db_path`）：只取数量和日期 |
 | 夜间记忆审查（Dreaming） | `cache/dream*.json`、`memories/DREAMS.md`（日期）、`cron/executions.db` |
 | 每次请求携带的内容、规则是否送达 | `state.db` → `system_prompts`，与指令文件对比；对外只输出大小和文件名 |
-| 记忆地图（开启时） | holographic 插件对单个存储执行的 `memory_map.py --json`（以及夜间审查中关于该存储的文件） |
+| 记忆地图（开启时） | holographic 插件对单个存储执行的 `memory_map.py --json`（以及夜间审查中关于该存储的文件）；在 Hermes 内，同一份文档由命令 `hermes holographic map --json` 提供 |
 | 有上限的记忆文件占用 | `memories/*.md` 与 `config.yaml` 中的限额对比 |
 | 跳过、未送达和失败的运行 | `cron/executions.db` → `executions`、`cron_incidents` |
 | 批准队列 | `pending/memory`、`pending/skills`：仅文件数量和 `created_at` |
@@ -300,8 +300,8 @@ python -m unittest discover -s contract -v
 
 ## 记忆地图（实验性）
 
-**Memory map** 标签页是新的实验性功能：它的内容、措辞及其背后的导出格式可能随版本变化。除非 `views.memory_map` 为 `true`，否则它处于关闭状态。
-请先阅读下文的风险。
+**Memory map** 标签页是新的实验性功能：它的内容、措辞及其背后的导出格式可能随版本变化。在独立安装中，除非 `views.memory_map` 为 `true`，否则它处于关闭状态；
+在 Hermes 内它会[自动出现](#在-hermes-内)。请先阅读下文的风险。
 
 ### 它展示什么
 
@@ -315,6 +315,8 @@ python -m unittest discover -s contract -v
 * **About the map**（关于地图）：其中包含什么，边界在哪里。
 
 ### 如何开启
+
+以下步骤适用于由 cron 构建页面的独立安装。插件的情况见[在 Hermes 内](#在-hermes-内)。
 
 1. 为智能体安装 holographic 记忆插件 0.24.0 或更高版本（其中包含 `memory_map.py`）：`hermes plugins install holographic`。
    仪表盘不会复制或导入该插件，而是运行其导出程序。
@@ -340,6 +342,19 @@ python -m unittest discover -s contract -v
 
 想在没有智能体的情况下试用该标签页，可运行 `python tools/make_demo.py /tmp/demo`，它会构建已开启此功能的演示站点（一个虚构的家庭）。
 
+### 在 Hermes 内
+
+在 [Hermes 插件](plugin/README.md)中，地图是 **Memory** 标签页的最后一部分，无需开启。构建时通过记忆插件自己的命令 `hermes holographic map --json`
+获取它，不会启动其他插件的任何文件。
+
+* **出现的条件**：智能体的记忆是 Holographic（`memory.provider: holographic`）0.61.0 或更高版本，整个智能体共用一个存储（`scope: profile`，即默认值），
+  并且其中至少有一条事实。否则 **Memory** 与以前一样，不会留下空位。
+* **想知道它为什么没有出现**，请自己运行该命令：`hermes holographic map --json --max-facts 5`。退出码 0 表示输出的就是地图（其中包含事实的文本），
+  2 表示没有可提供的地图，原因写在 stderr 的那一行；更旧的 Holographic 没有这个命令。如果命令没有给出可用的地图，插件的 `build.log` 中会有
+  `[section] memory-map: not shown (…)`。
+* **它更小**：最多 400 条事实，事实较长时更少，因为页面必须能放进 Hermes 的框架。页面会说明总共有多少条。
+* **不想要它**：在插件的 `dashboard.json` 中写入 `{"views": {"memory_map": false}}`。
+
 ### 开启之前
 
 * **它会显示个人数据。** 与仪表盘其余部分（汇总数据）不同，该标签页会把智能体所记内容的文本（姓名、家庭、计划、习惯）写入生成的 HTML。
@@ -354,7 +369,7 @@ python -m unittest discover -s contract -v
   `memory_map.python` 中的包装脚本不会让它继续运行。
 * **它是最近一次构建的快照。** 该标签页由 cron 与其他页面一起重新生成（`examples/crontab`：每 30 分钟），因此最多可能滞后这么久：
   一分钟前被遗忘的事实，在下次构建之前仍可能显示其文本。
-* **它需要带有 `memory_map.py` 及其 `--config` 选项的 holographic 插件**，即 holographic 0.24.0 或更高版本。只要文件存在，仪表盘就会传入
+* **独立安装需要带有 `memory_map.py` 及其 `--config` 选项的 holographic 插件**，即 holographic 0.24.0 或更高版本。只要文件存在，仪表盘就会传入
   `--config <home>/config.yaml`，不支持该选项的导出程序会报错退出：此时标签页显示 “Memory map unavailable”，构建日志中出现
   `[section] memory-map failed`。
 * **单个存储，只读。** 导出程序以只读方式打开一个存储，并自行应用所有隐私规则（被遗忘的事实只剩编号和日期，被更正的旧版本以及安全筛查隐藏的内容

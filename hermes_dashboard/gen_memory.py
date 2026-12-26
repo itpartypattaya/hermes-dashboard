@@ -255,6 +255,7 @@ def view_memory(cfg: Config, k: dict, m: dict, deltas: dict, host: dict) -> str:
         + map_link + host.get("approvals", "") + host.get("memwork", "") + host.get("rules", "")
         + memory_flow_svg(facts, s(k.get("MSGS")), pct_txt(m["MEMPCT"]), external=external, dreaming=dreaming, rules=rules_on,
                           profile=profile_on, references=references, store=store_name(cfg), layers=layers)
+        + host.get("mmap", "")
         + f'<div class="printonly">{_("system dashboard")} · {_("Memory")}</div></section>'
     )
 

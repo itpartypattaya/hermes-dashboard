@@ -388,14 +388,14 @@ class MemoryMapTests(unittest.TestCase):
         self.assertEqual(data["SNAP"]["store"], "memory_store.db")
         argv = json.loads(seen.read_text())
         self.assertEqual(argv[argv.index("--store") + 1], str(home / "memory_store.db"))
-        self.assertEqual(argv[argv.index("--tz") + 1], "+07:00")
+        self.assertIn("--tz=+07:00", argv)
         self.assertIn("--json", argv)
         self.assertEqual(argv[argv.index("--hermes-home") + 1], str(home))
         build.gen_memory_map.load(cfg_for(home, {"memory_map": {"dreaming": False},
                                                  "timezone": {"offset_hours": -3}}))
         argv = json.loads(seen.read_text())
         self.assertNotIn("--hermes-home", argv, "the nightly review is not read when it is turned off")
-        self.assertEqual(argv[argv.index("--tz") + 1], "-03:00")
+        self.assertIn("--tz=-03:00", argv)
 
 
     def test_the_exporter_is_given_the_agents_search_settings(self):
