@@ -26,8 +26,7 @@ from datetime import datetime
 from .common import connect_ro, esc, fmt_tok, home, num, read_text_safe, tz
 from .config import current
 from .gen_memory import provider
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 
 NOT_CHATS = ("cron", "subagent", "tool", "kanban", "oneshot", "curator")   # nobody talks to the agent there
 # 20 000 characters, the most Hermes lets one instruction file take with a small model (CONTEXT_FILE_MAX_CHARS),

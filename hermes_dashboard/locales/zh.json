@@ -73,7 +73,7 @@
   "Cache write · 5m": "缓存写入 · 5 分钟",
   "Cache · 30d": "缓存 · 30 天",
   "Calls over 30 days (messages.tool_name). OAuth to your own account — no per-call charge, within the free quotas; not the paid model API above.": "30 天内的调用次数（messages.tool_name）。通过 OAuth 访问你自己的账号：不按次收费，在免费配额之内；不属于上面的付费模型 API。",
-  "Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (see the Config view: stt.provider, tts.provider), not the model that decides.": "30 天内的调用次数来自 state.db；STT 来自 agent.log（只有日志保留的时段：{s}，不是 30 天）。图像识别/OCR 的计费：{b}（auxiliary.vision）；STT 和其余各项由辅助识别服务商完成（见配置视图：stt.provider、tts.provider），不是做决策的那个模型。",
+  "Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (stt.provider, tts.provider in config.yaml), not the model that decides.": "30 天内的调用次数来自 state.db；STT 来自 agent.log（只有日志保留的时段：{s}，不是 30 天）。图像识别/OCR 的计费：{b}（auxiliary.vision）；STT 和其余各项由辅助识别服务商完成（config.yaml 中的 stt.provider、tts.provider），不是做决策的那个模型。",
   "Capability map": "能力地图",
   "Caption": "说明文字",
   "Channels": "渠道",
@@ -1701,5 +1701,7 @@
   "Needed by the Config view, which imports the running core. Empty means that view stays off; everything else still builds.": "配置视图需要它来导入正在运行的核心。留空则该视图关闭，其余照常构建。",
   "hermes command": "hermes 命令",
   "A copy of the quota as JSON for scripts of your own. The page does not need it.": "供您自己的脚本使用的额度 JSON 副本。页面不需要它。",
-  "It answers about keys, quotas and balances. Empty = found by itself.": "用于查询密钥、额度和余额。留空 = 自动查找。"
+  "It answers about keys, quotas and balances. Empty = found by itself.": "用于查询密钥、额度和余额。留空 = 自动查找。",
+  "when the page is opened": "打开页面时",
+  "Everything below is as of {t}. Press Refresh above.": "以下内容截至 {t}。请点击上方的“刷新”。"
 }

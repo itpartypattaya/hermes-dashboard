@@ -9,8 +9,7 @@ import json
 import time
 
 from .common import duration, esc, home, yaml_get
-from .gen_memory_map import pl
-from .i18n import _
+from .i18n import _, pl
 
 KINDS = ("memory", "skills")
 _ON = {"on", "true", "yes", "1", "approve", "enabled"}      # approval/write_approval.py

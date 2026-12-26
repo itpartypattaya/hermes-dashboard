@@ -148,7 +148,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 功能 | 需要 |
 |---|---|
 | **Config** 视图（引擎默认值 ↔ 生效值 ↔ 基准引用） | `paths.venv_python` = 智能体的 venv（导入核心的 `DEFAULT_CONFIG` 和 PyYAML），位于 `$HERMES_HOME/hermes-agent` 的智能体代码，以及用于 `config_map.truth_ref` 的 `git`（与 `origin/main` 比较需要有远程仓库）。`paths.node` 可选，仅用于自检该视图的内联脚本。 |
-| **能力地图**页面 | `paths.venv_python`，或构建页面所用的 Python 中装有 PyYAML：两者都没有时，地图只显示不依赖 `config.yaml` 的内容。 |
+| **能力地图**页面 | `paths.venv_python`，或构建页面所用的 Python 中装有 PyYAML 或 ruamel.yaml：两者都没有时，地图只显示不依赖 `config.yaml` 的内容。 |
 | **订阅配额**和**密钥与余额**卡片 | `hermes` 命令，0.21.4 或更新版本：构建时会对主模型及其备用模型运行 `hermes auth list` 和 `hermes usage --provider X --json`。程序会依次在 `paths.venv_python` 旁、`$HERMES_HOME/hermes-agent/venv`、`~/.local/bin` 和 `PATH` 中查找；可在 `paths.hermes_cli` 中指定其他路径，填写 `off` 则不查询。供自有脚本使用的配额副本写入 `providers.primary.quota_cache`。 |
 | **付费服务商卡片上的真实 $** | 在**构建环境**的 `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` 中提供 Anthropic 管理员密钥（不读取 Hermes 的 `.env`），**或者**在 `cache/` 中放入 Cost Report CSV（可在设置页面上传）。其他服务商仍使用估算。 |
 | **Memory map** 标签页 | holographic 记忆插件，其 `memory_map.py` 导出程序位于 `memory_map.plugin_dir`，并设置 `views.memory_map: true`。导出程序在独立进程中运行并有超时限制；可以展示什么由插件决定，标签页只负责绘制。导出失败时，标签页会如实说明，绝不显示数字。 |

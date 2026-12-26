@@ -128,7 +128,9 @@ def skipped_events(skipped) -> list[dict]:
 def build(skipped=()) -> str:
     """`skipped`: runs that never happened (gen_cron_history.never_ran); None = nobody knows."""
     jobs = read_jobs()
-    events = overdue_events(jobs or []) + cron_events(jobs or []) + skipped_events(skipped or []) + fallback_events() + autosync_event() + deploy_event()
+    events = overdue_events(jobs or []) + cron_events(jobs or []) + skipped_events(skipped or []) + fallback_events()
+    if not current().data:              # a config repository with an autosync is a habit of servers, not of Hermes
+        events += autosync_event() + deploy_event()
     if not events:
         return ""
     events.sort(key=lambda e: e["t"], reverse=True)

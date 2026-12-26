@@ -25,8 +25,7 @@ from datetime import datetime, timedelta
 
 from . import gen_usage
 from .common import connect_ro, esc, tz
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 from .strip import day_strip
 
 DAY = 86400

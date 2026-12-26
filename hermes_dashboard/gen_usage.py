@@ -809,7 +809,7 @@ def build() -> tuple[str, str]:
         + simple_bar(_("TTS · voice"), tts, amax, "var(--part)")
         + simple_bar(_("Images"), img, amax, "var(--no)")
         + f'<div class="algo" style="margin-top:12px">'
-        + esc(_("Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (see the Config view: stt.provider, tts.provider), not the model that decides.").format(
+        + esc(_("Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (stt.provider, tts.provider in config.yaml), not the model that decides.").format(
             s=stt_since or _("start unknown"), b=vis_bill))
         + '</div></div>'
     )

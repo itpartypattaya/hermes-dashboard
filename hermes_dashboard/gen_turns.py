@@ -25,8 +25,7 @@ from datetime import datetime
 
 from .common import connect_ro, esc, fmt_tok, fmt_usd, is_paid_row, num, tz
 from .config import current
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 
 WINDOW_DAYS = 30
 TOP_N = 5

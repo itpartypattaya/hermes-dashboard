@@ -28,6 +28,7 @@ import sys
 
 from .config import current
 from .i18n import _, lang
+from .read_yaml import read_yaml
 
 _cfg = current()
 HOME = str(_cfg.home)
@@ -116,10 +117,8 @@ def load_defaults() -> dict:
 
 
 def load_live() -> dict:
-    import yaml
-
     with open(LIVE_PATH, encoding="utf-8") as fh:
-        data = yaml.safe_load(fh)
+        data = read_yaml(fh.read())
     if not isinstance(data, dict):
         die(f"{LIVE_PATH} did not parse into a mapping")
     return data
@@ -136,13 +135,11 @@ def git(*args: str) -> tuple[int, str]:
 
 def load_truth() -> tuple[dict | None, str]:
     """Truth ref + its age. Empty ref → the map works without the drift column."""
-    import yaml
-
     rc, out = git("show", f"{TRUTH_REF}:config.yaml")
     if rc != 0:
         return None, f"{TRUTH_REF} " + _("unavailable")
     try:
-        data = yaml.safe_load(out)
+        data = read_yaml(out)
     except Exception as e:  # noqa: BLE001
         return None, f"{TRUTH_REF} " + _("did not parse") + f": {e}"
     rc2, meta = git("log", "-1", "--format=%h · %cd", "--date=format-local:%Y-%m-%d %H:%M", TRUTH_REF)

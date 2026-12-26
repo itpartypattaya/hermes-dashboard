@@ -13,8 +13,7 @@ from . import gen_approvals, gen_cron_history, gen_memory_work, gen_rules, gen_s
 from .common import duration, esc, fmt_age, parse_ts, tz
 from .config import current
 from .gen_cron import job_problems, read_jobs, strip_name
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 
 SHOWN = 5
 SKIPPED_SHOWN_S = 3 * 86400      # nothing clears a skipped run, so it leaves by itself

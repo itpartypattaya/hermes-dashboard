@@ -10,6 +10,7 @@ page with HTTP 200.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import subprocess
 import sys
@@ -18,9 +19,11 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import (gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
-               gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
+from . import (embedded, gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
+               gen_events, gen_helpers, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
                gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, provider_status, quota_history, render, sysinfo)
+if importlib.util.find_spec(__package__ + ".gen_memory_map"):       # the plugin inside Hermes comes without it
+    from . import gen_memory_map
 from .common import (active, atomic_write, deliberate_paid, esc, fallback, fmt_tok, home,
                      primary, primary_id, read_text_safe, recorded_id, scalar, usage_from, yaml_get)
 from .gen_banner import chain_card, fallback_words
@@ -63,7 +66,7 @@ def run_collectors(cfg: Config) -> None:
     if provider_status.bill_without_key(cfg):
         print("[collector] anthropic_cost: the real bill is not renewed: ANTHROPIC_ADMIN_KEY is not in the environment of "
               "the build (the .env of Hermes is no longer read)", file=sys.stderr)
-    env = child_environment(cfg.home, {"PYTHONPATH": str(Path(__file__).parent.parent)})
+    env = child_environment(cfg.home, {"PYTHONPATH": str(Path(__file__).parent.parent), "HERMES_DASHBOARD_CACHE_DIR": str(cfg.cache)})
     jobs = []
     if any(p.get("cost_cache") for p in [cfg.get("providers.primary")] + cfg.get("providers.paid", [])):
         jobs.append(("anthropic_cost", [sys.executable, "-m", "hermes_dashboard.collectors.anthropic_cost"]))
@@ -133,7 +136,8 @@ def view_overview(cfg: Config, k: dict, deltas: dict, host: dict, lang: str) -> 
         f'<section class="view on" id="v-over">'
         f'<div class="vh"><div class="kick">{esc(cfg.text(cfg.get("agent.tagline"), lang))}</div>'
         f'<h1>{_("System overview")}</h1><p>{esc(cfg.text(cfg.get("agent.description"), lang))}</p>{fam}'
-        f'<div class="meta">{_("built")} <b>{esc(host["now"])}</b> · {esc(host["freq"])} · {_("sync")} <b>{esc(host["sync"])}</b> · {_("commit")} <b>{esc(host["commit"])}</b></div></div>'
+        f'<div class="meta">{_("built")} <b>{esc(host["now"])}</b> · {esc(host["freq"])}'
+        + ("" if cfg.data else f' · {_("sync")} <b>{esc(host["sync"])}</b> · {_("commit")} <b>{esc(host["commit"])}</b>') + '</div></div>'
         + host["attention"]
         + '<div class="kpis prime" id="tiles">'
         f'<div class="kpi {host["gwcls"]}"><div class="l"><span class="{pulse}" style="background:{dot}"></span>Gateway</div><div class="v">{esc(host["gwt"])}</div><div class="x">{_("uptime")} {esc(host["up"])}</div></div>'
@@ -287,7 +291,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
         "fallback7": k.get("FALLBACK7"), "sess7": k.get("SESS7"),
     }), {})
     gw = _safe("gateway", sysinfo.gateway_state, "")
-    sha, commit = _safe("git", sysinfo.git_head, ("—", "—"))
+    sha, commit = ("—", "—") if cfg.data else _safe("git", sysinfo.git_head, ("—", "—"))
     _text, diskp = _safe("disk", sysinfo.disk, ("—", None))
     _text, ramp = _safe("ram", sysinfo.ram, ("—", None))
     gwcls, gwdot = sysinfo.gateway_look(gw)
@@ -304,7 +308,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
         _warn_if_open_to_all(out_dir)
     # the tile counts memory_store.db; a map of another store would put two memories in one caption
     same_store = cfg.path_in_home(cfg.get("memory_map.store") or "memory_store.db") == holo_store(cfg)
-    recall = _safe("recallable", lambda: gen_memory_map.recallable(mmap), None, detail=False) if same_store else None
+    recall = _safe("recallable", lambda: gen_memory_map.recallable(mmap), None, detail=False) if mmap_on and same_store else None
     # collected once: the languages differ in words, not in what happened
     ledger = _safe("cron-ledger", gen_cron_history.read_ledger, None)
     pending = _safe("pending", gen_approvals.collect, None)
@@ -336,10 +340,10 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             "disk": _safe("disk", sysinfo.disk, ("—", None))[0], "diskp": diskp,
             "ram": _safe("ram", sysinfo.ram, ("—", None))[0], "ramp": ramp,
             "now": _safe("now", sysinfo.now_label, "—"),
-            "sync": _safe("sync", sysinfo.last_sync, "—"),
+            "sync": "—" if cfg.data else _safe("sync", sysinfo.last_sync, "—"),
             "sync_at": _safe("sync-at", lambda: sysinfo.cron_hhmm("autosync"), ""),
             "sha": sha, "commit": commit,
-            "freq": _("every {n} min").format(n=every) if every else _("on schedule"),
+            "freq": _("every {n} min").format(n=every) if every else (_("when the page is opened") if cfg.data else _("on schedule")),
             "skilln": len(skills), "chain": _safe("chain", gen_banner.state, {}),
             "events": _safe("events", lambda: gen_events.build(skipped)),
             "security": _safe("security", gen_security.build),
@@ -395,42 +399,54 @@ def _atomic_write(target: Path, text: str) -> None:
 
 
 class _BuildLock:
-    """Best-effort single-writer lock on the output directory.
+    """Single-writer lock on the output directory.
 
     Not a correctness requirement (the writes are atomic on their own) but it
     stops cron and a manual rebuild from doing the same work twice and from
-    publishing a half-and-half set of pages. A lock older than STALE seconds is
-    assumed to belong to a build that died and is taken over.
+    publishing a half-and-half set of pages. The system holds the lock for the
+    process, not the file for the lock: a build that was killed leaves nothing
+    to wait for, and the file itself stays.
     """
-
-    STALE = 900
 
     def __init__(self, out_dir: Path):
         self.path = out_dir / ".hermes-dashboard.lock"
         self.held = False
+        self.file = None
 
     def __enter__(self):
         try:
-            if self.path.is_file() and time.time() - self.path.stat().st_mtime > self.STALE:
-                self.path.unlink(missing_ok=True)
-            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            self.held = True
-        except FileExistsError:
-            print("[build] another build holds " + str(self.path) + " — skipping this run", file=sys.stderr)
+            self.file = open(self.path, "a+b")
+            self.held = _lock_file(self.file)
+            if not self.held:
+                print("[build] another build holds " + str(self.path) + " — skipping this run", file=sys.stderr)
         except OSError as e:
             print("[build] lock unavailable (%s) — building anyway" % (e,), file=sys.stderr)
             self.held = True
         return self
 
     def __exit__(self, *exc):
-        if self.held:
-            try:
-                self.path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        self.held = False
+        if self.file:
+            self.file.close()       # and with it the lock
         return False
+
+
+def _lock_file(file) -> bool:
+    """False = another process has it. OSError = this file system knows no locks."""
+    if os.name == "nt":
+        import msvcrt
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    import fcntl
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
 
 
 def main(argv=None) -> int:
@@ -438,11 +454,14 @@ def main(argv=None) -> int:
     ap.add_argument("--config")
     ap.add_argument("--out")
     ap.add_argument("--lang")
+    ap.add_argument("--embedded", metavar="DIR", help="pages for the Hermes plugin, see embedded.py")
     a = ap.parse_args(argv)
-    cfg = load_config(a.config)
+    cfg = embedded.load(Path(a.embedded)) if a.embedded else load_config(a.config)
     for e in cfg.validate():
         sys.stderr.write(f"dashboard.json: {e}\n")
     files = build_all(cfg, a.lang, Path(a.out).expanduser() if a.out else None)
+    if a.embedded and not files:
+        return 1                # the plugin tells its reader why there is no new page
     for f in files:
         sys.stderr.write(f"wrote {f} ({f.stat().st_size} bytes)\n")
     return 0

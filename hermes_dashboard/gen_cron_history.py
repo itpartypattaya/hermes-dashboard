@@ -16,8 +16,7 @@ from datetime import datetime, timedelta
 
 from .common import esc, home, metrics, parse_ts, tz
 from .gen_cron import read_jobs, strip_name
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 from .strip import day_strip
 
 LEDGER_LIMIT = 1000          # MAX_TERMINAL_EXECUTIONS in the core's cron/executions.py

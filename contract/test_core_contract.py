@@ -400,5 +400,77 @@ class WhatHermesSaysAboutItsKeys(unittest.TestCase):
             self.assertIn(words, code)
 
 
+class ThePluginInHermes(unittest.TestCase):
+    """The tree of tools/build_plugin.py, as the catalog would install it."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import build_plugin
+        tmp = tempfile.TemporaryDirectory(prefix="dashboard-plugin-", ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.home = Path(tmp.name)
+        cls.plugin = cls.home / "plugins" / "hermes-dashboard"
+        build_plugin.write(cls.plugin)
+        (cls.home / "config.yaml").write_text("plugins:\n  enabled: [hermes-dashboard]\ntimezone: Asia/Bangkok\n", encoding="utf-8")
+
+    def test_the_catalog_check_lets_it_in(self):
+        said = " ".join(core(self.home, "plugins", "validate", str(self.plugin), "--require-sdk").split())
+        self.assertIn("Validation passed", said)
+        self.assertRegex(said, r"security scan \S+ safe")
+        self.assertRegex(said, r"desktop surface \S+ stays inside")
+
+    def test_the_real_server_gives_out_the_pages(self):
+        self.serve("in_process")
+
+    def test_and_so_does_the_plugin_host(self):
+        """A process of its own for plugins: `plugins.isolation: host`, and always so for every agent after the first."""
+        self.serve("host")
+
+    def serve(self, isolation):
+        """The web server of the core with its own login: it mounts the backend, and gives it the folder and the home of the profile."""
+        (self.home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n  enabled: [hermes-dashboard]\ntimezone: Asia/Bangkok\n",
+                                               encoding="utf-8")
+        shutil.rmtree(self.home / "plugin-data", ignore_errors=True)
+        script = """
+import json, sys, time
+from pathlib import Path
+import hermes_cli
+sys.path.insert(0, str(Path(hermes_cli.__file__).parents[1]))     # as `hermes` itself does
+from hermes_cli.plugins import discover_plugins
+discover_plugins()
+from fastapi.testclient import TestClient
+from hermes_cli import web_server
+web = TestClient(web_server.app, base_url="http://127.0.0.1:9119", client=("127.0.0.1", 50000))
+key = {web_server._SESSION_HEADER_NAME: web_server._SESSION_TOKEN}
+at = "/api/plugins/hermes-dashboard"
+stranger = [web.get(at + "/status").status_code, web.post(at + "/rebuild").status_code, web.get(at + "/page/index").status_code]
+first = web.get(at + "/status", headers=key).json()
+started = web.post(at + "/rebuild", headers=key).json()
+for _ in range(240):
+    done = web.get(at + "/status", headers=key).json()
+    if not done["building"]:
+        break
+    time.sleep(0.5)
+print(json.dumps({"stranger": stranger, "first": first, "started": started, "done": done,
+                  "html": web.get(at + "/page/index?lang=ru", headers=key).json()["html"],
+                  "bad": web.get(at + "/page/config", headers=key).status_code}))
+"""
+        # a new home would be given the default plugins of Hermes, from the network and behind our back
+        ran = subprocess.run([sys.executable, "-c", script], env={**environment(self.home), "HERMES_DISABLE_LAZY_INSTALLS": "1"}, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=300)
+        self.assertEqual(ran.returncode, 0, ran.stderr[-6000:])
+        got = json.loads(ran.stdout.strip().splitlines()[-1])
+        self.assertEqual(got["stranger"], [401, 401, 401])
+        self.assertEqual(got["first"], {"built_at": 0.0, "old": True, "building": False, "error": ""})
+        self.assertTrue(got["started"]["building"])
+        self.assertEqual(got["done"]["error"], "")
+        self.assertIn('<html lang="ru"', got["html"])
+        self.assertIn("UTC+7", got["html"])
+        self.assertEqual(got["bad"], 404)
+        log = (self.home / "plugin-data" / "hermes-dashboard" / "build.log").read_text(encoding="utf-8")
+        self.assertNotRegex(log, r"failed|YAML|Traceback")
+
+
 if __name__ == "__main__":
     unittest.main()

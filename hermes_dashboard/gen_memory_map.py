@@ -35,7 +35,7 @@ from pathlib import Path
 
 from .common import esc
 from .config import Config, child_environment
-from .i18n import _
+from .i18n import _, pl
 
 ASSETS = Path(__file__).parent.parent / "assets"
 SUPPORTED_SCHEMAS = (1,)
@@ -181,18 +181,6 @@ def load(cfg: Config) -> tuple[dict | None, MapUnavailable | None]:
 
 
 # ── small formatting helpers ──────────────────────────────────────────
-
-def pl(n: int, forms: str) -> str:
-    """Pick the plural form of an already translated "one|other" (en) or "one|few|many" (ru) key."""
-    parts = forms.split("|")
-    if len(parts) == 3:
-        i = 0 if n % 10 == 1 and n % 100 != 11 else 1 if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 2
-    elif len(parts) == 2:
-        i = 0 if n == 1 else 1
-    else:
-        i = 0
-    return parts[i].format(n=n)
-
 
 def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) else None

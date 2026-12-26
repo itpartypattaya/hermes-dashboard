@@ -24,6 +24,8 @@ def _run(cmd: list[str], timeout: int = 10) -> str:
 
 
 def gateway_state() -> str:
+    if current().data:
+        return os.environ.get("HERMES_DASHBOARD_GATEWAY") or "unknown"      # inside Hermes: who asked for the build knows
     unit = str(current().get("paths.gateway_unit") or "hermes-gateway")
     out = _run(["systemctl", "is-active", "--", unit]).strip()
     return out or "unknown"
@@ -116,6 +118,8 @@ def git_head() -> tuple[str, str]:
 
 
 def crontab_lines() -> list[str]:
+    if current().data:
+        return []               # inside Hermes nothing here depends on the crontab, and it is not ours to read
     return [l.strip() for l in _run(["crontab", "-l"]).splitlines()
             if l.strip() and not l.strip().startswith("#")]
 

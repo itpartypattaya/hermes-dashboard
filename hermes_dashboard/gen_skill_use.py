@@ -24,8 +24,7 @@ from pathlib import Path
 
 from . import gen_connectors, gen_cron
 from .common import esc, home, jobs_path, num, parse_ts, read_text_safe, tz, yaml_get
-from .gen_memory_map import pl
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, pl
 
 DAY = 86400
 UNUSED_DAYS = 60

@@ -59,6 +59,8 @@ def command(cfg: Config) -> str | None:
 def _ask(cfg: Config, cli: str, *args: str) -> tuple[int, str, str]:
     """(exit code, stdout, last line of stderr); code -1 = the command did not run."""
     env = child_environment(cfg.home, {"PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}, credentials=False)
+    if cfg.data:
+        env.pop("PYTHONPATH", None)     # it is there for this engine
     try:
         r = subprocess.run([cli, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
