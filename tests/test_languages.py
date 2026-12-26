@@ -239,7 +239,6 @@ class ThePages(PageCase):
         def texts(html):
             html = re.sub(r"<(script|style).*?</\1>", "", re.sub("[\u2066\u2069\u202f]", "", html), flags=re.S)
             return {" ".join(html_lib.unescape(t).split()) for t in re.findall(r">([^<]+)<", html)}
-        self.addCleanup(mmap.tearDownModule)
         cfg, data = mmap.cfg_for(mmap.new_home()), mmap.rich_snapshot()
         own = " ".join(re.findall(r'"((?:[^"\\]|\\.)*)"', json.dumps(data, ensure_ascii=False)))
 

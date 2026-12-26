@@ -126,7 +126,6 @@ class ChineseMemoryMapTests(unittest.TestCase):
         """Its facts here are English, so the words of the page are looked for by what they are in English."""
         self.addCleanup(i18n.set_lang, "en")
         cfg, data = mmap.cfg_for(mmap.new_home()), mmap.rich_snapshot()
-        self.addCleanup(mmap.tearDownModule)
         i18n.set_lang("en")
         english = build.gen_memory_map.view(cfg, data)
         i18n.set_lang("zh")
@@ -199,7 +198,6 @@ class ChineseTypographyTests(PageCase):
     def test_the_memory_map_too_but_not_the_words_of_the_owner(self):
         """A fact is shown as it is kept, and a line to copy into the chat is copied as it is kept."""
         home, own = mmap.new_home(), "喜欢茶, 咖啡 (不加糖). 很好"
-        self.addCleanup(mmap.tearDownModule)
         data = mmap.rich_snapshot()
         data["FACTS"][0]["text"] = own
         data["ENT"][0]["aliases"] = ["Dima"]
@@ -233,7 +231,6 @@ class ChineseTypographyTests(PageCase):
         self.assertEqual(sorted({t[:60] for t in sentences(pages[1]) if DOTTED.search(t)}), [])
 
     def test_the_year_comes_before_the_day(self):
-        self.addCleanup(mmap.tearDownModule)
         i18n.set_lang("zh")
         c = build.gen_memory_map._Ctx(mmap.cfg_for(mmap.new_home()), mmap.rich_snapshot())
         self.assertEqual(c.d("2025-12-20"), "2025 年 12 月 20 日")
@@ -259,7 +256,6 @@ class ThreeLanguagesTests(unittest.TestCase):
     def test_the_build_writes_every_page_the_switch_leads_to(self):
         """No languages in dashboard.json: the pages come in three, and each can be reached from every other."""
         home = mmap.new_home()
-        self.addCleanup(mmap.tearDownModule)
         pages, _log = mmap.build_pages(home, {"i18n": {}})
         self.assertEqual(set(pages), {f"{base}{suffix}.html" for base in ("index", "connectors") for suffix in ("", ".ru", ".zh")})
         for name, html in pages.items():

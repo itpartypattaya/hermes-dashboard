@@ -14,6 +14,12 @@ HTML 页面，配置几种语言就生成几种语言。
 所有数据都来自智能体自身的遥测：`state.db`、`memory_store.db`、`cron/jobs.json`、`config.yaml`、systemd、git。
 **没有任何手工填写的内容：无法自动采集的数字，就不会出现在页面上。**
 
+有两种安装方式：
+
+* **[装进 Hermes](#作为-hermes-插件)**，作为插件：页面在 Hermes Desktop 和 Webapp 中打开，语言和主题跟随 Hermes。不需要自己的 Web 服务器、cron
+  和密码。
+* **[放在自己的 Web 服务器上](#在自己的-web-服务器上)**：由 cron 构建页面，任何浏览器（包括手机）都能打开，并带有设置页面。
+
 `MIT` · `Python ≥ 3.9` · 仅用标准库 · 无需编译，页面不含框架 · 打开页面时只会请求网络字体（`views.web_fonts: false` 可将其一并去掉）
 
 ![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.zh.webp)
@@ -128,6 +134,25 @@ JetBrains Mono）。浏览器标签页图标默认使用 `assets/favicon.ico` �
 * **没有手工读数。** 手工填写的余额会在页面上悄悄过时，所以引擎根本不提供填写的地方。
 
 ## 安装
+
+### 作为 Hermes 插件
+
+需要 Hermes 1.1.0 或更高版本。在智能体所在机器的终端中运行：
+
+```bash
+repo=https://github.com/itpartypattaya/hermes-agent-dashboard
+hermes plugins install $repo --ref "$(git ls-remote $repo catalog | cut -f1)" --enable
+```
+
+插件位于 `catalog` 分支，而 Hermes 安装的是提交而不是分支：该命令会自动取最新的提交。要更新，请加上 `--force` 再运行一次。
+
+然后在 **Hermes Market → Plugins** 中开启 **仪表盘**（Dashboard），并从侧边栏打开它。首次构建最多需要一分钟。如果智能体与 Hermes Desktop
+不在同一台机器上，两边都要安装插件，更新时也一样：页面由本机绘制，数字来自智能体。
+
+插件读取、运行和写入什么，以及它的设置，见 [plugin/README.md](plugin/README.md)（英文）。本页其余部分讲的是 Web 服务器上的安装；两种方式的数字
+及其计算规则相同。
+
+### 在自己的 Web 服务器上
 
 ```bash
 git clone https://github.com/itpartypattaya/hermes-agent-dashboard ~/.hermes/hermes-agent-dashboard
@@ -253,12 +278,13 @@ hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --po
 | `HERMES_DASHBOARD_ANTHROPIC_COST_CSV` | 明确指定 Cost Report CSV 的路径，而不使用 `cache/` 中最新的文件 |
 | `HERMES_DASHBOARD_HERMES_CLI` | 要查询的 `hermes` 命令；优先于 `paths.hermes_cli` |
 | `HERMES_DASHBOARD_QUOTA_ALERT_PCT` | 配额采集器 `--alert` 模式的阈值（也可在 `budgets.env` 中设置） |
+| `HERMES_DASHBOARD_PROVIDER`、`HERMES_DASHBOARD_QUOTA_CACHE`、`HERMES_DASHBOARD_TZ_OFFSET_H` | 用于手动启动的配额采集器：查询哪个服务商、结果保存在哪里、以哪个时区显示重置时间 |
 | `MODEL_MAIN` | `config.yaml` 未声明 `model.default` 时的主模型名称 |
 | `HERMES_DASHBOARD_SCAN_EXTRA` | 供泄漏检查测试使用的自定义字符串 |
 
 ## 语言
 
-页面有英文、俄文和简体中文三种语言；侧边栏中的切换器会记住选择。如果你的 `dashboard.json` 里已经列出语言，就只会构建列出的那些：
+在 Hermes 内无需选择：页面跟随 Hermes 的语言，九种全部支持。在自己的 Web 服务器上，页面有英文、俄文和简体中文三种语言；侧边栏中的切换器会记住选择。如果你的 `dashboard.json` 里已经列出语言，就只会构建列出的那些：
 要加上中文，请把它的代码加入列表（`"i18n": {"default": "en", "languages": ["en", "ru", "zh"]}`），然后重建。你自己的文字（标语、描述、
 说明文字）可以在 `"en"` 旁边加上 `"zh"`；没有的话，页面显示英文，而引擎自带中文的地方（标语、描述、时间轴图例）则显示内置的中文。
 
