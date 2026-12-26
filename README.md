@@ -10,7 +10,7 @@
 A **static system dashboard** for a [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 installation: live host status, security watchdogs, model routing, API usage with
 **honest cost**, memory health, cron economics and a capability map — rendered as
-self-contained HTML pages by a cron job, in as many languages as you configure.
+self-contained HTML pages, inside Hermes or on a web server of your own.
 
 Everything comes from the agent's own telemetry: `state.db`, `memory_store.db`,
 `cron/jobs.json`, `config.yaml`, systemd, git. **Nothing is typed in by hand — if a
@@ -62,6 +62,9 @@ All pictures show the demo agent; the names, chats and sums are invented.
 
 ## How it works
 
+This is the installation on a web server. Inside Hermes the same build runs when you open the page, and Hermes shows it: without cron,
+a web server and the settings page.
+
 ```mermaid
 flowchart LR
     settings["<b>Settings page</b><br>127.0.0.1:8648"]
@@ -100,11 +103,11 @@ and its settings.
 | View | Content |
 |---|---|
 | **Overview** | **Needs attention** first: at most five rows, what happened, how long ago and where to look, what was checked and is fine, and what could not be checked, with the age of the page; then gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
-| **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then, for **7 days, 30 days or all time**, whichever you choose, the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **answers** that failed, hit the limit or cost the most; **tools that keep failing**, day by day; **what every request carries** before your first word: the agent's character, project rules, notes, skills, tool descriptions; **skills nobody uses** |
+| **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then, for **7 days, 30 days or all time**, whichever you choose, the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), **keys and balances**, one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day, for long periods by week (without the cache, with a scale), activity, top tools, requests by chat. With a time of their own: **answers** that failed, hit the limit or cost the most (30 days); **tools that keep failing**, day by day (14 days); **what every request carries** before your first word: the agent's character, project rules, notes, skills, tool descriptions; **skills nobody uses** (60 days) |
 | **Memory** | durable facts (how many are stored and how many the agent can still recall) and their growth, memory and skill edits **waiting for your approval** (number and age, never the text), bounded files against their limits, memory-tool calls, transcript count; **Holographic at work**: what was learnt, changed and forgotten in 7 and 30 days, how often the memory is used; **Dreaming at work**: how the last nights went, what waits for your answer; **does the agent see its rules**: whether SOUL.md, AGENTS.md / CLAUDE.md and the notes reached the model whole, were cut or hidden; the pipeline diagram of the memory this agent really has |
 | **Memory map** | *off by default* (`views.memory_map`); inside Hermes it [appears by itself](#inside-hermes); see [Memory map](#memory-map) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
 | **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry, **run history**: every job by day, failed, skipped and undelivered runs |
-| **Config** | live config map: engine defaults ↔ effective `config.yaml` ↔ a git truth ref, with a **drift** column and hand-written descriptions |
+| **Config** | live config map: engine defaults ↔ effective `config.yaml` ↔ a git truth ref, with a **drift** column and hand-written descriptions. Inside Hermes: what `config.yaml` sets, by subject and with a search, without keys, ids and texts |
 | **Capability map** | separate page: what the agent can do, judged by the rules of Hermes itself. MCP connectors, channels, plugins, models, voice, memory, web access and skills are each marked: **works** (used in the last 30 days), **on**, **off** (and by which setting), **incomplete** (and what is missing), **not installed**, or **cannot tell** where a key decides, because files with keys are not opened |
 | **Settings** | its own page in the same design system: every setting as a field, the budget file key by key, billing-CSV upload, rebuild now, build log |
 
@@ -126,8 +129,9 @@ These are the opinions of this dashboard — they are what its numbers mean.
   provider id can serve both a paid slot and a free key, and older cron fallbacks kept
   the primary model name under a foreign provider — a negative rule ("anything but the
   free model") invents money that was never spent.
-* **A forced fallback is a paid session from an interactive source** (`telegram`,
-  `cron`, `line` by default). A CLI run on a paid key is deliberate work, not an incident.
+* **A forced fallback is an answer of a reserve model in a messenger or a scheduled job**, where nobody chose that model. A run from the
+  CLI, the desktop or the API, and a job with a model of its own, is deliberate work, not an incident. `providers.fallback_sources` names
+  the sources by hand; with the reserves listed by hand in `dashboard.json` only the paid ones count.
 * **Money is labelled by the layer it came from:** real $ from a billing export or a
   Cost API *only while its data still covers the window*, otherwise the core estimate
   (`estimated_cost_usd`), otherwise tariff × tokens. The age is counted when the page is
@@ -164,12 +168,24 @@ repo=https://github.com/itpartypattaya/hermes-agent-dashboard
 hermes plugins install $repo --ref "$(git ls-remote $repo catalog | cut -f1)" --enable
 ```
 
-The plugin is on the branch `catalog`, and Hermes installs a commit, not a branch: the command asks for the newest one. To update, run
-it again with `--force`.
+In PowerShell:
 
-Then turn **Dashboard** on in **Hermes Market → Plugins** and open it in the sidebar. The first build takes up to a minute. When the
-agent runs on another machine than Hermes Desktop, install the plugin on both, also when you update it: the page is drawn by this
-computer, the numbers come from the agent.
+```powershell
+$repo = "https://github.com/itpartypattaya/hermes-agent-dashboard"
+hermes plugins install $repo --ref (git ls-remote $repo catalog).Split("`t")[0] --enable
+```
+
+The plugin is not in the plugin catalog of Hermes yet. It is on the branch `catalog`, and Hermes installs a commit, not a branch: the
+command asks for the newest one.
+
+Then restart Hermes Desktop, or press **Rescan** in the menu of **Hermes Market → Plugins** (classic interface: **Capabilities →
+Plugins**), turn **Dashboard** on there and open it in the sidebar. The first build takes up to a minute.
+
+* **The agent runs on another machine than Hermes Desktop:** run the command on both, also when you update. The computer with Hermes
+  Desktop draws the page, the numbers come from the agent.
+* **To update**, run the command again with `--force`. **To go back**, do the same with an earlier commit of that branch.
+* **To remove it**: `hermes plugins remove hermes-agent-dashboard`. The pages and the history are in
+  `plugin-data/hermes-agent-dashboard/` in the home of the agent: delete that folder too if they should go.
 
 What the plugin reads, runs and writes, and its settings: [plugin/README.md](plugin/README.md). The rest of this page is about an
 installation on a web server; the numbers and their rules are the same in both.
@@ -178,16 +194,44 @@ installation on a web server; the numbers and their rules are the same in both.
 
 ```bash
 git clone https://github.com/itpartypattaya/hermes-agent-dashboard ~/.hermes/hermes-agent-dashboard
-mkdir -p ~/.hermes/dashboard
-cp ~/.hermes/hermes-agent-dashboard/dashboard.example.json ~/.hermes/dashboard/dashboard.json
-cp ~/.hermes/hermes-agent-dashboard/budgets.example.env    ~/.hermes/dashboard/budgets.env
-$EDITOR ~/.hermes/dashboard/dashboard.json      # name, timezone, providers, chats, out_dir …
+mkdir -p ~/.hermes/dashboard ~/.hermes/logs
+sudo install -d -o "$USER" /var/www/agent-dashboard
+cat > ~/.hermes/dashboard/dashboard.json <<'EOF'
+{
+  "agent": {"name": "My agent"},
+  "paths": {
+    "out_dir": "/var/www/agent-dashboard",
+    "venv_python": "~/.hermes/hermes-agent/venv/bin/python",
+    "settings_url": ""
+  }
+}
+EOF
 ~/.hermes/hermes-agent-dashboard/bin/hermes-agent-dashboard build --config ~/.hermes/dashboard/dashboard.json
 ```
 
-Then wire it up: `examples/crontab` for regeneration, `examples/nginx.conf` for
-basic-auth over the output directory (and the settings page), `examples/systemd/` if you
-want the settings server running as a service.
+These settings are enough: the main model, the reserves, the prices and the time zone come from Hermes. `dashboard.example.json` shows
+everything that can be set. Take from it only what is about you: its providers, jobs, files and chats are those of an example, and
+a provider named there wins over the one of `config.yaml`.
+
+Then wire it up:
+
+1. **Cron.** Add the line of `examples/crontab` with `crontab -e`: the pages are rebuilt every 30 minutes.
+2. **Web server and password.** Make the password file (`sudo htpasswd -cB /etc/nginx/.htpasswd-dashboard NAME`), put the blocks of
+   `examples/nginx.conf` into the `server` block of your site with TLS, then `sudo nginx -t && sudo systemctl reload nginx`. Without the
+   password the page must answer `401`.
+3. **Settings page**, if you want it. Copy `examples/systemd/hermes-agent-dashboard-settings.service` to `~/.config/systemd/user/`, run
+   `systemctl --user enable --now hermes-agent-dashboard-settings` and `loginctl enable-linger`, so that it goes on after you log out, and set
+   `paths.settings_url` to `settings/`: the link appears in the menu.
+
+`budgets.example.env` is for reference numbers of your own and for alerts; copy it to `~/.hermes/dashboard/budgets.env` when you need it.
+
+* **To update**: `git -C ~/.hermes/hermes-agent-dashboard pull`, build once, and restart the settings page if it runs
+  (`systemctl --user restart hermes-agent-dashboard-settings`).
+* **To go back**: `git -C ~/.hermes/hermes-agent-dashboard checkout v0.16.0` (any [release](https://github.com/itpartypattaya/hermes-agent-dashboard/releases)),
+  then the same; before the next update `checkout main`. The settings page keeps the last `dashboard.json` and `budgets.env` beside them as `.bak`.
+* **To remove it**: take out the cron line, the service and the nginx blocks, and delete `~/.hermes/hermes-agent-dashboard`,
+  `~/.hermes/dashboard`, the folder of the pages and, in `~/.hermes/cache/`, `dashboard-*`, `config-map.*`, `provider-status.json` and
+  `anthropic_cost.json`.
 
 **Requirements.** A Linux host (host tiles read systemd, `/proc` and `crontab -l`; on
 anything else the pages still build and those tiles show `—`) and a stdlib-only
@@ -199,7 +243,7 @@ the page builds, and stderr says why.
 
 | Feature | Needs |
 |---|---|
-| **Config** view (engine defaults ↔ effective ↔ truth ref) | `paths.venv_python` = the agent's venv (imports the core's `DEFAULT_CONFIG` and PyYAML), the agent checkout at `$HERMES_HOME/hermes-agent`, and `git` for `config_map.truth_ref` (drift against `origin/main` needs a remote). `paths.node` is optional and only runs a self-check of the view's inline script. |
+| **Config** view (engine defaults ↔ effective ↔ truth ref) | `paths.venv_python` = the agent's venv (imports the core's `DEFAULT_CONFIG` and PyYAML or ruamel.yaml), the agent checkout at `$HERMES_HOME/hermes-agent`, and `git` for `config_map.truth_ref` (drift against `origin/main` needs a remote). `paths.node` is optional and only runs a self-check of the view's inline script. |
 | **Capability map** page | `paths.venv_python`, or PyYAML or ruamel.yaml in the Python that builds the pages: without either, the map says so and only shows what was used in the last 30 days. |
 | **Subscription quota** and **Keys and balances** cards | the `hermes` command, version 0.21.4 or newer: the build runs `hermes auth list` and `hermes usage --provider X --json` for the main model and its reserves. It is found next to `paths.venv_python`, in `$HERMES_HOME/hermes-agent/venv`, in `~/.local/bin` or on `PATH`; name another one in `paths.hermes_cli`, or write `off` there to ask nothing. A copy of the quota for your own scripts goes to `providers.primary.quota_cache`. |
 | **Real $ on a paid-provider card** | an Anthropic admin key in `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` in the **environment of the build** (Hermes' `.env` is not read), **or** a Cost Report CSV in `cache/` (upload it from the settings page). Other providers stay on the estimate. |
@@ -233,7 +277,7 @@ the page builds, and stderr says why.
 | whether a key works, and until when it rests | `hermes auth list`: states and times only, the names of the keys are dropped |
 | facts the agent can recall | the memory map's export (when the tab is on) |
 | cron timeline, job status, watchdogs, no-op economy | `cron/jobs.json` + `crontab -l` |
-| model chain, vision/STT/TTS, MCP servers, plugins, channels | `config.yaml`; web search and the browser also by their calls in `state.db`. `.env` and `auth.json` are never opened |
+| capability map: models, vision/STT/TTS, MCP servers, plugins, channels, web, skills | `config.yaml`, `plugins/`, `skills/`; what was used in the last 30 days: the calls and messages in `state.db` and `skills/.usage.json`. `.env` and `auth.json` are never opened |
 | gateway state, uptime, load, disk, RAM | systemd and `/proc` |
 | last sync and deploy | the autosync log and `git log` |
 | real $ | a billing export CSV or a provider Cost API, cached under `cache/`. The provider gives out thirty days; for all time the dashboard keeps each billed day, and estimates the days without a bill |
@@ -253,7 +297,7 @@ the settings page.
 | `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | default language and the list to build |
 | `timezone` | `name`, for example `Asia/Bangkok`. Absent: the zone of Hermes (`timezone` in `config.yaml`), else that of the machine. `offset_hours` and `label` override it by hand |
-| `providers` | `primary` (billing type, subscription price and since when, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) and for free keys (`"free": true`, with `model` for one model of the provider) with `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records, the bill of Anthropic from `cache/`. A list in `paid` or `free` replaces the chain as a whole |
+| `providers` | `primary` (billing type, subscription price and since when, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) and for free keys (`"free": true`, with `model` for one model of the provider); beside them `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records, the bill of Anthropic from `cache/`. A list in `paid` or `free` replaces the chain as a whole |
 | `chats`, `sources` | chat_id → name, `sessions.source` → caption |
 | `usage` | OAuth groups (SQL LIKE), tool-name grouping, the STT log pattern |
 | `cron` | nightly-consolidation job id, watchdog tiles, owner prefixes to strip, timeline categories, system crontab lines to plot |
@@ -267,7 +311,7 @@ the settings page.
 ## Settings page
 
 ```bash
-hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
+~/.hermes/hermes-agent-dashboard/bin/hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --port 8648
 ```
 
 Binds to **127.0.0.1** and expects to sit behind the same basic-auth as the pages. It looks like a regular
@@ -299,12 +343,12 @@ Safety: every POST needs the CSRF token minted at start-up and a same-host Origi
 **only paths declared in the form schema are written**, so an unknown field name cannot
 inject a key; numbers are validated (a typo is rejected, not silently stored as `0`);
 `dashboard.json` and `budgets.env` are backed up before they are replaced; "rebuild" spawns
-one fixed command; uploads are size-capped and must look like a cost export. **What the
-programs the build runs and the files it writes are not up to the browser**:
+one fixed command; uploads are size-capped and must look like a cost export. **Which
+programs the build runs and which files it reads and writes is not up to the browser**:
 `paths.hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `history_csv`,
 `config_descriptions`, `memory_map.plugin_dir`, `python`, `store`, `config_map.truth_ref` and
-`security.log_files` change only in `dashboard.json` on the server; the page does
-not show them. An uploaded export always lands in `cache/`, and the icon has to be
+`security.log_files` change only in `dashboard.json` on the server: the page has no
+fields for them, and its editor of the whole file refuses to change them. An uploaded export always lands in `cache/`, and the icon has to be
 an image inside the agent home or the engine. Whoever has the dashboard password can still
 change every other setting, including which tabs are built.
 
@@ -333,7 +377,7 @@ captions) take a `"zh"` beside `"en"`; without one the page shows the English te
 where it ships it (tagline, description, legend of the timeline).
 
 Six more languages of Hermes are there for whoever asks: German (`de`), French (`fr`), Spanish (`es`), Japanese (`ja`),
-Traditional Chinese (`zh-hant`) and Arabic (`ar`, right to left). They are off by default: add the code to the list. Their
+Traditional Chinese (`zh-hant`; `zh-TW` and `zh-HK` mean the same) and Arabic (`ar`, right to left). They are off by default: add the code to the list. Their
 texts were translated and proofread by language models, not by native speakers; corrections are welcome.
 
 English strings are the keys; `hermes_dashboard/locales/<code>.json` maps them and a missing
@@ -442,7 +486,7 @@ This is for a separate installation, which builds the pages by cron. For the plu
    are never mixed). `python` empty uses `paths.venv_python`. `dreaming` adds what the nightly review
    ([hermes-dreaming](https://github.com/itpartypattaya/hermes-dreaming)) asks about this store.
 3. Build once by hand (`bin/hermes-agent-dashboard build --config <your dashboard.json>`) and open the **Memory map** tab.
-   "Memory map unavailable" names the reason (no plugin, no store, an exporter without `--config`, a timeout); the
+   "Memory map unavailable" names the reason (no plugin, no store, a timeout, an exit code: 2 is an exporter without `--config`); the
    build log has `[section] memory-map failed: …`.
 4. Check the page is behind the password: a request without credentials must get `401`
    (`curl -s -o /dev/null -w "%{http_code}" https://your-host/`). The cron entry of `examples/crontab` rebuilds it with
@@ -467,7 +511,8 @@ of another plugin.
   The page says how many there are in all.
 * **With `plugins.isolation: host`** in `config.yaml` (not the default) Hermes gives no commands of a memory plugin, so there is no
   map inside Hermes.
-* **To do without it**, put `{"views": {"memory_map": false}}` into `dashboard.json` of the plugin.
+* **To do without it**, put `{"views": {"memory_map": false}}` into
+  `plugin-data/hermes-agent-dashboard/dashboard.json` in the home of the agent.
 
 ### Before you turn it on
 
@@ -521,13 +566,12 @@ of another plugin.
 * Reads a Hermes Agent installation's SQLite state — it is not a generic LLM-usage tool.
   Column names follow the core's `state.db` schema; a core release that renames them
   shows up as a section reading `unavailable`, not as wrong numbers.
-* The real-$ collector exists for one provider (Anthropic Cost API/CSV). Others: estimate only.
+* The real-$ collector exists for one provider (Anthropic Cost API/CSV). Others stay on an estimate, and the page says so.
 * Quotas and balances are what `hermes usage` knows: Codex, a Claude subscription, OpenRouter, OpenCode Zen. What is
   left on an API account of Anthropic, OpenAI or Gemini those providers do not tell Hermes, and the page says so.
 * The time zone is one offset, that of the moment of the build: days before the clocks changed are counted by it as well.
-* The Config view needs the agent's venv python; without it it is skipped.
-* Real money needs an export or a Cost API from your provider. A provider that publishes
-  neither stays on an estimate — and the page says so.
+* On a web server the Config view needs the agent's venv python; without it the tab says that it is unavailable, and
+  `views.config_map: false` takes it away.
 
 ## Origin
 

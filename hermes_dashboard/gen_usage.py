@@ -605,10 +605,11 @@ def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, c
 
 
 def _who_answered(main: int, reserve: int, other: int, has_reserve: bool, period: str) -> str:
-    """Routing health where "free against paid" says nothing: the main model itself is billed, or is free."""
+    """Routing health where "free against paid" says nothing: the main model itself is billed, or is free. `has_reserve` is about
+    today; `reserve` may be the requests of one that has been taken out since."""
     total = main + reserve + other
     share = main / total * 100 if total else 0
-    parts = [(_("Main model"), main, "var(--ok)")] + ([(_("Reserve models"), reserve, "var(--part)")] if has_reserve else []) \
+    parts = [(_("Main model"), main, "var(--ok)")] + ([(_("Reserve models"), reserve, "var(--part)")] if has_reserve or reserve else []) \
         + ([(_("Other models"), other, "var(--avail)")] if other else [])
     note = (_("The reserve takes over when the main model does not answer.") if has_reserve else
             _("No reserve model is set: while the main model does not answer, the agent is silent. The setting is fallback_providers in config.yaml."))
@@ -979,7 +980,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
     incomplete = bool(blank or left_out)
     total_sub = (_("price unknown") if blank and not real_total else _("spent · subscriptions and paid models") if fixed["plans"] or other_usd or out_usd else
                  _("spent · subscription {u} + paid fallback").format(u=_amount(fixed["main"])) if fixed["main"] else _("on top of the subscription"))
-    c_econ = _economics_by_usage((main_kind, main_usd), (real_paid, tile(real_paid, blank_reserve)) if any(reserves(cfg)) else (0, _("not configured")),
+    c_econ = _economics_by_usage((main_kind, main_usd), (real_paid, tile(real_paid, blank_reserve) if any(reserves(cfg)) or real_paid or paid_calls else _("not configured")),
                                  (other_usd, tile(other_usd, other_blank)), blank, cx["cache"],
                                  (fixed_usd, monthly(plans_usd, fixed["plans"]) if plans_usd else "", left_out), beside, period) if not is_sub else (
         f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics"))} · {esc(period)}</h3>'
