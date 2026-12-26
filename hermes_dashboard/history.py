@@ -13,6 +13,8 @@ import io
 from datetime import date, timedelta
 from pathlib import Path
 
+from .i18n import number
+
 def _hist_path() -> Path:
     from .config import current
     cfg = current()
@@ -90,11 +92,11 @@ def _old_value(rows: list[dict], key: str, today: str):
 
 def _fmt(kind: str, v: float) -> str:
     if kind == "usd":
-        return f"${v:.2f}"
+        return number(f"${v:.2f}")
     if kind == "tok":
         av = abs(v)
         if av >= 1_000_000:
-            return f"{v/1_000_000:.1f}M"
+            return number(f"{v/1_000_000:.1f}M")
         if av >= 1_000:
             return f"{v/1_000:.0f}K"
         return f"{v:.0f}"
@@ -116,8 +118,8 @@ def _badge(key: str, today_v: float, old_v: float) -> str:
     return f'<span class="dlt {cls}">{arrow} {sign}{val}</span>'
 
 
-def update_and_deltas(values: dict) -> dict[str, str]:
-    """Record today's values, return {field: badge_html} (empty string while history accumulates)."""
+def update(values: dict) -> dict[str, tuple]:
+    """Record today's values, return {field: (today, a week ago)}: numbers, which every language writes its own way."""
     rows = _load()
     today = date.today().isoformat()
     rows = _update(rows, today, values)
@@ -125,12 +127,12 @@ def update_and_deltas(values: dict) -> dict[str, str]:
         _write(rows)
     except OSError:
         pass
-    out = {}
-    for key in FIELDS:
-        tv = _num(values.get(key))
-        ov = _old_value(rows, key, today)
-        out[key] = _badge(key, tv, ov) if (tv is not None and ov is not None) else ""
-    return out
+    return {key: (_num(values.get(key)), _old_value(rows, key, today)) for key in FIELDS}
+
+
+def badges(change: dict[str, tuple]) -> dict[str, str]:
+    """{field: badge_html}, an empty string while history accumulates."""
+    return {key: "" if None in pair else _badge(key, *pair) for key, pair in change.items()}
 
 
 def main() -> int:
@@ -138,7 +140,7 @@ def main() -> int:
     for f in FIELDS:
         ap.add_argument("--" + f.replace("_", "-"))
     args = ap.parse_args()
-    for k, v in update_and_deltas({f: getattr(args, f) for f in FIELDS}).items():
+    for k, v in badges(update({f: getattr(args, f) for f in FIELDS})).items():
         print(f"DELTA_{k.upper()}={v!r}")
     return 0
 

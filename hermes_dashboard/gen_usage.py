@@ -28,7 +28,7 @@ from .common import (
 )
 from .config import DEFAULTS, current
 from .gen_cron import dow_label
-from .i18n import _, date_fmt, lang
+from .i18n import _, date_fmt, lang, number
 from .quota_history import QUOTA_FRESH_S
 
 # ── queries ─────────────────────────────────────────────────────────────
@@ -454,7 +454,7 @@ def paid_card(p: dict, a: dict, side: int, answers: dict, forced: dict, days: in
     period = periods.name(days)
 
     est_lbl = (_("Hermes core estimate") if est_src == "core" else _("core estimate + tariff") if est_src == "mixed"
-               else _("tariff estimate ${i}/${o} per 1M").format(i=f"{in_rate:.2f}", o=f"{out_rate:.2f}"))
+               else _("tariff estimate ${i}/${o} per 1M").format(i=number(f"{in_rate:.2f}"), o=number(f"{out_rate:.2f}")))
     if bill:
         sub = (_("real $") if bill["days"] is None else _("real $ for {n} days, an estimate for the rest").format(n=bill["days"])) + f" · {period}"
         pill = (f'<span class="pill p-part">{esc(_("PAID · billing export"))}</span>' if source == "csv"
@@ -466,7 +466,7 @@ def paid_card(p: dict, a: dict, side: int, answers: dict, forced: dict, days: in
         pill = f'<span class="pill p-part">{esc(_("PAID · usage billing"))}</span>'
         src_note = ((_("Hermes core estimate from its own price table (estimated_cost_usd).") if est_src != "tariff" else "")
                     + ("" if est_src == "core" else " " + _("Estimate by the public tariff (${i}/1M input, ${o}/1M output).").format(
-                        i=f"{in_rate:.2f}", o=f"{out_rate:.2f}")
+                        i=number(f"{in_rate:.2f}"), o=number(f"{out_rate:.2f}"))
                        + " " + _("Cache reads and writes are not part of the tariff estimate — the real bill is usually higher."))
                     ).strip() + " "
         if kind == "noprice":
@@ -687,7 +687,7 @@ def payments(since: date, on: date) -> int:
 
 def _amount(usd: float) -> str:
     """A price as its owner knows it, "$20", and a part of one, "$4.67"."""
-    return f"${usd:.0f}" if usd >= 100 or abs(usd - round(usd)) < 0.005 else f"${usd:.2f}"
+    return f"${usd:.0f}" if usd >= 100 or abs(usd - round(usd)) < 0.005 else "$" + number(f"{usd:.2f}")
 
 
 def fixed_costs(prim: dict, plans_usd: float, days: int) -> dict:

@@ -52,6 +52,36 @@ const STRINGS = {
     title: '仪表盘', refresh: '刷新', building: '正在收集数据…', first: '首次生成最多需要一分钟。',
     built: t => `生成于 ${t}`, failed: '页面未能重新生成', unavailable: '无法打开页面', again: '重试', large: '页面过大，无法在此显示。',
     enable: '请为该智能体启用插件，然后重新打开页面。'
+  },
+  'zh-hant': {
+    title: '儀表板', refresh: '重新整理', building: '正在收集資料…', first: '首次產生最多需要一分鐘。',
+    built: t => `產生於 ${t}`, failed: '頁面未能重新產生', unavailable: '無法開啟頁面', again: '重試', large: '頁面過大，無法在此顯示。',
+    enable: '請為此代理啟用外掛，然後重新開啟頁面。'
+  },
+  ja: {
+    title: 'ダッシュボード', refresh: '更新', building: 'データを集めています…', first: '初回の作成には最大 1 分かかります。',
+    built: t => `作成: ${t}`, failed: 'ページを作り直せませんでした', unavailable: 'ページを開けませんでした', again: '再試行', large: 'ページが大きすぎるため、ここには表示できません。',
+    enable: 'このエージェントでプラグインを有効にしてから、ページを開き直してください。'
+  },
+  ar: {
+    title: 'لوحة المعلومات', refresh: 'تحديث', building: 'جارٍ جمع البيانات…', first: 'يستغرق الإنشاء الأول دقيقة على الأكثر.',
+    built: t => `أُنشئت ${t}`, failed: 'لم يُعَد إنشاء الصفحة', unavailable: 'تعذّر فتح الصفحات', again: 'إعادة المحاولة', large: 'الصفحة أكبر من أن تُعرض هنا.',
+    enable: 'فعّل الإضافة لهذا الوكيل، ثم افتح الصفحة من جديد.'
+  },
+  fr: {
+    title: 'Tableau de bord', refresh: 'Actualiser', building: 'Collecte des données…', first: 'La première génération prend jusqu’à une minute.',
+    built: t => `Généré le ${t}`, failed: 'La page n’a pas été régénérée', unavailable: 'Impossible d’ouvrir les pages', again: 'Réessayer', large: 'La page est trop volumineuse pour être affichée ici.',
+    enable: 'Activez le plugin pour cet agent, puis rouvrez la page.'
+  },
+  de: {
+    title: 'Dashboard', refresh: 'Aktualisieren', building: 'Daten werden gesammelt …', first: 'Der erste Aufbau dauert bis zu einer Minute.',
+    built: t => `Erstellt: ${t}`, failed: 'Die Seite wurde nicht neu erstellt', unavailable: 'Die Seiten konnten nicht geöffnet werden', again: 'Erneut versuchen', large: 'Die Seite ist zu groß, um hier angezeigt zu werden.',
+    enable: 'Aktivieren Sie das Plugin für diesen Agenten und öffnen Sie die Seite dann erneut.'
+  },
+  es: {
+    title: 'Panel', refresh: 'Actualizar', building: 'Recopilando los datos…', first: 'La primera generación tarda hasta un minuto.',
+    built: t => `Generado: ${t}`, failed: 'La página no se volvió a generar', unavailable: 'No se pudieron abrir las páginas', again: 'Reintentar', large: 'La página es demasiado grande para mostrarla aquí.',
+    enable: 'Activa el plugin para este agente y vuelve a abrir la página.'
   }
 }
 
@@ -78,7 +108,7 @@ function Pages({ ctx }) {
   const t = usePluginI18n(ID)
   const { locale } = useI18n()
   const { renderedMode } = useTheme()
-  const lang = locale.startsWith('ru') ? 'ru' : locale.startsWith('zh') ? 'zh' : 'en'
+  const lang = STRINGS[locale] ? locale : 'en'
   const [tab, setTab] = useState('over')
   const [head, setHead] = useState({ tabs: [], about: '', ok: false, fresh: '' })
   const [height, setHeight] = useState(0)
@@ -103,11 +133,11 @@ function Pages({ ctx }) {
   const refresh = useCallback(() => {
     setProblem('')
     setState(old => ({ ...old, building: true }))
-    ctx.rest('/rebuild', { method: 'POST' }).then(now => setState(old => ({ ...old, ...now })), error => {
+    ctx.rest(`/rebuild?lang=${lang}`, { method: 'POST' }).then(now => setState(old => ({ ...old, ...now })), error => {
       setState(old => ({ ...old, building: false }))      // the page that is there stays
       setProblem(message(error))
     })
-  }, [ctx])
+  }, [ctx, lang])
 
   // Open a page: show what there is at once, and ask for a new build when it is old.
   useEffect(() => {
@@ -133,7 +163,7 @@ function Pages({ ctx }) {
     const again = () => { timer = setTimeout(look, POLL_MS) }
     const look = async () => {
       try {
-        const now = await ctx.rest('/status')
+        const now = await ctx.rest(`/status?lang=${lang}`)
         const got = now.building ? null : await load()
         if (!live) return
         errors = 0
@@ -232,7 +262,8 @@ function Pages({ ctx }) {
         ] })
     ] }),
     jsxs('div', { style: { marginTop: '0.75rem' }, children: [
-      jsx('div', { ref: bar, style: pinned ? PINNED : BAR, children: head.tabs.length ? jsx(Tabs, { onValueChange: open, value: tab, children:
+      // tabs of Radix run to the right in every language unless they are told
+      jsx('div', { ref: bar, style: pinned ? PINNED : BAR, children: head.tabs.length ? jsx(Tabs, { dir: document.documentElement.dir || undefined, onValueChange: open, value: tab, children:
         jsx(TabsList, { style: LIST, children: head.tabs.map(([key, label]) => jsx(TabsTrigger, {
           'aria-controls': PANEL, id: `${ID}-tab-${key}`, style: tabStyle(key === tab), value: key, children: label
         }, key)) }) }) : null }),
@@ -247,10 +278,11 @@ export default {
   id: ID,
   name: 'Dashboard',
   register(ctx) {
-    ctx.i18n.register({ ...STRINGS, 'zh-hant': STRINGS.zh })
-    ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(AgentPages, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: ctx.i18n.t('title'), codicon: 'dashboard' } }
-    ])
+    ctx.i18n.register(STRINGS)
+    ctx.registerMany([{ id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(AgentPages, { ctx }) }])
+    // the words of the sidebar are given once: in another language they are given again
+    const menu = () => ctx.registerMany([{ id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: ctx.i18n.t('title'), codicon: 'dashboard' } }])
+    let remove = menu()
+    ctx.i18n.onLocaleChange(() => { remove(); remove = menu() })
   }
 }

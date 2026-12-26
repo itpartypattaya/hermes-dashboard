@@ -288,7 +288,7 @@ def card(rows: list[dict] | None) -> str:
     else:
         body = "".join(
             f'<tr><td title="{esc(r["tool"])}">{esc(gen_usage.pretty_tool(r["tool"]))}</td>'
-            f'<td style="text-align:left">{esc(kind_label(r["kind"], r["code"]))}</td>'
+            f'<td style="text-align:start">{esc(kind_label(r["kind"], r["code"]))}</td>'
             f'<td><b>{r["count"]}</b></td><td>{esc(_share(r["count"], r["calls"]))}</td>'
             f'<td class="muted">{date_fmt(datetime.fromtimestamp(r["last"], tz()), "%d.%m %H:%M")}</td>'
             f'<td style="white-space:nowrap">{_by_day(r)}</td></tr>'
@@ -296,7 +296,7 @@ def card(rows: list[dict] | None) -> str:
         if len(rows) > TOP_N:
             body += f'<tr><td class="muted" colspan="6">{esc(_("…{n} more").format(n=len(rows) - TOP_N))}</td></tr>'
         body = (f'<div class="tw"><table class="jtab"><tr><th>{esc(_("Tool"))}</th>'
-                f'<th style="text-align:left">{esc(_("What goes wrong"))}</th><th>{esc(_("Times"))}</th>'
+                f'<th style="text-align:start">{esc(_("What goes wrong"))}</th><th>{esc(_("Times"))}</th>'
                 f'<th>{esc(_("Share of its calls"))}</th><th>{esc(_("Last seen"))}</th><th>{esc(_("By day"))}</th></tr>{body}</table></div>')
     return (head + f'<span class="pill p-avail">{esc(_("14 days"))}</span></div>{body}'
             '<div class="algo" style="margin-top:12px">'

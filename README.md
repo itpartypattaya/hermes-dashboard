@@ -303,12 +303,17 @@ The pages come in English, Russian and Simplified Chinese; the switch in the sid
 captions) take a `"zh"` beside `"en"`; without one the page shows the English text, or the engine's own Chinese one
 where it ships it (tagline, description, legend of the timeline).
 
+Six more languages of Hermes are there for whoever asks: German (`de`), French (`fr`), Spanish (`es`), Japanese (`ja`),
+Traditional Chinese (`zh-hant`) and Arabic (`ar`, right to left). They are off by default: add the code to the list. Their
+texts were translated and proofread by language models, not by native speakers; corrections are welcome.
+
 English strings are the keys; `hermes_dashboard/locales/<code>.json` maps them and a missing
 entry falls back to English. Each language is a separate static file (`index.html`,
 `index.ru.html`, `index.zh.html`, and the same for the capability map). To add a language: drop `locales/<code>.json` next to `ru.json`,
 list the code in `i18n.languages`, and fill in whatever
-`python tools/extract_strings.py <code>` prints as missing — the test suite fails while a
-locale is incomplete.
+`python tools/extract_strings.py <code>` prints as missing or broken (`all` instead of a code: every language in short) — the test
+suite fails while a locale is incomplete. What a language does differently from English (dates, numbers, plural forms, marks,
+direction) is in the tables of `hermes_dashboard/i18n.py`.
 
 This README is translated too: [Русский](README.ru.md), [简体中文](README.zh-CN.md). English is the source; when they
 disagree, trust the English one. The pictures are redrawn from the

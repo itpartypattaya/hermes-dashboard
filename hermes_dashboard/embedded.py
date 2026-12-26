@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .common import primary_id, yaml_get
 from .config import Config, load_config, set_current
+from .i18n import available
 from .provider_status import ADMIN_KEYS
 
 
@@ -28,7 +29,7 @@ def load(folder: Path) -> Config:
     cfg.data = Path(folder)
     cfg.nonce = secrets.token_urlsafe(16)
     raw = cfg.raw
-    raw["i18n"] = {"default": "en", "languages": ["en", "ru", "zh"]}
+    raw["i18n"] = {"default": "en", "languages": available()}      # the plugin asks for one of them, see --lang
     raw["views"].update(web_fonts=False, memory_map=(cfg.given.get("views") or {}).get("memory_map") is not False)   # the build looks whether there is one
     raw["paths"].update(out_dir=str(cfg.data / "pages"), history_csv=str(cfg.cache / "dashboard-history.csv"),
                         budgets_env=str(cfg.data / "budgets.env"), settings_url="", venv_python="")

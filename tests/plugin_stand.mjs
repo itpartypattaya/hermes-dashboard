@@ -1,6 +1,6 @@
 /* The page of the plugin without Hermes and without a browser: plugin/desktop/plugin.js as it is, on a React small enough
  * to read (state, refs that empty when their element goes, layout effects before the others). It answers the questions of a test on standard output.
- *   node plugin_stand.mjs plugin.js < scenario.js     the scenario is the body of an async function with `ui` */
+ *   node plugin_stand.mjs plugin.js [locale] < scenario.js     the scenario is the body of an async function with `ui` */
 import fs from 'node:fs'
 
 const SDK = ['Button', 'ErrorState', 'ROUTES_AREA', 'SIDEBAR_NAV_AREA', 'SandboxedFrame', 'StatusDot', 'Tabs', 'TabsList', 'TabsTrigger']
@@ -29,23 +29,30 @@ const useLayoutEffect = (run, deps) => later(() => layout, run, deps)
 
 const jsx = (type, props, key) => ({ type, props: props || {}, key })
 const listeners = new Set()
+let locale = process.argv[3] || 'en'
 const given = {
   ...Object.fromEntries(SDK.map(name => [name, name])),
-  useGatewayActivationEpoch: () => 0, useI18n: () => ({ locale: 'en' }), usePluginI18n: () => key => key, useTheme: () => ({ renderedMode: 'light' }),
+  useGatewayActivationEpoch: () => 0, useI18n: () => ({ locale }), usePluginI18n: () => key => key, useTheme: () => ({ renderedMode: 'light' }),
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, jsx, jsxs: jsx,
+  document: { documentElement: { dir: locale === 'ar' ? 'rtl' : '' } },
   window: { addEventListener: (_name, f) => listeners.add(f), removeEventListener: (_name, f) => listeners.delete(f) }
 }
 const code = fs.readFileSync(process.argv[2], 'utf8').replace(/^import \{[^}]*\} from '[^']+'$/gm, '').replace('export default', 'return')
 const plugin = new Function(...Object.keys(given), code)(...Object.values(given))
 
-const asked = [], told = [], elements = new Map()
+const asked = [], paths = [], told = [], elements = new Map(), menu = new Set(), speakers = []
 let Pages = null
 const kept = {}
 const ctx = {
   storage: { get: (key, fallback) => key in kept ? kept[key] : fallback, set: (key, value) => { kept[key] = value } },
-  i18n: { register() {}, t: key => key },
-  rest: path => new Promise(done => asked.push({ path, done })),
-  registerMany: list => { const outer = list[0].render(); Pages = outer.type(outer.props) }
+  i18n: { register() {}, t: key => `${key} in ${locale}`, onLocaleChange: hear => { speakers.push(hear) } },
+  rest: path => new Promise(done => { paths.push(path); asked.push({ path, done }) }),
+  registerMany: list => {
+    for (const one of list) if (one.render) { const outer = one.render(); Pages = outer.type(outer.props) }
+    const lines = list.filter(one => one.area === 'SIDEBAR_NAV_AREA')
+    lines.forEach(one => menu.add(one))
+    return () => lines.forEach(one => menu.delete(one))
+  }
 }
 plugin.register(ctx)
 
@@ -85,6 +92,12 @@ const ui = {
   loaded: () => { find('SandboxedFrame')[0].props.onLoad(); render() },
   click: key => { find('Tabs')[0].props.onValueChange(key); render() },
   tab: () => find('Tabs')[0].props.value,
+  press: () => { find('Button')[0].props.onClick(); render() },
+  asked: () => paths,
+  direction: () => find('Tabs')[0].props.dir,
+  menu: () => menu.size,
+  label: () => [...menu][0].data.label,
+  speak: next => { locale = next; speakers.forEach(hear => hear()); render() },
   document: () => find('SandboxedFrame')[0].props.src,
   html: () => atob(ui.document().split(',')[1]).replace(/<html[^>]*>/, '<html>'),       // without the theme and the view the plugin put in
   line: () => all(tree, one => one.props.role === 'status')[0].props.children[1].props.children,

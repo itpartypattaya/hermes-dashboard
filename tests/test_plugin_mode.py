@@ -83,8 +83,7 @@ class Case(unittest.TestCase):
 class TheBuild(Case):
     def test_an_untouched_home_gives_every_page_in_every_language(self):
         pages = self.build()
-        self.assertEqual(set(pages), {"index.html", "index.ru.html", "index.zh.html",
-                                      "connectors.html", "connectors.ru.html", "connectors.zh.html"})
+        self.assertEqual(set(pages), {f"{base}{'' if lang == 'en' else '.' + lang}.html" for base in ("index", "connectors") for lang in i18n.available()})
         for name, html in pages.items():
             self.assertIn("</html>", html, name)
 
@@ -114,7 +113,7 @@ class TheBuild(Case):
             "paths": {"out_dir": str(site), "settings_url": "settings/", "venv_python": sys.executable}, "security": {"shield_file": "SHIELD.md"},
             "views": {"web_fonts": True, "memory_map": True, "config_map": True}}), encoding="utf-8")
         pages = self.build()
-        self.assertEqual(len(pages), 6)
+        self.assertEqual(len(pages), 2 * len(i18n.available()))
         html = pages["index.html"]
         self.assertIn("Aurora", html)
         self.assertIn('<html lang="en"', html)
@@ -148,7 +147,8 @@ class TheBuild(Case):
     def test_it_has_one_name_everywhere(self):
         """The reader looks in the sidebar for the name the instructions and the market gave."""
         script = (ROOT / "plugin" / "desktop" / "plugin.js").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"title: '([^']+)'", script), ["Dashboard", "Дашборд", "仪表盘"])
+        self.assertEqual(re.findall(r"title: '([^']+)'", script),
+                         ["Dashboard", "Дашборд", "仪表盘", "儀表板", "ダッシュボード", "لوحة المعلومات", "Tableau de bord", "Dashboard", "Panel"])
         self.assertIn("name: 'Dashboard'", script)
         self.assertEqual(json.loads((ROOT / "plugin" / "dashboard" / "manifest.json").read_text(encoding="utf-8"))["label"], "Dashboard")
         self.assertIn("**Dashboard** in the sidebar", (ROOT / "plugin" / "README.md").read_text(encoding="utf-8"))
@@ -230,21 +230,23 @@ const before = Object.assign({}, ...said), named = said.filter(m => "view" in m)
 clicked.click({preventDefault() {}});
 console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open()}));
 """
+        words = {lang: json.loads((i18n.LOCALES / f"{lang}.json").read_text(encoding="utf-8"))["updated just now"] for lang in i18n.available()[1:]}
+        self.assertEqual((words["ru"], words["zh"]), ("обновлено только что", "刚刚更新"))
         for name, html in self.build().items():
             code = re.search(r"<script nonce[^>]*>(.*?)</script>", html, re.S).group(1)
             ran = subprocess.run(["node", "-e", stub.replace("CODE", json.dumps(code))], capture_output=True, text=True, encoding="utf-8", timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
             got = json.loads(ran.stdout)
-            self.assertEqual(got["before"]["fresh"], {"ru": "обновлено только что", "zh": "刚刚更新"}.get(name.split(".")[1], "updated just now"), name)
+            self.assertEqual(got["before"]["fresh"], words.get(name.split(".")[1], "updated just now"), name)
             self.assertEqual((got["before"]["height"], len(got["before"]["tabs"])), (1235, 6), name)
             self.assertEqual(got["steps"], ["v-cost", "", "v-cost", "dark", "v-over", "v-cost"], name)
             self.assertEqual(got["named"], 0, f"{name}: an echo takes the reader back to a tab already left")
             self.assertEqual(got["link"], {"type": "hd-page", "view": "over", "at": 321, "height": 1235}, name)
             self.assertEqual(got["after"], "v-over", name)
 
-    def plugin(self, scenario: str):
+    def plugin(self, scenario: str, locale: str = "en"):
         """plugin.js itself, with the clicks, the answers of the backend and the messages of the page in the order of the scenario."""
-        ran = subprocess.run(["node", str(ROOT / "tests" / "plugin_stand.mjs"), str(ROOT / "plugin" / "desktop" / "plugin.js")], input=scenario,
+        ran = subprocess.run(["node", str(ROOT / "tests" / "plugin_stand.mjs"), str(ROOT / "plugin" / "desktop" / "plugin.js"), locale], input=scenario,
                              capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
         return json.loads(ran.stdout)
@@ -259,6 +261,23 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
             await ui.answer('/page/connectors', map);
             return [ui.tab(), ui.document() === before, ui.view(), ui.html()];""")
         self.assertEqual((tab, same, view, html), ("cost", True, "cost", "<html>index</html>"), "the map comes late, and nobody waits for it any more")
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_it_asks_for_the_language_of_hermes(self):
+        """Traditional Chinese got the simplified page and six languages the English one. A language a pack adds to Hermes gets English."""
+        for locale, lang in (("de", "de"), ("zh-hant", "zh-hant"), ("ar", "ar"), ("zh", "zh"), ("pl", "en")):
+            asked = self.plugin("ui.press(); return ui.asked();", locale)
+            self.assertEqual(asked, [f"/page/index?lang={lang}", f"/rebuild?lang={lang}"], locale)
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_the_tabs_run_the_way_of_hermes(self):
+        """Hermes in Arabic is mirrored, and the tabs alone started on the left: Radix does not look at the document."""
+        self.assertEqual([self.plugin("return ui.direction() || '';", locale) for locale in ("ar", "de")], ["rtl", ""])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_the_sidebar_follows_the_language(self):
+        """The label is given to Hermes once, and stayed in the old language until the next start."""
+        self.assertEqual(self.plugin("const before = ui.label(); ui.speak('de'); return [before, ui.label(), ui.menu()];"), ["title in en", "title in de", 1])
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_tab_chosen_while_the_page_loads_is_opened_when_it_has(self):
@@ -577,12 +596,12 @@ class TheBackend(Case):
     def get(self, path, **kw):
         return self.routes["GET", path](**kw)
 
-    def rebuild(self):
-        return self.routes["POST", "/rebuild"]()
+    def rebuild(self, **kw):
+        return self.routes["POST", "/rebuild"](**kw)
 
-    def finished(self):
+    def finished(self, **kw):
         for _i in range(600):
-            now = self.get("/status")
+            now = self.get("/status", **kw)
             if not now["building"]:
                 return now
             time.sleep(0.1)
@@ -595,7 +614,6 @@ class TheBackend(Case):
         self.assertEqual(done["error"], "")
         self.assertAlmostEqual(done["built_at"], time.time(), delta=60)
         self.assertIn('<html lang="en"', self.get("/page/{name}", name="index")["html"])
-        self.assertIn('<html lang="ru"', self.get("/page/{name}", name="connectors", lang="ru")["html"])
         # nothing was compiled into the tree a reviewer has read
         self.assertEqual([f for f in files(self.root) if f.endswith(".pyc")], [])
 
@@ -613,10 +631,30 @@ class TheBackend(Case):
     def test_only_its_own_pages_are_given_out(self):
         self.data.mkdir(parents=True)
         (self.data / "secret.html").write_text("no", encoding="utf-8")
-        for name, lang in (("../secret", "en"), ("secret", "en"), ("index", "../../secret"), ("index", "de")):
+        for name, lang in (("../secret", "en"), ("secret", "en"), ("index", "../../secret"), ("index", "tlh")):
             with self.assertRaises(HTTPException) as no:
                 self.get("/page/{name}", name=name, lang=lang)
             self.assertEqual(no.exception.status_code, 404)
+
+    def test_the_language_of_hermes_is_the_one_that_is_built(self):
+        """Nine languages take nine times as long, and eight of them nobody reads."""
+        self.rebuild(lang="de")
+        self.assertEqual(self.finished(lang="de")["error"], "")
+        self.assertEqual({p.name for p in (self.data / "pages").glob("*.html")}, {"index.de.html", "connectors.de.html"})
+        self.assertIn('<html lang="de"', self.get("/page/{name}", name="index", lang="de")["html"])
+        self.assertEqual((self.get("/status")["old"], self.get("/status")["built_at"]), (True, 0.0), "there is no English page yet")
+        for call in (lambda: self.rebuild(lang="tlh"), lambda: self.get("/status", lang="../x")):
+            with self.assertRaises(HTTPException) as no:
+                call()
+            self.assertEqual(no.exception.status_code, 404)
+
+    def test_a_language_chosen_during_a_build_gets_its_turn(self):
+        """The engine lets one build at a time into a folder: a second one was sent away, and the page stayed empty with an error."""
+        self.rebuild(lang="de")
+        self.assertTrue(self.rebuild(lang="ru")["building"])
+        for lang in ("de", "ru"):
+            self.assertEqual(self.finished(lang=lang)["error"], "")
+            self.assertIn(f'<html lang="{lang}"', self.get("/page/{name}", name="index", lang=lang)["html"])
 
     def test_two_requests_start_one_build(self):
         go, ran = threading.Event(), []

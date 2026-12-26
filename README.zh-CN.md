@@ -262,9 +262,12 @@ hermes-agent-dashboard settings --config ~/.hermes/dashboard/dashboard.json --po
 要加上中文，请把它的代码加入列表（`"i18n": {"default": "en", "languages": ["en", "ru", "zh"]}`），然后重建。你自己的文字（标语、描述、
 说明文字）可以在 `"en"` 旁边加上 `"zh"`；没有的话，页面显示英文，而引擎自带中文的地方（标语、描述、时间轴图例）则显示内置的中文。
 
+Hermes 的另外六种语言可按需开启：德语（`de`）、法语（`fr`）、西班牙语（`es`）、日语（`ja`）、繁体中文（`zh-hant`）和阿拉伯语（`ar`，从右到左）。
+它们默认关闭：把代码加入列表即可。译文由语言模型翻译并校对，未经母语者审阅；欢迎指正。
+
 键就是英文字符串；`hermes_dashboard/locales/<code>.json` 提供对应翻译，缺少的条目回退为英文。每种语言是单独的静态文件
 （`index.html`、`index.ru.html`、`index.zh.html`，能力地图同理）。要添加语言：把 `locales/<code>.json` 放在 `ru.json` 旁边，
-在 `i18n.languages` 中列出该代码，并补全 `python tools/extract_strings.py <code>` 报告的缺失条目；翻译不完整时测试会失败。
+在 `i18n.languages` 中列出该代码，并补全 `python tools/extract_strings.py <code>` 报告的缺失或损坏条目（用 `all` 代替代码可概览所有语言）；翻译不完整时测试会失败。
 
 本 README 还有其他语言版本：[English](README.md)、[Русский](README.ru.md)。英文版为原文；如有出入，请以英文版为准。
 截图由 `python tools/make_screenshots.py` 根据演示数据重新生成（需要 `playwright`、`pillow`、`pyyaml` 和 Chrome；仓库的其他部分都不需要它们）。

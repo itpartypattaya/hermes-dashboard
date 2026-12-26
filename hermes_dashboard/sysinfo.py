@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .common import home, tz
 from .config import current
-from .i18n import _
+from .i18n import _, number
 
 
 def _run(cmd: list[str], timeout: int = 10) -> str:
@@ -103,7 +103,7 @@ def ram() -> tuple[str, float | None]:
             info[k] = int(v.split()[0])
         total = info["MemTotal"] / 1024 / 1024
         free = info.get("MemAvailable", 0) / 1024 / 1024
-        return (_("{free} GB\nfree of {total}").format(free=f"{free:.1f}", total=f"{total:.1f}"),
+        return (_("{free} GB\nfree of {total}").format(free=number(f"{free:.1f}"), total=number(f"{total:.1f}")),
                 (total - free) * 100 / total)
     except (OSError, KeyError, ValueError, IndexError, ZeroDivisionError):
         return "—", None
