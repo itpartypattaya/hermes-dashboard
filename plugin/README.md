@@ -18,8 +18,10 @@ A number that cannot be read is shown as "—", never as zero, and an estimate i
 | Cost: what to change | Memory |
 |---|---|
 | [![Cost, dark theme](screenshots/cost.webp)](screenshots/cost.webp) | [![Memory](screenshots/memory.webp)](screenshots/memory.webp) |
-| **Automation: the day of every cron job** | **Capability map** |
-| [![Automation](screenshots/automation.webp)](screenshots/automation.webp) | [![Capability map, dark theme](screenshots/capability-map.webp)](screenshots/capability-map.webp) |
+| **Automation: the day of every cron job** | **Memory map: what is connected with what** |
+| [![Automation](screenshots/automation.webp)](screenshots/automation.webp) | [![Memory map: names and the facts between them](screenshots/memory-map.webp)](screenshots/memory-map.webp) |
+| **Config: what is set** | **Capability map** |
+| [![Config](screenshots/config.webp)](screenshots/config.webp) | [![Capability map, dark theme](screenshots/capability-map.webp)](screenshots/capability-map.webp) |
 
 All pictures show a made-up agent.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.16.0 — 2026-12-26
 
 **The settings page, made for a person.** It was 66 fields on sixteen screens; now it is eight lines that say what is set and
 where it comes from (from Hermes, set by you, by default), and open when you click them. On top is only what the dashboard cannot
