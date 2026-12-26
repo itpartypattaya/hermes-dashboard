@@ -21,6 +21,8 @@ find out by itself, the rare settings are folded under "For experts", and paths 
   same zone.
 - The bill of Anthropic is not added to an estimate of the same calls when the main model and a reserve are both of Anthropic.
 
+## v0.15.0 — 2026-12-26
+
 **Two sections more inside Hermes.**
 
 - **Config**: what is set in `config.yaml` of the agent, by subject, with a search. Hermes writes only what differs from its
