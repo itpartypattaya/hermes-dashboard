@@ -134,13 +134,20 @@ def stated_zone(data: dict) -> dict:
 
 
 def fill_zone(cfg: Config) -> Config:
-    """The zone of a separate installation whose dashboard.json gives no offset: the one it names, else that of Hermes,
-    else that of the machine. An offset written by hand stays as it is, also where the clocks have changed since."""
+    """The zone where dashboard.json gives no offset: the one it names, else that of Hermes, else that of the machine.
+    An offset written by hand stays as it is, also where the clocks have changed since."""
     given = stated_zone(cfg.given)
     if "offset_hours" not in given:
-        from .embedded import _zone         # it starts from this module; the rule is the same inside Hermes
+        from .embedded import _zone         # it starts from this module
         cfg.raw["timezone"] = {**_zone(str(given.get("name") or yaml_get("timezone"))), **({"label": given["label"]} if given.get("label") else {})}
     return cfg
+
+
+def lost_zone(cfg: Config) -> str:
+    """The name of the zone that was asked for and not found: fill_zone() has taken that of the machine. "" = all is well."""
+    given = stated_zone(cfg.given)
+    asked = str(given.get("name") or yaml_get("timezone"))
+    return asked if "offset_hours" not in given and asked != cfg.get("timezone.name") else ""
 
 
 # The history usage_history.record() writes; connect_ro() opens it beside state.db as `kept`.
@@ -826,7 +833,7 @@ def connect_ro():
     if not p.is_file():
         return None
     try:
-        db = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        db = sqlite3.connect(p.absolute().as_uri() + "?mode=ro", uri=True)
     except sqlite3.Error:               # no permission: for the page the same as no file
         return None
     db.row_factory = sqlite3.Row

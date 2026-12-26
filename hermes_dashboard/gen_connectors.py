@@ -544,7 +544,7 @@ def _model_used(cfg: Config, provider: str, model: str) -> float:
 
 
 def _memory_provider(y: dict) -> str:
-    name = str(_section(y, "memory").get("provider") or "").strip()
+    name = _word(_section(y, "memory").get("provider"))
     return "" if name.lower() in gen_memory.BUILT_IN else name
 
 

@@ -9,7 +9,8 @@ quota, what it remembers, what failed, and what to change. Read-only: it changes
 - **Memory map**, with the Holographic memory plugin: the facts themselves, what the agent remembers, who said it, what argues with what
 - **Automation**: every cron job, when it runs and what it costs
 - **Config**: what is set in `config.yaml`, by subject and with a search; keys, ids, people and texts are not shown
-- **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed
+- **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed, and what cannot be told without
+  opening the files with keys
 
 ![The overview of a made-up agent inside Hermes](screenshots/overview.webp)
 
@@ -38,12 +39,16 @@ hermes plugins install hermes-agent-dashboard
 hermes plugins enable hermes-agent-dashboard
 ```
 
+When Hermes does not know this name, the plugin is not in its catalog yet: the
+[documentation of the dashboard](https://github.com/itpartypattaya/hermes-agent-dashboard#as-a-plugin-of-hermes) has the command that takes
+it from GitHub.
+
 Hermes Desktop shows the page only after its own part is there and on:
 
 - **The agent runs on this computer.** Restart Hermes Desktop, or press **Rescan** in the menu of **Hermes Market → Plugins**
   with an agent of this device chosen. Then turn **Dashboard** on there.
 - **The agent runs on another machine.** The commands put nothing on this computer: install the plugin from the market
-  of the app as well, and leave it installed here. The page is drawn by this computer, the numbers come from the agent.
+  of the app as well, leave it installed here, and update both together. The page is drawn by this computer, the numbers come from the agent.
 
 The sections are tabs under the title. The language and the light or dark theme are those of Hermes: **Settings → Appearance**.
 All nine languages of Hermes are there: English, 简体中文, 繁體中文, 日本語, العربية, Русский, Français, Deutsch, Español; a language
@@ -85,16 +90,16 @@ Two sections show more than counts:
   In the sections of plugins, messengers, MCP servers and secrets, and in sections it does not know, only the names of settings,
   plugins and servers, sizes and a few common words such as `polling` or `oauth` are shown. Names decide a part of this: a password under a name that
   does not sound like one, in a section of Hermes itself, can still be taken for an ordinary word.
-  `"config_map": false` in the same place switches it off.
+  `{"views": {"config_map": false}}` in the same file switches it off.
 
 **Runs**, in one build: a Python process with the engine of this plugin, `hermes auth list`, `hermes usage --provider … --json`
 for the main model and each reserve, and `hermes holographic map --json` when the memory is Holographic. The first two use the
 sign-ins of Hermes inside Hermes; the plugin sees only what they print. It starts no file of another plugin itself. Variables that look like keys, tokens or passwords are taken out of the environment of the build.
 
 **Sends** nothing of its own, no telemetry. `hermes usage` asks the providers you are signed in to for your limits. The
-one exception is yours to make: if you save an `ANTHROPIC_ADMIN_KEY` in the settings of the plugin and the main model is
-from Anthropic, the build gets that key in its environment and a second Python process asks `api.anthropic.com` for the
-real bill.
+one exception is yours to make: if you save an `ANTHROPIC_ADMIN_KEY` in the settings of the plugin, every build gets that
+key in its environment, and when the main model or a paid reserve is from Anthropic, a second Python process asks `api.anthropic.com` for
+the real bill.
 
 **Keeps**, all in `plugin-data/hermes-agent-dashboard/` in the home of the agent: the pages, the log of the last build
 (`build.log`), daily totals and quota readings (`cache/`), the counters of every conversation
@@ -109,8 +114,18 @@ request, and run no script but its own.
 
 ## Settings
 
-None are needed. To name the agent, set a subscription price, the day the subscription began or another time zone, put a `dashboard.json` into the data folder;
-the fields are described in the [documentation of the dashboard](https://github.com/itpartypattaya/hermes-agent-dashboard#configuration--dashboardjson).
+None are needed. To name the agent, set a subscription price, the day the subscription began or another time zone, put a `dashboard.json` into
+`plugin-data/hermes-agent-dashboard/` in the home of the agent, for example:
+
+```json
+{
+  "agent": {"name": "My agent"},
+  "providers": {"primary": {"subscription_usd_month": 20, "subscription_since": "2026-03-18"}}
+}
+```
+
+The fields are described in the [documentation of the dashboard](https://github.com/itpartypattaya/hermes-agent-dashboard#configuration--dashboardjson). The language,
+the fonts and the folders are not taken from this file: inside Hermes they are those of Hermes.
 
 ## What is not here
 
