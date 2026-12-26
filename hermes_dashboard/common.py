@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .config import Config, current
+from .config import ADMIN_KEYS, Config, current
 from .i18n import _, lang
 
 
@@ -126,6 +126,22 @@ def tz() -> timezone:
     return timezone(timedelta(minutes=round(hours * 60)))
 
 
+def stated_zone(data: dict) -> dict:
+    """`timezone` of dashboard.json; people also write just the name."""
+    zone = data.get("timezone")
+    return zone if isinstance(zone, dict) else {"name": zone} if zone and isinstance(zone, str) else {}
+
+
+def fill_zone(cfg: Config) -> Config:
+    """The zone of a separate installation whose dashboard.json gives no offset: the one it names, else that of Hermes,
+    else that of the machine. An offset written by hand stays as it is, also where the clocks have changed since."""
+    given = stated_zone(cfg.given)
+    if "offset_hours" not in given:
+        from .embedded import _zone         # it starts from this module; the rule is the same inside Hermes
+        cfg.raw["timezone"] = {**_zone(str(given.get("name") or yaml_get("timezone"))), **({"label": given["label"]} if given.get("label") else {})}
+    return cfg
+
+
 def today() -> date:
     """The owner's calendar day, the one local_day() puts a row into."""
     return datetime.now(tz()).date()
@@ -191,7 +207,8 @@ def _stamp() -> tuple:
 def recall(key: tuple, work, cfg: Config | None = None):
     """`work()`, kept under `key` while the agent's files stay as they are. Every card of every language asks who the
     main model is and what it used, and on a large state.db each answer is a scan of the whole usage."""
-    cfg, now = cfg or current(), _stamp()
+    cfg = cfg or current()
+    now = (_stamp(), _bill_file(cfg))
     if cfg.memo.get("stamp") != now:
         cfg.memo = {"stamp": now}
     if key not in cfg.memo:
@@ -289,19 +306,54 @@ def prices(cfg: Config | None = None) -> list[dict]:
     # the tariff may stand in `paid`, next to the label and the rank
     tariffs = {p.get("id") for p in cfg.get("providers.paid") if amount(p.get("in_per_m")) or amount(p.get("out_per_m"))}
     for p in cfg.get("providers.prices"):
-        if not p.get("id"):
+        if not p.get("id") or p.get("free"):        # a free key is not a price, see _on_free_key()
             continue
         rate = {"USD": 1, "CNY": amount(cfg.get("providers.cny_per_usd"))}.get(p.get("currency") or "USD", 0)
         month, i, o = (amount(p.get(k)) for k in ("per_month", "in_per_m", "out_per_m"))
-        # an endpoint of one's own is named by its host, and people paste the whole address
-        name = str(p["id"]).strip()
-        out.append({"id": _host(name if "://" in name else "//" + name) or name, "plan": month > 0, "usd_month": month / rate if rate > 0 else None,
+        out.append({"id": _priced_id(p), "plan": month > 0, "usd_month": month / rate if rate > 0 else None,
                     "in_per_m": i / rate if rate > 0 else 0, "out_per_m": o / rate if rate > 0 else 0, "both": month > 0 and bool(i or o or p["id"] in tariffs)})
     return out
 
 
-def price_of(pid: str, url: str = "", cfg: Config | None = None) -> dict | None:
-    """What the owner has said about the price of this provider; an endpoint of his own is named by its host."""
+def _priced_id(p: dict) -> str:
+    """An endpoint of one's own is named by its host, and people paste the whole address."""
+    name = str(p["id"]).strip()
+    return _host(name if "://" in name else "//" + name) or name
+
+
+def _free_keys(cfg: Config | None = None) -> list[tuple]:
+    """[(provider or host, model or "")]: providers.prices with "free", the keys nobody is billed for. Hermes prices a
+    call by its model and cannot tell."""
+    return [(_priced_id(p), str(p.get("model") or "")) for p in (cfg or current()).get("providers.prices") if p.get("id") and p.get("free")]
+
+
+def on_free_key(pid: str, model: str, url: str = "", cfg: Config | None = None) -> bool:
+    names = (pid, _host(url)) if pid == "custom" else (pid,)
+    return any(i in names and (not m or _model_key(model) in _model_keys([m])) for i, m in _free_keys(cfg))
+
+
+def _free_key_cond(cfg: Config | None = None, t: str = "", url: str = "base_url") -> str:
+    """SQL twin of on_free_key(), "" when no key is free. `t`: prefix of the columns, `url`: the one with the address."""
+    conds = []
+    for pid, model in _free_keys(cfg):
+        who = f"coalesce({t}billing_provider,'') = {_q(pid)}"
+        if url:
+            who = f"({who} OR coalesce({t}billing_provider,'') = 'custom' AND {_at_host(f'coalesce({url},{chr(39) * 2})', pid)})"
+        conds.append(f"({who} AND {_models_cond([model], t + 'model')})" if model else who)
+    return "(" + " OR ".join(conds) + ")" if conds else ""
+
+
+def _billed(cond: str, cfg: Config | None = None) -> str:
+    """`cond` without the calls on a free key: they are nobody's money, and no tariff is about them."""
+    free = _free_key_cond(cfg)
+    return f"({cond} AND NOT {free})" if free else cond
+
+
+def price_of(pid: str, url: str = "", cfg: Config | None = None, model: str = "") -> dict | None:
+    """What the owner has said about the price of this provider; an endpoint of his own is named by its host.
+    `model`: whose price it is, for a tariff does not concern the model on a free key."""
+    if model and on_free_key(pid, model, url, cfg):
+        return None
     names = (pid, _host(url)) if pid == "custom" else (pid,)
     return next((p for p in prices(cfg) if p["id"] in names), None)
 
@@ -365,8 +417,8 @@ def _model_keys(models) -> list:
     return sorted({k for m in models for k in (_model_key(m), _model_key(m).rpartition("/")[2])})
 
 
-def _models_cond(models) -> str:
-    return "replace(lower(coalesce(model,'')),'.','-') IN (" + ",".join(_q(k) for k in _model_keys(models)) + ")"
+def _models_cond(models, col: str = "model") -> str:
+    return f"replace(lower(coalesce({col},'')),'.','-') IN (" + ",".join(_q(k) for k in _model_keys(models)) + ")"
 
 
 def _config_provider() -> str:
@@ -410,8 +462,31 @@ def primary(cfg: Config | None = None) -> dict:
         own["subscription_usd_month"] = own["subscription_usd_month"] or price.get("usd_month") or env["subscription_usd_month"]
     elif not (own["ref_in_per_m"] or own["ref_out_per_m"]):
         own.update(ref_in_per_m=price.get("in_per_m", 0), ref_out_per_m=price.get("out_per_m", 0))
+    bill = str(stated.get("cost_cache") or _found_bill(cfg, pid))
+    if bill and any(e["id"] == pid for e in reserves(cfg)[0]):
+        bill = ""       # see reserves()
     return {**stated, **own, "id": pid, "label": str(stated.get("label") or provider_name(name or pid, url) or _("Main model")),
-            "billing": billing, "billing_stated": bool(stated.get("billing")), "url": url}
+            "billing": billing, "billing_stated": bool(stated.get("billing")), "url": url,
+            "cost_cache": bill}
+
+
+def _found_bill(cfg: Config, pid: str) -> str:
+    """The real bill where nobody named a file with it. A list of reserves in dashboard.json names its own."""
+    return _bill_file(cfg) if pid == "anthropic" and not reserves_stated(cfg) else ""
+
+
+def _bill_file(cfg: Config) -> str:
+    """Where the only collector of bills (Anthropic) writes, when it has something to collect from: a key, an uploaded
+    export, or the file itself."""
+    bill, elsewhere = cfg.cache / "anthropic_cost.json", os.environ.get("HERMES_DASHBOARD_ANTHROPIC_COST_CSV") or ""
+    return str(bill) if (bill.is_file() or any(cfg.cache.glob("*cost*.csv")) or any(map(os.environ.get, ADMIN_KEYS))
+                         or os.path.isfile(elsewhere)) else ""
+
+
+def bills(cfg: Config | None = None) -> list[str]:
+    """The files with real bills the pages read."""
+    cfg = cfg or current()
+    return list(dict.fromkeys(str(e["cost_cache"]) for e in [primary(cfg)] + reserves(cfg)[0] if e.get("cost_cache")))
 
 
 def _recorded_billing(cfg: Config, pid: str, url: str) -> str:
@@ -419,6 +494,8 @@ def _recorded_billing(cfg: Config, pid: str, url: str) -> str:
         return "subscription"       # the core books every call of this route so (agent/usage_pricing.py)
     if not pid:
         return ""
+    if on_free_key(pid, primary_model(), url, cfg):
+        return "free"
     price = price_of(pid, url, cfg)
     tariff = (amount(cfg.get("providers.primary.ref_in_per_m")) or amount(cfg.get("providers.primary.ref_out_per_m"))
               or price and (price["in_per_m"] or price["out_per_m"]))
@@ -447,7 +524,7 @@ def _seen_on_plan(pid: str) -> bool:
 
 def reserves_stated(cfg: Config | None = None) -> bool:
     cfg = cfg or current()
-    return bool(cfg.get("providers.paid") or cfg.get("providers.free"))
+    return any(p.get("id") for key in ("paid", "free") for p in cfg.get(f"providers.{key}"))
 
 
 @until_changed
@@ -455,14 +532,15 @@ def reserves(cfg: Config | None = None) -> tuple[list, list]:
     """(paid, free): the entries of dashboard.json, or else the fallback chain of config.yaml in the same shape.
 
     An entry made from config.yaml has "billing" (usage, subscription, free or local) and stands for every
-    model of its provider; "models" narrows it where the provider serves the main model or another entry too,
+    model of its provider; "steps" are the entries of config.yaml it is made of, {"rank", "model", "label"}, each a
+    reserve of its own on the page; "models" narrows it where the provider serves the main model or another entry too,
     "host" where that other one is a different endpoint of one's own: the records call them all "custom".
     """
     cfg = cfg or current()
     if reserves_stated(cfg):
         return [{**p, "in_per_m": amount(p.get("in_per_m")), "out_per_m": amount(p.get("out_per_m"))}
-                for p in cfg.get("providers.paid")], cfg.get("providers.free")
-    main, entries = primary_id(cfg), {}
+                for p in cfg.get("providers.paid") if p.get("id")], [f for f in cfg.get("providers.free") if f.get("id")]
+    main, entries, steps = primary_id(cfg), {}, 0
     main_host = _main_host(main)
     for m in yaml_maps("fallback_providers") + yaml_maps("fallback_model"):
         name, model = m.get("provider", ""), m.get("model", "")
@@ -475,21 +553,28 @@ def reserves(cfg: Config | None = None) -> tuple[list, list]:
             continue
         price = price_of(pid, url, cfg)
         billing = ("subscription" if pid == "openai-codex" or on_plan(url) or price and price["plan"] and not price["both"]
-                   or not url and _seen_on_plan(pid) else "free" if model.endswith(":free") else
+                   or not url and _seen_on_plan(pid) else "free" if model.endswith(":free") or on_free_key(pid, model, url, cfg) else
                    "local" if own_server(url) else "usage")
-        e = entries.setdefault((pid, host, billing), {"id": pid, "billing": billing, "rank": len(entries) + 1, "name": name, "url": url, "all": [],
+        e = entries.setdefault((pid, host, billing), {"id": pid, "billing": billing, "name": name, "url": url, "steps": [],
                                                  **({k: price[k] for k in ("in_per_m", "out_per_m")} if price and billing == "usage" else {})})
-        if model not in e["all"]:
-            e["all"].append(model)
+        if model not in [step["model"] for step in e["steps"]]:
+            steps += 1
+            e["steps"].append({"rank": steps, "model": model})
     routes = [(main, main_host)] + [key[:2] for key in entries]
     for (pid, host, _billing), e in entries.items():
         e["provider"] = provider_name(e.pop("name"), e.pop("url"))
-        e["label"] = e["provider"] + " " + ", ".join(m.rpartition("/")[2] for m in e["all"])
-        models = e.pop("all")
+        for step in e["steps"]:
+            step["label"] = e["provider"] + " " + step["model"].rpartition("/")[2]
+        models = [step["model"] for step in e["steps"]]
+        e["label"], e["rank"] = e["provider"] + " " + ", ".join(m.rpartition("/")[2] for m in models), e["steps"][0]["rank"]
         if host and [r[0] for r in routes].count(pid) > 1:
             e["host"] = host
-        if routes.count((pid, host)) > 1:
+        # what is free is this model, not everything the provider serves
+        if routes.count((pid, host)) > 1 or e["billing"] == "free":
             e["models"] = models
+        # an invoice is about the whole account: next to an estimate of a part of it the same calls would count twice
+        if e["billing"] == "usage" and pid != main:
+            e["cost_cache"] = _found_bill(cfg, pid)
     return ([e for e in entries.values() if e["billing"] == "usage"], [e for e in entries.values() if e["billing"] != "usage"])
 
 
@@ -507,11 +592,15 @@ def primary_cond(cfg: Config | None = None) -> str:
     shared = [provider_cond(e) for part in reserves(cfg) for e in part if e["id"] == pid and (e.get("models") or e.get("host"))]
     host = _main_host(pid)
     own = f"billing_provider={_q(pid)}" + (f" AND {_at_host('base_url', host)}" if host else "")
+    if on_free_key(pid, primary_model(), yaml_get("model.base_url") or _endpoint(_config_provider()), cfg):
+        own += f" AND {_free_key_cond(cfg)}"        # another model of this provider is paid for
+    else:
+        own = _billed(own, cfg)
     return "(" + " AND NOT ".join([own] + shared) + ")"
 
 
 def provider_cond(p: dict) -> str:
-    """WHERE fragment for one paid entry of reserves()."""
+    """WHERE fragment for one entry of reserves()."""
     parts = [f"billing_provider={_q(p['id'])}"]
     if p.get("models"):
         parts.append(_models_cond(p["models"]))
@@ -521,7 +610,7 @@ def provider_cond(p: dict) -> str:
         parts.append(f"coalesce(model,'') LIKE {_q(p['model_like'])}")
     for m in p.get("exclude_models") or []:
         parts.append(f"coalesce(model,'') <> {_q(m)}")
-    return "(" + " AND ".join(parts) + ")"
+    return "(" + " AND ".join(parts) + ")" if p.get("billing") == "free" else _billed("(" + " AND ".join(parts) + ")")
 
 
 def paid(cfg: Config | None = None) -> str:
@@ -536,7 +625,7 @@ def free_cond(cfg: Config | None = None) -> str:
     for f in reserves(cfg)[1]:
         if not f.get("id"):
             continue
-        c = provider_cond({k: f.get(k) for k in ("id", "models", "host")})
+        c = provider_cond({**{k: f.get(k) for k in ("id", "models", "host")}, "billing": f.get("billing") or "free"})
         if f.get("model"):
             c = f"({c} AND coalesce(model,'')={_q(f['model'])})"
         conds.append(c)
@@ -646,6 +735,8 @@ def is_paid_row(prov: str, model: str, cfg: Config | None = None, url: str = "")
     import fnmatch
     cfg = cfg or current()
     model = model or ""
+    if on_free_key(prov, model, url, cfg):
+        return False
     for p in reserves(cfg)[0]:
         if prov != p.get("id") or not _of_entry(p, model, url):
             continue
@@ -656,6 +747,12 @@ def is_paid_row(prov: str, model: str, cfg: Config | None = None, url: str = "")
             continue
         return True
     return False
+
+
+def _step_label(entry: dict, model: str) -> str:
+    """The reserve that has this very model, where one provider serves several."""
+    return next((step["label"] for step in entry.get("steps", []) if _model_key(model) in _model_keys([step["model"]])),
+                str(entry.get("label") or ""))
 
 
 def paid_label(prov: str, model: str = "", cfg: Config | None = None, url: str = "") -> str:
@@ -669,10 +766,10 @@ def paid_label(prov: str, model: str = "", cfg: Config | None = None, url: str =
     paid_entries, free_entries = reserves(cfg)
     for p in paid_entries:
         if prov == p.get("id") and _of_entry(p, model, url) and is_paid_row(prov, model, cfg, url):
-            return str(p.get("label") or prov)
+            return _step_label(p, model) or prov
     for p in free_entries:
         if prov == p.get("id") and _of_entry(p, model, url) and (not p.get("model") or p.get("model") == model):
-            return str(p.get("label") or prov)
+            return _step_label(p, model) or prov
     return model or prov
 
 
@@ -752,7 +849,9 @@ def usage_from(helpers: bool = True) -> str:
         counts = [f"coalesce({t}.{c},0) {c}" if c in cols else f"0 {c}" for c in
                   ("api_call_count", "input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens")]
         # NULL = the core has no price for this row, which is not the same as $0
-        prices = [f"WHEN coalesce({t}.actual_cost_usd,0) > 0 THEN {t}.actual_cost_usd"] if "actual_cost_usd" in cols else []
+        free = _free_key_cond(None, t + ".", t + ".billing_base_url" if "billing_base_url" in cols else "")
+        prices = [f"WHEN {free} THEN 0"] if free else []
+        prices += [f"WHEN coalesce({t}.actual_cost_usd,0) > 0 THEN {t}.actual_cost_usd"] if "actual_cost_usd" in cols else []
         if {"cost_status", "estimated_cost_usd"} <= cols:
             # "actual": the price a provider plugin reported itself, stored in the same column
             prices += [f"WHEN {t}.cost_status IN ('estimated','actual') THEN coalesce({t}.estimated_cost_usd,0)",
