@@ -33,13 +33,15 @@ class Style(NamedTuple):
     date: str = "%d.%m.%Y"
     decimal: str = "."
     thousands: str = " "
+    week: int = 0           # the day it begins with, 0 is Monday
 
 
 STYLES = {
+    "en": Style(week=6),
     "zh": Style("%m-%d", "%Y-%m-%d"),
-    "zh-hant": Style("%m/%d", "%Y/%m/%d", ".", ","),
-    "ja": Style("%m/%d", "%Y/%m/%d", ".", ","),
-    "ar": Style("%d/%m", "%d/%m/%Y", ".", ","),
+    "zh-hant": Style("%m/%d", "%Y/%m/%d", ".", ",", 6),
+    "ja": Style("%m/%d", "%Y/%m/%d", ".", ",", 6),
+    "ar": Style("%d/%m", "%d/%m/%Y", ".", ",", 5),
     "de": Style("%d.%m.", "%d.%m.%Y", ",", "."),
     "es": Style("%d/%m", "%d/%m/%Y", ",", "."),
     "fr": Style("%d/%m", "%d/%m/%Y", ",", "\u202f"),
@@ -119,6 +121,10 @@ def date_fmt(d, fmt: str = "%d.%m") -> str:
     style = STYLES.get(_lang, Style())
     fmt = fmt.replace("%d.%m.%Y", style.date) if "%d.%m.%Y" in fmt else fmt.replace("%d.%m", style.day)
     return d.strftime(fmt)
+
+
+def first_weekday() -> int:
+    return STYLES.get(_lang, Style()).week
 
 
 def number(text: str) -> str:

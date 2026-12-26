@@ -7,8 +7,8 @@ cache/dashboard-usage.db; the pages read both, and a conversation that state.db 
 become a second one.
 
 What is copied: when, which model and provider, how many requests and tokens, the price, the id and the title of the chat, the
-names of the tools. Never a word of a conversation. Two things more: the days of the real bill, for the provider gives out only
-the last thirty, and which models were the reserves and when, which Hermes does not write down at all.
+names of the tools. Never a word of a conversation. Three things more: the days of the real bill, for the provider gives out only
+the last thirty; which models were the reserves and when, which Hermes does not write down at all; and the times of the answers.
 """
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ TABLES = (f"CREATE TABLE IF NOT EXISTS kept_sessions({', '.join(SESSION)}, PRIMA
           "CREATE TABLE IF NOT EXISTS kept_reserves(provider, host, model, name, billing, since, until)",
           "CREATE TABLE IF NOT EXISTS kept_meta(key PRIMARY KEY, value)",
           "CREATE TABLE IF NOT EXISTS kept_bills(bill, date, usd, PRIMARY KEY(bill, date))")
+# The time is the key: Hermes copies an answer with its time when it shortens a chat or branches it, and the copy is the same answer
+ANSWERS = "CREATE TABLE IF NOT EXISTS kept_answers(at REAL PRIMARY KEY) WITHOUT ROWID"
 
 
 def record() -> None:
@@ -59,6 +61,13 @@ def record() -> None:
         _tools(db)
         _chain(db, chain)
         db.execute("COMMIT")
+        try:                        # on its own, like the bills below: the money must not depend on it
+            db.execute("BEGIN IMMEDIATE")
+            _answers(db)
+            db.execute("COMMIT")
+        except sqlite3.Error as e:
+            db.execute("ROLLBACK")
+            print(f"[usage-history] the days of the answers are not kept: {type(e).__name__}: {e}", file=sys.stderr)
         for name in bills():        # one that cannot be read must not take the conversations along
             try:
                 db.execute("BEGIN IMMEDIATE")
@@ -120,6 +129,30 @@ def _tools(db) -> None:
     db.execute("INSERT OR REPLACE INTO main.kept_tools SELECT session_id, tool_name, date(timestamp, 'unixepoch') day, count(*), min(timestamp) "
                "FROM agent.messages WHERE coalesce(tool_name, '') <> '' AND session_id IS NOT NULL AND timestamp IS NOT NULL "
                "GROUP BY session_id, tool_name, day EXCEPT SELECT * FROM main.kept_tools")
+
+
+def answers(db, schema: str) -> str:
+    """SQL for the times at which a model answered, "" where the journal does not have them. Hermes also writes down as the agent's
+    what it has sent into a chat itself (gateway/mirror.py), with nothing of a model on it, and a hidden mark where an answer was
+    stopped. In a journal without the reason an answer ended nothing tells these apart, and all are taken."""
+    there = {r[1] for r in db.execute(f"PRAGMA {schema}.table_info(messages)")}
+    if not {"role", "timestamp"} <= there:
+        return ""
+    where = f"role = 'assistant' AND typeof(timestamp) IN ('real', 'integer') AND timestamp BETWEEN 1 AND {time.time()}"
+    if "finish_reason" in there:
+        signs = [f"coalesce({c}, '') NOT IN ('', '[]')" for c in ("finish_reason", "tool_calls", "reasoning") if c in there]
+        where += f" AND ({' OR '.join(signs)})"
+    if "display_kind" in there:
+        where += " AND coalesce(display_kind, '') <> 'hidden'"
+    return f"SELECT DISTINCT timestamp at FROM {schema}.messages WHERE {where}"
+
+
+def _answers(db) -> None:
+    found = answers(db, "agent")
+    if found:
+        db.execute(ANSWERS)
+        db.execute(f"INSERT OR IGNORE INTO main.kept_answers {found}")
+        db.execute("INSERT OR IGNORE INTO main.kept_meta VALUES ('answers since', ?)", (time.time(),))
 
 
 def _chain(db, seen: list) -> None:

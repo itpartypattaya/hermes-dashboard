@@ -35,7 +35,8 @@ CREATE TABLE sessions(
   billing_provider TEXT, estimated_cost_usd REAL, cost_status TEXT, cost_source TEXT,
   api_call_count INT DEFAULT 0, chat_id TEXT, chat_type TEXT, display_name TEXT);
 CREATE TABLE messages(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, tool_name TEXT, timestamp REAL, content TEXT, tool_call_id TEXT);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, tool_name TEXT, timestamp REAL, content TEXT, tool_call_id TEXT,
+  finish_reason TEXT);
 CREATE TABLE session_model_usage(
   session_id TEXT NOT NULL, model TEXT NOT NULL, billing_provider TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '',
   api_call_count INT DEFAULT 0, input_tokens INT DEFAULT 0, output_tokens INT DEFAULT 0, cache_read_tokens INT DEFAULT 0,
@@ -584,6 +585,11 @@ def demo_past(now: float) -> list:
     return out
 
 
+def demo_answers(rows: list, now: float) -> list:
+    """What the model answered, for the calendar of the year: as many times as the conversation has requests, two minutes apart."""
+    return [(r[0], min(r[4] + 120 * n, now)) for r in rows for n in range(r[15])]
+
+
 def build_home(home: Path) -> None:
     (home / "cache").mkdir(parents=True, exist_ok=True)
     (home / "memories").mkdir(exist_ok=True)
@@ -668,6 +674,7 @@ def build_home(home: Path) -> None:
     rows += demo_past(now)
     db.executemany("INSERT OR IGNORE INTO sessions VALUES (" + ",".join("?" * 19) + ")", rows)
     db.executemany("INSERT INTO messages(session_id, role, tool_name, timestamp, content) VALUES (?,?,?,?,?)", msgs)
+    db.executemany("INSERT INTO messages(session_id, role, timestamp, finish_reason) VALUES (?,'assistant',?,'stop')", demo_answers(rows, now))
     db.executemany("INSERT INTO session_model_usage VALUES (" + ",".join("?" * 14) + ")", demo_helpers(last, now))
     demo_turns(db, now)
     demo_prompt(home, db)

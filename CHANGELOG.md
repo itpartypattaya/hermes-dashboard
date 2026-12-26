@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **The year by day**, at the bottom of the Cost tab: a cell is a day, its shade is how many requests the model answered on it. A long chat
+  fills the days it went on and not the one it began on. A day without work and a day without data look different, the numbers of the shades
+  are in the legend, and the months can be read as a table. The week begins as in the language of the page.
+- The times of the answers are kept in `cache/dashboard-usage.db`, so a chat deleted in Hermes stays in the calendar. Chats deleted before
+  the first build with the calendar are not in it, and the card says so.
+
 ## v0.17.1 — 2026-12-27
 
 **Fixes after a review of the last three releases, and the translations read again.**

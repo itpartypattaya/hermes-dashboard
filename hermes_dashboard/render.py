@@ -312,6 +312,9 @@ SCRIPT = r"""
       else if(moved) scrollBy({top: moved, behavior: "instant"});
     });
   });
+  // the calendar of the year: a finger has no pointer to rest on a day, so a touched one is named under it
+  var year = document.querySelector(".yrg");
+  if(year) year.addEventListener("click", function(e){ if(e.target.title) document.querySelector(".yrt").textContent = e.target.title; });
   var buttons = [].slice.call(document.querySelectorAll("[data-v]"));
   var views = [].slice.call(document.querySelectorAll(".view"));
   function replay(root){
