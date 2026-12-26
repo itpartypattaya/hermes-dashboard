@@ -95,7 +95,7 @@ and its settings.
 | **Overview** | **Needs attention** first: at most five rows, what happened, how long ago and where to look, what was checked and is fine, and what could not be checked, with the age of the page; then gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
 | **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then, for **7 days, 30 days or all time**, whichever you choose, the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **answers** that failed, hit the limit or cost the most; **tools that keep failing**, day by day; **what every request carries** before your first word: the agent's character, project rules, notes, skills, tool descriptions; **skills nobody uses** |
 | **Memory** | durable facts (how many are stored and how many the agent can still recall) and their growth, memory and skill edits **waiting for your approval** (number and age, never the text), bounded files against their limits, memory-tool calls, transcript count; **Holographic at work**: what was learnt, changed and forgotten in 7 and 30 days, how often the memory is used; **Dreaming at work**: how the last nights went, what waits for your answer; **does the agent see its rules**: whether SOUL.md, AGENTS.md / CLAUDE.md and the notes reached the model whole, were cut or hidden; the pipeline diagram of the memory this agent really has |
-| **Memory map** *(experimental)* | *off by default* (`views.memory_map`); inside Hermes it is the last part of **Memory** and [appears by itself](#inside-hermes); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
+| **Memory map** | *off by default* (`views.memory_map`); inside Hermes it [appears by itself](#inside-hermes); see [Memory map](#memory-map) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
 | **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry, **run history**: every job by day, failed, skipped and undelivered runs |
 | **Config** | live config map: engine defaults ↔ effective `config.yaml` ↔ a git truth ref, with a **drift** column and hand-written descriptions |
 | **Capability map** | separate page: what the agent can do, judged by the rules of Hermes itself. MCP connectors, channels, plugins, models, voice, memory, web access and skills are each marked: **works** (used in the last 30 days), **on**, **off** (and by which setting), **incomplete** (and what is missing), **not installed**, or **cannot tell** where a key decides, because files with keys are not opened |
@@ -364,10 +364,9 @@ call. It needs Hermes core installed in the same Python:
 python -m unittest discover -s contract -v
 ```
 
-## Memory map (experimental)
+## Memory map
 
-The **Memory map** tab is new and experimental: what it shows, its wording and the
-export format behind it may change between releases. In a separate installation it is off
+In a separate installation the **Memory map** tab is off
 unless `views.memory_map` is `true`; inside Hermes it [appears by itself](#inside-hermes).
 Read the risks below first.
 
@@ -419,13 +418,13 @@ To try the tab without an agent, `python tools/make_demo.py /tmp/demo` builds th
 
 ### Inside Hermes
 
-In the [plugin for Hermes](plugin/README.md) the map is the last part of the **Memory** tab, and there is nothing to
+In the [plugin for Hermes](plugin/README.md) the map is a tab of its own next to **Memory**, and there is nothing to
 turn on. The build asks for it with a command of the memory plugin, `hermes holographic map --json`, and starts no file
 of another plugin.
 
 * **It appears when** the memory of the agent is Holographic (`memory.provider: holographic`) 0.61.0 or later, with one
-  store for the whole agent (`scope: profile`, the default) and at least one fact in it. Otherwise **Memory** looks as
-  it did before, without an empty place.
+  store for the whole agent (`scope: profile`, the default) and at least one fact in it. Otherwise there is no such
+  tab.
 * **To see why it is not there**, run the command yourself: `hermes holographic map --json --max-facts 5`. Exit code 0
   is the map (it holds texts of facts), 2 means there is no map to give and the line on stderr says why; an older
   Holographic has no such command. When the command gave no usable map, `build.log` of the plugin has

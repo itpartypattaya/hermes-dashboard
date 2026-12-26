@@ -354,8 +354,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             "recall": recall, "m": m,
         }
         mmap_view = _safe("memory-map-view", lambda: gen_memory_map.view(cfg, mmap, mmap_err, every),
-                          "" if cfg.data else gen_memory_map.unavailable(cfg, None), detail=False) if mmap_on else ""
-        host["mmap"] = mmap_view if cfg.data else ""
+                          gen_memory_map.unavailable(cfg, None), detail=False) if mmap_on else ""
         banner = _safe("banner", gen_banner.build, None)
         host["attention"] = (_safe("attention-block", lambda: gen_attention.build(attention, None if banner is None else bool(banner)),
                                    gen_attention.broken()) if attention else gen_attention.broken())
@@ -379,7 +378,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                     _safe("models", gen_models.build) + _safe("helpers-card", lambda: gen_helpers.section(helpers)), cards,
                     _safe("advice-card", lambda: gen_advice.card(advice)) if advice else ""))
                 + _safe("memory-view", lambda: view_memory(cfg, k, m, deltas, host))
-                + ("" if cfg.data else mmap_view)
+                + mmap_view
                 + _safe("cron", lambda: view_cron(cfg, _safe("cron-chart", lambda: gen_cron.build(skipped or ())) + cron_runs, host))
                 + ("" if not cfg.get("views.config_map", True) else
                    _safe("config-map", lambda: gen_settings_file.view(cfg), gen_settings_file.unreadable(cfg), detail=False) if cfg.data else

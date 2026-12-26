@@ -306,6 +306,17 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
         self.assertEqual(got, [884, 539, 539, "cost"])
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_a_tab_that_is_gone_after_a_build_gives_way_to_the_overview(self):
+        """The memory map is there only while the memory plugin answers. The page then opens at the overview, and so does the tab."""
+        self.assertEqual(self.plugin("""
+            const without = {tabs: [['over', 'Overview'], ['connectors', 'Map']]}, steps = [];
+            ui.click('cost'); ui.say(without); steps.push(ui.tab(), ui.view());
+            ui.say({tabs: [['over', 'Overview'], ['cost', 'Cost'], ['connectors', 'Map']]});
+            ui.click('cost'); ui.click('connectors'); await ui.answer('/page/connectors', map);
+            ui.say(without); steps.push(ui.tab());
+            return steps;"""), ["over", "over", "connectors"], "the capability map stays open")
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_message_that_makes_no_sense_changes_nothing(self):
         """The frame is foreign content for Hermes: an odd message may not take the page of the plugin down."""
         self.assertEqual(self.plugin("""
