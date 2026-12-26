@@ -591,15 +591,17 @@ web = TestClient(web_server.app, base_url="http://127.0.0.1:9119", client=("127.
 key = {web_server._SESSION_HEADER_NAME: web_server._SESSION_TOKEN}
 at = "/api/plugins/hermes-agent-dashboard"
 stranger = [web.get(at + "/status").status_code, web.post(at + "/rebuild").status_code, web.get(at + "/page/index").status_code]
-first = web.get(at + "/status", headers=key).json()
-started = web.post(at + "/rebuild", headers=key).json()
+# the app names the language of Hermes in every question, and only its pages are built
+first = web.get(at + "/status?lang=ru", headers=key).json()
+started = web.post(at + "/rebuild?lang=ru", headers=key).json()
 for _ in range(240):
-    done = web.get(at + "/status", headers=key).json()
+    done = web.get(at + "/status?lang=ru", headers=key).json()
     if not done["building"]:
         break
     time.sleep(0.5)
 print(json.dumps({"stranger": stranger, "first": first, "started": started, "done": done,
                   "html": web.get(at + "/page/index?lang=ru", headers=key).json()["html"],
+                  "other": web.get(at + "/status?lang=de", headers=key).json()["built_at"],
                   "bad": web.get(at + "/page/config", headers=key).status_code}))
 """
         # a new home would be given the default plugins of Hermes, from the network and behind our back
@@ -613,6 +615,7 @@ print(json.dumps({"stranger": stranger, "first": first, "started": started, "don
         self.assertEqual(got["done"]["error"], "")
         self.assertIn('<html lang="ru"', got["html"])
         self.assertIn("UTC+7", got["html"])
+        self.assertEqual(got["other"], 0.0, "a language nobody asked for was built")
         self.assertEqual(got["bad"], 404)
         log = (self.home / "plugin-data" / "hermes-agent-dashboard" / "build.log").read_text(encoding="utf-8")
         self.assertNotRegex(log, r"failed|YAML|Traceback")
