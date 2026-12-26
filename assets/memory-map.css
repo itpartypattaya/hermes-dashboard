@@ -199,6 +199,7 @@
 .mm-tip{position:absolute;max-width:min(300px,80%);background:var(--ink);color:var(--void);font-size:15px;line-height:1.4;border-radius:9px;
   padding:8px 12px;pointer-events:none;overflow-wrap:anywhere}
 .mm-gs{min-width:0}
+.mm-gl{scrollbar-color:var(--ink3) transparent}
 .mm-gt{font-family:var(--f-dis);font-size:19px;font-weight:700;letter-spacing:-.04em;line-height:1.3;color:var(--ink);
   display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between;margin-bottom:10px!important;overflow-wrap:anywhere}
 .mm-gt a{font-family:var(--f-body);font-size:15px;font-weight:600;letter-spacing:0;text-decoration:underline!important;text-underline-offset:3px}

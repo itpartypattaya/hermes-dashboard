@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.17.0 — 2026-12-26
+
+**Every language of Hermes, one period for the whole Cost tab, and two maps that say more.**
+
+### Languages
 
 - **The dashboard speaks every language Hermes has.** Inside Hermes it follows all nine: new are German, French, Spanish,
   Japanese, Traditional Chinese (it got the simplified one) and Arabic, whose page runs from right to left. Dates, numbers, plural
@@ -12,6 +16,9 @@
   the settings page included. With five languages and more the switch and the rows of the settings page no longer run out of
   the page. `zh-TW` and `zh-HK` in `dashboard.json` now mean Traditional Chinese.
 - `python tools/extract_strings.py <code>` also finds translations that lost a parameter, a tag or a plural form; `all` sums up every language.
+
+### Cost
+
 **One choice of the period for the Cost tab: 7 days, 30 days, all time.** Every card, the table of models, the background tasks,
 the charts and the chats show the chosen period and agree with each other in it. The page remembers the choice, inside Hermes too.
 
@@ -31,9 +38,11 @@ the charts and the chats show the chosen period and agree with each other in it.
   known is said on the page; earlier than that nothing is guessed.
 - Money the main model cost by tokens before it was on a subscription is in "all time".
 
+### Maps
+
 - **The memory map has a tab of its own inside Hermes**, next to Memory, as in a separate installation. It used to be the last part of
   Memory, far below the rest. When there is no map to show there is no tab; when it is gone after a rebuild, the overview opens.
-- The memory map is no longer marked "experimental".
+- The memory map is no longer marked "experimental". On the dark theme the list beside the connections has a dark scrollbar.
 - **The capability map judges by the rules of Hermes.** It used to retell `config.yaml`: a plugin nobody had switched on was "YES", an MCP
   server without `enabled` was "available" although it was running, a channel written as `telegram:` was not there at all. Now
   every card says one of six things: **works** (a tool answered, a model replied or somebody wrote in the last 30 days, and when),

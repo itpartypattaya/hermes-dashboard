@@ -362,6 +362,7 @@ python -m unittest discover -s contract -v
   2 表示没有可提供的地图，原因写在 stderr 的那一行；更旧的 Holographic 没有这个命令。如果命令没有给出可用的地图，插件的 `build.log` 中会有
   `[section] memory-map: not shown (…)`。
 * **它更小**：最多 400 条事实，事实较长时更少，因为页面必须能放进 Hermes 的框架。页面会说明总共有多少条。
+* **如果 `config.yaml` 中设置了 `plugins.isolation: host`**（不是默认值），Hermes 不提供记忆插件的命令，因此 Hermes 内不会有地图。
 * **不想要它**：在插件的 `dashboard.json` 中写入 `{"views": {"memory_map": false}}`。
 
 ### 开启之前

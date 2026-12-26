@@ -436,6 +436,8 @@ of another plugin.
   `[section] memory-map: not shown (…)`.
 * **It is smaller**: at most 400 facts, fewer when they are long, because the page must fit into the frame of Hermes.
   The page says how many there are in all.
+* **With `plugins.isolation: host`** in `config.yaml` (not the default) Hermes gives no commands of a memory plugin, so there is no
+  map inside Hermes.
 * **To do without it**, put `{"views": {"memory_map": false}}` into `dashboard.json` of the plugin.
 
 ### Before you turn it on

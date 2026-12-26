@@ -79,7 +79,7 @@ Two sections show more than counts:
   agent is Holographic 0.61.0 or newer, in one store for the whole agent. The plugin
   decides what may be shown: a forgotten fact is a number and a date, a text that looks like a key is left out. What
   you make the agent forget leaves the page at the next build, not at once. At most 400 facts are drawn, fewer when they are long, and the page
-  says how many there are. To do without the map, put `{"views": {"memory_map": false}}` into `dashboard.json` (see Settings).
+  says how many there are. With `plugins.isolation: host` (not the default) Hermes gives no commands of a memory plugin, and there is no map. To do without the map, put `{"views": {"memory_map": false}}` into `dashboard.json` (see Settings).
 - **Config shows a value only if it looks like a setting**: yes or no, a number, a model, a time, a language. Of everything
   else it says that it is there: keys and passwords, addresses beyond the name of the host, ids, people, folders, prompts and other texts.
   In the sections of plugins, messengers, MCP servers and secrets, and in sections it does not know, only the names of settings,
