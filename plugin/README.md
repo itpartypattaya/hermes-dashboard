@@ -7,7 +7,7 @@ quota, what it remembers, what failed, and what to change. Read-only: it changes
 - **Cost**: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
 - **Memory**: how full the notes are, what the memory did, the rules the agent is given
 - **Automation**: every cron job, when it runs and what it costs
-- **Capability map**: connectors, plugins, channels and skills, from the real configuration
+- **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed
 
 ![The overview of a made-up agent inside Hermes](screenshots/overview.webp)
 

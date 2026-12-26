@@ -74,21 +74,22 @@ class CapabilityMap(SetupCase):
     def cards(self, build_section, y: dict) -> dict:
         return {c["nm"]: c for c in build_section(self.cfg, y, "en")}
 
-    def plugin(self, path: str, manifest: str = "plugin.yaml", body: str = "name: x\n"):
+    def plugin(self, path: str, manifest: str = "plugin.yaml", body: str = ""):
         folder = self.home / "plugins" / path
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / manifest).write_text(body, encoding="utf-8")
+        (folder / manifest).write_text(body or f"name: {folder.name}\n", encoding="utf-8")
 
     def test_the_memory_plugin_in_use_is_not_shown_as_off(self):
         """Hermes switches it on with memory.provider, not in plugins.enabled."""
         self.yaml("memory:\n  provider: holographic\n")
         self.plugin("holographic")
+        (self.home / "plugins" / "holographic" / "__init__.py").write_text("class Holographic(MemoryProvider): ...\n", encoding="utf-8")
         self.plugin("spare")
         y = {"memory": {"provider": "holographic"}, "plugins": {"enabled": ["other"]}}
         cards = self.cards(gen_connectors.build_plugins, y)
-        self.assertEqual((cards["holographic"]["status"], cards["spare"]["status"]), ("ok", "avail"))
+        self.assertEqual((cards["holographic"]["status"], cards["spare"]["status"]), ("on", "off"))
         self.yaml("memory:\n  provider: ''\n")
-        self.assertEqual(self.cards(gen_connectors.build_plugins, {"plugins": {"enabled": ["other"]}})["holographic"]["status"], "avail")
+        self.assertEqual(self.cards(gen_connectors.build_plugins, {"plugins": {"enabled": ["other"]}})["holographic"]["status"], "off")
 
     def test_a_plugin_inside_a_category_is_a_plugin(self):
         """plugins/image_gen/mine is enabled as image_gen/mine; the folder around it is not a plugin at all."""
@@ -96,7 +97,7 @@ class CapabilityMap(SetupCase):
         self.plugin("image_gen/other")
         self.plugin("flat")
         cards = self.cards(gen_connectors.build_plugins, {"plugins": {"enabled": ["image_gen/mine", "flat"]}})
-        self.assertEqual({n: c["status"] for n, c in cards.items()}, {"flat": "ok", "image_gen/mine": "ok", "image_gen/other": "avail"})
+        self.assertEqual({n: c["status"] for n, c in cards.items()}, {"flat": "on", "image_gen/mine": "on", "image_gen/other": "off"})
         self.assertEqual(cards["image_gen/mine"]["ds"], "Draws pictures.")
 
     def test_the_words_of_plugin_json(self):
@@ -110,9 +111,9 @@ class CapabilityMap(SetupCase):
         """Hermes goes to browser.cdp_url first, whatever cloud is chosen."""
         cloud = {"engine": "auto", "cloud_provider": "browserbase"}
         cards = self.cards(gen_connectors.build_web, {"browser": {**cloud, "cdp_url": "http://127.0.0.1:9222"}})
-        self.assertEqual((cards["Your own Chrome"]["status"], cards["Browserbase"]["status"]), ("ok", "avail"))
+        self.assertEqual((cards["Your own Chrome"]["status"], cards["Browserbase"]["status"]), ("on", "off"))
         self.assertNotIn("9222", str(cards), "an address is nobody's business on a page")
-        self.assertEqual(self.cards(gen_connectors.build_web, {"browser": {**cloud, "cdp_url": ""}})["Browserbase"]["status"], "ok")
+        self.assertEqual(self.cards(gen_connectors.build_web, {"browser": {**cloud, "cdp_url": ""}})["Browserbase"]["status"], "on")
 
 
 class MemoryCalls(SetupCase):

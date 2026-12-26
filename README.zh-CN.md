@@ -94,7 +94,7 @@ flowchart LR
 | **Memory map**（记忆地图）*（实验性）* | *默认关闭*（`views.memory_map`）；风险见[记忆地图（实验性）](#记忆地图实验性)。展示智能体实际记住的内容，来自 holographic 插件的只读导出：按月份以普通句子列出事实本身，最近一条新事实的时间，以及搜索已经找不到的内容；关联图；每个名字和每条事实一张卡片（来源、用文字表述的可信度、版本）；需要你处理的事项，引用双方原文并给出回复方式；最近一周，以及已遗忘和已关闭的内容（被遗忘的事实只剩编号和日期） |
 | **Automation**（自动化） | 所有 cron 任务（智能体 cron + 系统 crontab）的一日时间轴，空运行节省，按计费方式分组的任务，每个任务的 token 用量，**运行历史**：每个任务按天显示，以及失败、跳过和未送达的运行 |
 | **Config**（配置） | 实时配置对照：引擎默认值 ↔ 生效的 `config.yaml` ↔ git 中的基准引用，带 **drift**（漂移）列和人工撰写的说明 |
-| **Capability map**（能力地图） | 独立页面：MCP 连接器、渠道、插件、模型链、网络访问、自定义技能、内置技能包，全部读取自真实配置 |
+| **Capability map**（能力地图） | 独立页面：按 Hermes 自身的规则说明智能体会做什么。MCP 连接器、渠道、插件、模型、语音、记忆、网络访问和技能都有标记：**正常工作**（最近 30 天内用过）、**已开启**、**已关闭**（以及由哪项设置关闭）、**不完整**（以及缺少什么）、**未安装**，或在取决于密钥时标为**无法判断**，因为存放密钥的文件不会被打开 |
 | **Settings**（设置） | 采用同一设计体系的独立页面：每项设置一个字段，逐项编辑预算文件，上传账单 CSV，立即重建，查看构建日志 |
 
 支持深色/浅色主题切换、打印友好（`@media print` 会展开所有视图）、手机端标签栏，使用 Google Fonts（Unbounded / Onest /
@@ -148,7 +148,7 @@ $EDITOR ~/.hermes/dashboard/dashboard.json      # 名称、时区、服务商、
 | 功能 | 需要 |
 |---|---|
 | **Config** 视图（引擎默认值 ↔ 生效值 ↔ 基准引用） | `paths.venv_python` = 智能体的 venv（导入核心的 `DEFAULT_CONFIG` 和 PyYAML），位于 `$HERMES_HOME/hermes-agent` 的智能体代码，以及用于 `config_map.truth_ref` 的 `git`（与 `origin/main` 比较需要有远程仓库）。`paths.node` 可选，仅用于自检该视图的内联脚本。 |
-| **能力地图**页面 | `paths.venv_python`，或构建页面所用的 Python 中装有 PyYAML 或 ruamel.yaml：两者都没有时，地图只显示不依赖 `config.yaml` 的内容。 |
+| **能力地图**页面 | `paths.venv_python`，或构建页面所用的 Python 中装有 PyYAML 或 ruamel.yaml：两者都没有时，地图会如实说明，并且只显示最近 30 天内用过的内容。 |
 | **订阅配额**和**密钥与余额**卡片 | `hermes` 命令，0.21.4 或更新版本：构建时会对主模型及其备用模型运行 `hermes auth list` 和 `hermes usage --provider X --json`。程序会依次在 `paths.venv_python` 旁、`$HERMES_HOME/hermes-agent/venv`、`~/.local/bin` 和 `PATH` 中查找；可在 `paths.hermes_cli` 中指定其他路径，填写 `off` 则不查询。供自有脚本使用的配额副本写入 `providers.primary.quota_cache`。 |
 | **付费服务商卡片上的真实 $** | 在**构建环境**的 `HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY` 中提供 Anthropic 管理员密钥（不读取 Hermes 的 `.env`），**或者**在 `cache/` 中放入 Cost Report CSV（可在设置页面上传）。其他服务商仍使用估算。 |
 | **Memory map** 标签页 | holographic 记忆插件，其 `memory_map.py` 导出程序位于 `memory_map.plugin_dir`，并设置 `views.memory_map: true`。导出程序在独立进程中运行并有超时限制；可以展示什么由插件决定，标签页只负责绘制。导出失败时，标签页会如实说明，绝不显示数字。 |

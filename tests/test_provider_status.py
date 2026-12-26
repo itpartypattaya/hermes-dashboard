@@ -399,14 +399,15 @@ class Connections(StatusCase):
         return {c["nm"]: c for c in gen_connectors.build_web(self.cfg, settings, "en")}
 
     def test_a_search_that_is_used_is_shown_without_its_key(self):
-        self.assertEqual(self.cards({}), {})
+        """Both are there from the start (hermes_cli/config_defaults.py); that they work is shown by the calls."""
+        self.assertEqual({n: c["status"] for n, c in self.cards({}).items()}, {"Web search": "on", "Browser": "on"})
         self.tool("web_search", 2)
         self.tool("browser_navigate", 1)
-        self.assertEqual(set(self.cards({})), {"Web search", "Browser"})
+        self.assertEqual({n: c["status"] for n, c in self.cards({}).items()}, {"Web search": "ok", "Browser": "ok"})
 
     def test_a_cloud_browser_named_in_the_settings(self):
         cards = self.cards({"browser": {"cloud_provider": "browserbase", "engine": "auto"}})
-        self.assertEqual((set(cards), cards["Browserbase"]["status"]), ({"Browserbase"}, "ok"))
+        self.assertEqual((set(cards), cards["Browserbase"]["status"]), ({"Web search", "Browserbase"}, "on"))
 
 
 class NoKeyFiles(StatusCase):

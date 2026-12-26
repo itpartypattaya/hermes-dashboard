@@ -20,6 +20,7 @@ import hermes_words as hw  # noqa: F401 — no build here starts the Hermes of t
 from test_honest_numbers import DAY, HomeCase, text  # noqa: E402
 
 from hermes_dashboard import gen_skill_use as su  # noqa: E402
+from hermes_dashboard import skill_files  # noqa: E402
 
 
 class SkillCase(HomeCase):
@@ -161,8 +162,9 @@ class InThePrompt(SkillCase):
         else:
             up.symlink_to(self.root, target_is_directory=True)
         self.addCleanup(os.rmdir if sys.platform == "win32" else os.unlink, up)
-        with mock.patch.object(su, "read_text_safe", wraps=su.read_text_safe) as read:
-            self.assertEqual(self.names(), ["idle"])
+        with mock.patch.object(skill_files, "read_text_safe", wraps=skill_files.read_text_safe) as read:
+            self.assertEqual([s["name"] for s in skill_files.found()], ["idle"])
+        self.assertEqual(self.names(), ["idle"])
         self.assertEqual(sum(c.args[0].name == "SKILL.md" for c in read.call_args_list), 1)
 
 
