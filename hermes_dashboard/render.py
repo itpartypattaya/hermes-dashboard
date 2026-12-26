@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .common import esc
 from .config import Config, current
-from .i18n import HTML_LANG, _, name as lang_name
+from .i18n import HTML_LANG, RTL, _, name as lang_name
 
 ASSETS = Path(__file__).parent.parent / "assets"
 FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
@@ -39,6 +39,7 @@ POLICY = ("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inl
 LONGEST_INSIDE = 2 * 1024 * 1024 * 3 // 4 - 2048
 THEME_KEY = "hd-theme"
 LANG_KEY = "hd-lang"
+PERIOD_KEY = "hd-period"
 
 _FAVICON_CACHE: dict[str, str] = {}
 _MIME = {".ico": "image/x-icon", ".png": "image/png", ".svg": "image/svg+xml",
@@ -114,8 +115,9 @@ def read_style(name: str = "style.css") -> str:
 
 def view_list(cfg: Config) -> list[tuple[str, str]]:
     views = [("over", _("Overview")), ("cost", _("Cost")), ("mem", _("Memory")), ("cron", _("Automation"))]
-    if cfg.get("views.memory_map", False) and not cfg.data:       # inside Hermes it is a part of Memory
-        # off by default: the tab shows what the agent remembers, a choice to make, not a default
+    if cfg.get("views.memory_map", False):
+        # off by default in a separate installation: the tab shows what the agent remembers, a choice to make, not a default.
+        # Inside Hermes the build has looked by now whether there is a map
         views.insert(3, ("mmap", _("Memory map")))
     if cfg.get("views.config_map", True):
         views.append(("cfg", _("Config")))
@@ -147,11 +149,14 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
     langs = cfg.languages
     start = ('<script>try{var mt=localStorage.getItem("' + THEME_KEY + '")||'
              '(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");'
-             'document.documentElement.setAttribute("data-theme",mt)}catch(e){}</script>')
+             'document.documentElement.setAttribute("data-theme",mt);'
+             'var mp=localStorage.getItem("' + PERIOD_KEY + '");'
+             'if(/^(7|30|0)$/.test(mp))document.documentElement.setAttribute("data-period",mp)}catch(e){}</script>')
     policy = ""
     if cfg.data:
         start, policy = "", f'<meta http-equiv="Content-Security-Policy" content="{POLICY.format(nonce=cfg.nonce)}">'
     redirect = ""
+    side = ' dir="rtl"' if lang in RTL else ""
     if not cfg.data and len(langs) > 1 and base != "settings":
         # first load of the default page: honour a remembered language
         # Escaped for the same reason as cur= on the next line: a language code
@@ -161,7 +166,7 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
                     'pg={' + pages + '};if(hl&&hl!==cur&&pg[hl]&&!location.hash.match(/nolang/)){'
                     'location.replace(pg[hl]+location.hash)}}catch(e){}</script>')
     return (
-        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"><head><meta charset="utf-8">{policy}'
+        f'<!doctype html><html lang="{esc(HTML_LANG.get(lang, lang))}"{side}><head><meta charset="utf-8">{policy}'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="robots" content="noindex, nofollow">'
         f'<title>{esc(title)}</title>' + favicon_link(cfg)
@@ -288,6 +293,25 @@ SCRIPT = r"""
       });
     }, {passive:true});
   }
+  // the period of the Cost tab: every card is there three times, style.css shows the chosen one
+  var root = document.documentElement, choices = [].slice.call(document.querySelectorAll(".pers button"));
+  function period(key){
+    root.setAttribute("data-period", key);
+    choices.forEach(function(b){ b.setAttribute("aria-pressed", String(b.dataset.period === key)); });
+  }
+  if(root.getAttribute("data-period")) period(root.getAttribute("data-period"));
+  choices.forEach(function(b){
+    b.addEventListener("click", function(){
+      var at = b.getBoundingClientRect().top;
+      period(b.dataset.period);
+      if(window.hdFrame) hdFrame.period(b.dataset.period);
+      else try{ localStorage.setItem("__PERIOD_KEY__", b.dataset.period); }catch(e){}
+      // the cards above are of another height now: the button stays under the finger
+      var moved = b.getBoundingClientRect().top - at;
+      if(moved && window.hdFrame) hdFrame.shift(moved);
+      else if(moved) scrollBy({top: moved, behavior: "instant"});
+    });
+  });
   var buttons = [].slice.call(document.querySelectorAll("[data-v]"));
   var views = [].slice.call(document.querySelectorAll(".view"));
   function replay(root){
@@ -342,7 +366,9 @@ FRAME_JS = r"""
   function height(){ return Math.ceil(document.body.getBoundingClientRect().height); }
   window.hdFrame = {
     went: function(key, el){ tell({view: key, at: Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top), height: height()}); },
-    fresh: function(words){ tell({fresh: words}); }
+    fresh: function(words){ tell({fresh: words}); },
+    period: function(key){ tell({period: key}); },
+    shift: function(moved){ tell({shift: moved, height: height()}); }
   };
   tell(page);
   root.style.overflow = "hidden";
@@ -418,7 +444,8 @@ def script(built: int | None = None, every: int = 0, host: dict | None = None) -
     """`host`: what is known of the machine, for the plugin around the page. Its part goes first: the others speak through it."""
     frame = frame_script(current(), host) if current().data else ""
     fresh = "" if built is None else fresh_script(built, every)
-    return script_tag(frame + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY))
+    return script_tag(frame + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY)
+                      .replace("__PERIOD_KEY__", PERIOD_KEY))
 
 
 CONNECTORS_JS = """var q=document.getElementById('q'),btns=[].slice.call(document.querySelectorAll('.fbtn')),

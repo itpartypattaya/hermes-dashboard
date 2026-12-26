@@ -4,12 +4,12 @@ A page inside Hermes Desktop and the Webapp that shows how your agent is doing: 
 quota, what it remembers, what failed, and what to change. Read-only: it changes nothing in Hermes.
 
 - **Overview**: what needs attention, the state of the gateway and of the machine, the model chain
-- **Cost**: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
-- **Memory**: how full the notes are, what the memory did, the rules the agent is given, and, with the Holographic memory
-  plugin, a map of the facts themselves: what the agent remembers, who said it, what argues with what
+- **Cost**: for 7 days, 30 days or all time: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
+- **Memory**: how full the notes are, what the memory did, the rules the agent is given
+- **Memory map**, with the Holographic memory plugin: the facts themselves, what the agent remembers, who said it, what argues with what
 - **Automation**: every cron job, when it runs and what it costs
 - **Config**: what is set in `config.yaml`, by subject and with a search; keys, ids, people and texts are not shown
-- **Capability map**: connectors, plugins, channels and skills, from the real configuration
+- **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed
 
 ![The overview of a made-up agent inside Hermes](screenshots/overview.webp)
 
@@ -45,8 +45,10 @@ Hermes Desktop shows the page only after its own part is there and on:
 - **The agent runs on another machine.** The commands put nothing on this computer: install the plugin from the market
   of the app as well, and leave it installed here. The page is drawn by this computer, the numbers come from the agent.
 
-The sections are tabs under the title. The language (English, Russian, Chinese) and the light or dark theme are those of
-Hermes: **Settings → Appearance**. Any other language of Hermes shows the English pages.
+The sections are tabs under the title. The language and the light or dark theme are those of Hermes: **Settings → Appearance**.
+All nine languages of Hermes are there: English, 简体中文, 繁體中文, 日本語, العربية, Русский, Français, Deutsch, Español; a language
+that a pack adds to Hermes shows the English pages. The translations were made and proofread by language models, not by native
+speakers: corrections are welcome.
 
 With several agents in one Hermes, turn the plugin on for each one you want to look at. The page follows the agent you
 switch to, and each agent has its own pages in its own home.
@@ -55,13 +57,15 @@ switch to, and each agent has its own pages in its own home.
 
 When you open the page and the last build is older than 15 minutes, and when you press **Refresh**. There is no schedule,
 so comparisons with last week and the quota forecast only have the days on which you opened the page. A build runs as a
-process of its own, usually for less than a minute and for ten at most, and goes on if you leave the page.
+process of its own, usually for less than a minute and for ten at most, and goes on if you leave the page. It makes the pages of
+the language Hermes is in; after a change of the language the first page takes a build.
 
 ## What it reads, runs, sends and keeps
 
 **Reads**, in the home of the agent you are looking at: `state.db`, `cron/` (jobs and the ledger of runs), `config.yaml`,
 `SOUL.md`, `memories/`, the databases of the memory plugins and what a nightly memory review left in `cache/`, `skills/`,
-`plugins/`, `pending/`, `logs/` and `.gitignore`. Outside it: the rule files Hermes itself would load in the working folder
+`plugins/`, `pending/`, `logs/` and `.gitignore`. Of the copies of `config.yaml` in `backups/config/` only the
+chain of the reserve models is read. Outside it: the rule files Hermes itself would load in the working folder
 of the agent and above it (`.hermes.md`, `HERMES.md`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/`), and `/proc`
 (load, memory, uptime). It never opens `.env` or `auth.json`.
 
@@ -75,7 +79,7 @@ Two sections show more than counts:
   agent is Holographic 0.61.0 or newer, in one store for the whole agent. The plugin
   decides what may be shown: a forgotten fact is a number and a date, a text that looks like a key is left out. What
   you make the agent forget leaves the page at the next build, not at once. At most 400 facts are drawn, fewer when they are long, and the page
-  says how many there are. To do without the map, put `{"views": {"memory_map": false}}` into `dashboard.json` (see Settings).
+  says how many there are. With `plugins.isolation: host` (not the default) Hermes gives no commands of a memory plugin, and there is no map. To do without the map, put `{"views": {"memory_map": false}}` into `dashboard.json` (see Settings).
 - **Config shows a value only if it looks like a setting**: yes or no, a number, a model, a time, a language. Of everything
   else it says that it is there: keys and passwords, addresses beyond the name of the host, ids, people, folders, prompts and other texts.
   In the sections of plugins, messengers, MCP servers and secrets, and in sections it does not know, only the names of settings,
@@ -93,15 +97,19 @@ from Anthropic, the build gets that key in its environment and a second Python p
 real bill.
 
 **Keeps**, all in `plugin-data/hermes-agent-dashboard/` in the home of the agent: the pages, the log of the last build
-(`build.log`), daily totals and quota readings (`cache/`), and the plan, limits and state of the keys as Hermes tells them, without
+(`build.log`), daily totals and quota readings (`cache/`), the counters of every conversation
+(`cache/dashboard-usage.db`: model, tokens, money, the name of the chat, the names of the tools, no text), and the plan, limits and state of the keys as Hermes tells them, without
 the keys and their names. The pages hold names of chats and jobs and, with the map, facts from the memory, so on Linux and macOS the folder is closed to other users of the machine.
+
+A conversation you delete in Hermes keeps its tokens and money on the Cost tab, and with them the name of its chat. To forget it
+here as well, delete `cache/dashboard-usage.db`: the next build starts it anew from what Hermes still has.
 
 **The page** is shown in the sandboxed frame of Hermes. Its policy lets it load nothing from the network, send no
 request, and run no script but its own.
 
 ## Settings
 
-None are needed. To name the agent, set a subscription price or another time zone, put a `dashboard.json` into the data folder;
+None are needed. To name the agent, set a subscription price, the day the subscription began or another time zone, put a `dashboard.json` into the data folder;
 the fields are described in the [documentation of the dashboard](https://github.com/itpartypattaya/hermes-agent-dashboard#configuration--dashboardjson).
 
 ## What is not here

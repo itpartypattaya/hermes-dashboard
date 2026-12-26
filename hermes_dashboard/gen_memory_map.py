@@ -13,7 +13,7 @@ the map, off by default (`views.memory_map`). When it is on and the export fails
 reason the tab says so instead of showing numbers, and the build log gets a
 `[section] memory-map failed: …` line; the rest of the dashboard is unaffected.
 Inside Hermes the snapshot is the answer of the command `hermes holographic map`, and the map is
-the last part of the Memory tab, there only when there is something to show.
+a tab too, there only when there is something to show.
 
 Every string that comes from the snapshot is memory content written from chat
 messages, so it is escaped like any other untrusted text.
@@ -29,15 +29,13 @@ import json
 import re
 import sys
 from datetime import date, datetime
-from pathlib import Path
 
 from . import gen_memory, provider_status
 from .common import esc
 from .config import Config
-from .i18n import _, lang, pl, set_lang
+from .i18n import _, lang, number, pl, punctuate, set_lang
 from .render import read_style, script_tag
 
-ASSETS = Path(__file__).parent.parent / "assets"
 SUPPORTED_SCHEMAS = (1,)
 # The keys the view reads, and the shape each must have. A snapshot without them
 # is not a smaller map, it is a different program's output.
@@ -107,8 +105,8 @@ def collect(cfg: Config) -> dict:
     return parse(text)
 
 
-def inside(cfg: Config) -> dict | None:
-    """The snapshot for the Memory tab inside Hermes, None when there is nothing to show: then the tab says nothing of a map.
+def inside(cfg: Config, languages: list[str]) -> dict | None:
+    """The snapshot for the tab inside Hermes, None when there is nothing to show: then there is no such tab.
     A page over the limit of the frame stays blank, so a memory too large for it is asked for again with fewer facts: the
     command leaves out the oldest first and says how many there are."""
     if gen_memory.provider() != "holographic" or gen_memory.holo_stores(cfg)[0] != "profile" or not gen_memory.holo_store(cfg).is_file():
@@ -120,9 +118,9 @@ def inside(cfg: Config) -> dict | None:
             if not data["FACTS"]:
                 return None
             size = 0
-            for one in cfg.languages:
+            for one in languages:
                 set_lang(one)
-                size = max(size, len(view(cfg, data).encode("utf-8")))
+                size = max(size, len(punctuate(view(cfg, data)).encode("utf-8")))
             if size <= BYTES_INSIDE:
                 return data
             fewer = int(min(most, len(data["FACTS"])) * BYTES_INSIDE / size * 0.9)
@@ -148,7 +146,7 @@ def load(cfg: Config) -> tuple[dict | None, MapUnavailable | None]:
 def no_room() -> str:
     """In place of a map that would push the page over the limit of the frame."""
     print("[section] memory-map: not shown, the rest of the page is too long", file=sys.stderr)
-    return f'<div class="sec" id="v-mmap"><div class="card"><p style="margin:0">{_("The memory map does not fit: the rest of this page is too long.")}</p></div></div>'
+    return f'<section class="view" id="v-mmap"><div class="card"><p style="margin:0">{_("The memory map does not fit: the rest of this page is too long.")}</p></div></section>'
 
 
 # ── small formatting helpers ──────────────────────────────────────────
@@ -815,7 +813,7 @@ def panel_fact(c: _Ctx, f) -> str:
     if helpful:
         usage += " · " + pl(helpful, _("marked useful {n} time|marked useful {n} times"))
     num = f.get("trust")
-    trust = (f'{esc(trust_label(f.get("trust_level")))} ({num:.2f} {_("of 1")}). '
+    trust = (f'{esc(trust_label(f.get("trust_level")))} ({number(f"{num:.2f}")} {_("of 1")}). '
              if isinstance(num, (int, float)) else "")
     kv = (f'<dl class="mm-kv"><dt>{_("Who stands behind it")}</dt><dd>{esc(origin_label(f.get("origin")))}</dd>'
           f'<dt>{_("Recorded")}</dt><dd>{" · ".join(rec)}</dd>'
@@ -862,7 +860,7 @@ def _merged(c: _Ctx, rows: list) -> str:
 def _leans_why(c: _Ctx, rel: dict, first: int, second: int) -> str:
     sides = rel.get("sides") if isinstance(rel.get("sides"), dict) else {}
     one, two = sides.get(str(first)) or {}, sides.get(str(second)) or {}
-    num = lambda v: f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"  # noqa: E731
+    num = lambda v: number(f"{v:.2f}") if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"  # noqa: E731
     if rel.get("why") == "floor":
         return _("Search does not find №{b} at all: its trust {t} is below the floor {f}.").format(
             b=second, t=num(two.get("trust")), f=num(c.floor))
@@ -1085,24 +1083,9 @@ def panel_about(c: _Ctx, every: int) -> str:
 
 # ── the view ──────────────────────────────────────────────────────────
 
-# The "experimental" label beside the tab's title: shown also when the export failed, so it is not in memory-map.css
-# (inlined only with a map), and not in style.css, so a dashboard with the tab off stays byte-identical (Codex review)
-_LABEL_CSS = ("<style>.vh h1 .exp{display:inline-block;vertical-align:middle;margin-left:6px;font-family:var(--f-num);"
-              "font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;line-height:1.5;"
-              "color:var(--ink2);border:1px solid var(--amber);border-radius:999px;padding:1px 8px;"
-              "white-space:nowrap}</style>")
-
-
-def _style() -> str:
-    try:
-        return "<style>" + (ASSETS / "memory-map.css").read_text(encoding="utf-8") + "</style>" + _LABEL_CSS
-    except OSError:
-        return _LABEL_CSS
-
-
-def _title() -> str:
-    return (f'<h1>{_("Memory map")} <span class="exp" title="{_("A new feature: its format and rules may still change. The memory plugin’s docs/memory-map.md lists its limits.")}">'
-            f'{_("experimental")}</span></h1>')
+def _title(cfg: Config) -> str:
+    """Inside Hermes the title is the tab above the frame."""
+    return "" if cfg.data else f'<h1>{_("Memory map")}</h1>'
 
 
 def unavailable(cfg: Config, err: MapUnavailable | None) -> str:
@@ -1115,7 +1098,7 @@ def unavailable(cfg: Config, err: MapUnavailable | None) -> str:
            "exit": _("the export failed (exit code {n})").format(n=esc(err.value) if err else "?"),
            "not_json": _("the export printed something that is not JSON"),
            "schema": _("the snapshot has a format this dashboard does not know")}.get(code, _("the view could not be drawn"))
-    return (f'<section class="view" id="v-mmap">{_LABEL_CSS}<div class="vh"><div class="kick">{_("What the agent remembers")}</div>{_title()}</div>'
+    return (f'<section class="view" id="v-mmap"><div class="vh"><div class="kick">{_("What the agent remembers")}</div>{_title(cfg)}</div>'
             f'<div class="card"><h3>{_("Memory map unavailable")}</h3>'
             f'<p class="mm-small" style="margin:0">{esc(why)}. {_("Nothing is shown rather than numbers that could be wrong; the dashboard log has the details.")}</p></div>'
             f'<div class="printonly">{_("system dashboard")} · {_("Memory map")}</div></section>')
@@ -1140,13 +1123,10 @@ def view(cfg: Config, data: dict | None, err: MapUnavailable | None = None, ever
     body = "".join(f'<div class="mm-pg{" on" if key == "home" else ""}" data-pg="{key}">{html}</div>' for key, html in panels.items())
     body += "".join(f'<div class="mm-pg" data-pg="e{int(eid)}">{panel_entity(c, e)}</div>' for eid, e in sorted(c.ents.items()))
     body += "".join(f'<div class="mm-pg" data-pg="f{int(fid)}">{panel_fact(c, f)}</div>' for fid, f in sorted(c.facts.items()))
-    if cfg.data:
-        return (f'<div class="sec" id="v-mmap"><style>{read_style("memory-map.css")}</style>'
-                f'<div class="sec-h"><h2>{_("Memory map")} <span class="exp">{_("experimental")}</span></h2><span class="ln"></span>'
-                f'<span class="note">{_("what the agent remembers, fact by fact")}</span></div>'
-                f'<nav class="mm-nav">{nav}</nav>{body}</div>')
-    return (f'<section class="view" id="v-mmap">{_style()}<div class="vh">{_title()}'
-            f'<p class="mm-built">{_("Page built on {when}").format(when=f"<b>{c.built()}</b>")}</p></div>'
+    # inside Hermes the title and the time of the build are above the frame
+    top = "" if cfg.data else (f'<div class="vh">{_title(cfg)}<p class="mm-built">'
+                               f'{_("Page built on {when}").format(when=f"<b>{c.built()}</b>")}</p></div>')
+    return (f'<section class="view" id="v-mmap"><style>{read_style("memory-map.css")}</style>{top}'
             f'<nav class="mm-nav">{nav}</nav>{body}'
             f'<div class="printonly">{_("system dashboard")} · {_("Memory map")}</div></section>')
 

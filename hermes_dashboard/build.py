@@ -20,9 +20,10 @@ from pathlib import Path
 
 from . import (embedded, gen_advice, gen_approvals, gen_attention, gen_banner, gen_connectors, gen_cron, gen_cron_history,
                gen_events, gen_helpers, gen_memory_map, gen_memory_work, gen_models, gen_prompt, gen_rules, gen_security,
-               gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, provider_status, quota_history, render, sysinfo)
+               gen_settings_file, gen_skill_use, gen_tool_failures, gen_turns, gen_usage, history, periods, provider_status, quota_history, render, sysinfo,
+               usage_history)
 from .common import (active, atomic_write, bills, deliberate_paid, esc, fallback, fill_zone, fmt_tok, home,
-                     primary, primary_id, read_text_safe, recorded_id, scalar, usage_from, yaml_get)
+                     primary, primary_id, read_text_safe, recorded_id, scalar, sessions_from, usage_from, yaml_get)
 from .gen_banner import chain_card, fallback_words
 from .gen_memory import (MEMORY_UNKNOWN, facts_tile, facts_total, holo_store, _memory_dict, facts_caption, memory_facts, pct_txt, s,  # noqa: F401
                          view_memory)
@@ -34,13 +35,13 @@ from .i18n import _, punctuate, set_lang
 
 def collect_kpis(cfg: Config) -> dict:
     W7 = "started_at >= strftime('%s','now','-7 days')"
-    calls, answers = usage_from(), usage_from(helpers=False)
+    calls, answers, said = usage_from(), usage_from(helpers=False), sessions_from()
     # an incident happens when the paid model answers, however old the chat is
     LATELY = W7.replace("started_at", "last_seen")
     q = {
-        "SESS7": f"SELECT count(*) FROM sessions WHERE {active()} AND {W7}",
+        "SESS7": f"SELECT count(*) FROM {said} WHERE {active()} AND {W7}",
         "PASSIVE7": f"SELECT count(*) FROM sessions WHERE NOT ({active()}) AND {W7}",
-        "CRON7": f"SELECT count(*) FROM sessions WHERE source='cron' AND {active()} AND {W7}",
+        "CRON7": f"SELECT count(*) FROM {said} WHERE source='cron' AND {active()} AND {W7}",
         "FALLBACK7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {fallback(cfg)} AND {LATELY}",
         "PAIDCLI7": f"SELECT count(DISTINCT id) FROM {answers} WHERE {deliberate_paid(cfg)} AND {LATELY}",
         "TOK7_IN": f"SELECT coalesce(sum(input_tokens),0) FROM {calls} WHERE {W7}",
@@ -49,7 +50,7 @@ def collect_kpis(cfg: Config) -> dict:
         "TOK7_CALLS": f"SELECT coalesce(sum(api_call_count),0) FROM {calls} WHERE {W7}",
         "TOK7_CRON": f"SELECT coalesce(sum(input_tokens),0) FROM {calls} WHERE source='cron' AND {W7}",
         "MSGS": "SELECT count(*) FROM messages",
-        "SESS": f"SELECT count(*) FROM sessions WHERE {active()}",
+        "SESS": f"SELECT count(*) FROM {said} WHERE {active()}",
         "MEMCALLS": "SELECT count(*) FROM messages WHERE tool_name IN ('memory','fact_store','fact_feedback') AND timestamp >= strftime('%s','now','-30 days')",
     }
     out = {k: scalar(sql, default=None) for k, sql in q.items()}
@@ -168,7 +169,7 @@ def view_cost(cfg: Config, usage: str, analytics: str, models: str = "", cards: 
                            gen_usage.prices_from() + (f' · {_("live quota from")} <b>{esc(quota)}</b>' if quota else ""))
         + (f'<div class="sec">{advice}</div>' if advice else "")
         + (usage or f'<div class="sec"><div class="card"><div style="color:var(--ink3);font-size:13px">{_("Usage data unavailable (state.db).")}</div></div></div>')
-        + models + analytics + (f'<div class="sec">{cards}</div>' if cards else "")
+        + models + analytics + (f'<div class="sec"><p class="own">{esc(_("The cards below do not depend on the chosen period: each says itself what it covers."))}</p>{cards}</div>' if cards else "")
         + f'<div class="printonly">{_("system dashboard")} · {_("Cost")}</div></section>'
     )
 
@@ -282,9 +283,10 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     _warn_primary_mismatch(cfg)
     _safe("collectors", lambda: run_collectors(cfg))
     _safe("quota-history", quota_history.record)
+    _safe("usage-history", usage_history.record)
     k = _safe("kpis", lambda: collect_kpis(cfg), defaultdict(lambda: None))   # no number is a dash
     m = _safe("memory", lambda: memory_facts(cfg), MEMORY_UNKNOWN)
-    deltas = _safe("history", lambda: history.update_and_deltas({
+    change = _safe("history", lambda: history.update({
         "facts": k.get("FACTS"), "input7d": k.get("TOK7_IN"),
         "fallback7": k.get("FALLBACK7"), "sess7": k.get("SESS7"),
     }), {})
@@ -294,13 +296,13 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     _text, ramp = _safe("ram", sysinfo.ram, ("—", None))
     gwcls, gwdot = sysinfo.gateway_look(gw)
     every = _safe("cron-freq", lambda: next(filter(None, map(sysinfo.cron_every_minutes, ("hermes-agent-dashboard", "hermes-dashboard", "dashboard-gen"))), 0), 0)
-    skills = _safe("skills", gen_connectors.our_skill_names, [])
+    skills = _safe("skills", gen_connectors.own_skills, [])
     # The memory map asks for its snapshot once per build (it is the same in
     # every language) and only when it is on: off, nothing is spawned.
     built = int(time.time())
     mmap_on = bool(cfg.get("views.memory_map", False))
     if mmap_on and cfg.data:
-        mmap, mmap_err = _safe("memory-map", lambda: gen_memory_map.inside(cfg), None, detail=False), None
+        mmap, mmap_err = _safe("memory-map", lambda: gen_memory_map.inside(cfg, [only_lang] if only_lang else cfg.languages), None, detail=False), None
         mmap_on = cfg.raw["views"]["memory_map"] = mmap is not None       # and with it the links to the map
     else:
         mmap, mmap_err = (_safe("memory-map", lambda: gen_memory_map.load(cfg), (None, None), detail=False)
@@ -314,14 +316,14 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
     ledger = _safe("cron-ledger", gen_cron_history.read_ledger, None)
     pending = _safe("pending", gen_approvals.collect, None)
     tools = _safe("tool-results", gen_tool_failures.collect, None)
-    helpers = _safe("helpers", gen_helpers.collect, None)
+    helpers = {days: _safe("helpers", lambda: gen_helpers.collect(days), None) for days in periods.PERIODS}
     skill_use = _safe("skill-use", gen_skill_use.collect, None)
     turns = _safe("turns", gen_turns.collect, None)
     quota = _safe("quota-forecast", quota_history.forecast, None)
     prompt = _safe("prompt", gen_prompt.collect, None, detail=False)
     rules = _safe("rules", gen_rules.collect, None, detail=False)
     memwork = _safe("memory-work", lambda: gen_memory_work.collect(cfg), None, detail=False)
-    advice = _safe("advice", lambda: gen_advice.collect(helpers, tools, skill_use, turns, quota), None)
+    advice = _safe("advice", lambda: gen_advice.collect(helpers[30], tools, skill_use, turns, quota), None)
     attention = _safe("attention", lambda: gen_attention.collect(gwcls, diskp, ramp, ledger, pending, tools, quota=quota,
                                                                  rules=rules, memwork=memwork), None)
     # without the ledger "nothing was skipped" is only what nobody has checked
@@ -352,8 +354,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
             "recall": recall, "m": m,
         }
         mmap_view = _safe("memory-map-view", lambda: gen_memory_map.view(cfg, mmap, mmap_err, every),
-                          "" if cfg.data else gen_memory_map.unavailable(cfg, None), detail=False) if mmap_on else ""
-        host["mmap"] = mmap_view if cfg.data else ""
+                          gen_memory_map.unavailable(cfg, None), detail=False) if mmap_on else ""
         banner = _safe("banner", gen_banner.build, None)
         host["attention"] = (_safe("attention-block", lambda: gen_attention.build(attention, None if banner is None else bool(banner)),
                                    gen_attention.broken()) if attention else gen_attention.broken())
@@ -366,6 +367,7 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                          _safe("answers", lambda: gen_turns.card(turns)),
                          _safe("tool-failures", lambda: gen_tool_failures.card(tools)),
                          _safe("skills-unused", lambda: gen_skill_use.card(skill_use))))
+        deltas = history.badges(change)
         usage, analytics = _safe("usage", gen_usage.build, ("", ""))
         title = f'{cfg.get("agent.name")} — {_("system dashboard")}'
         page = (render.head(cfg, title, lang)
@@ -374,10 +376,10 @@ def _build_pages(cfg: Config, only_lang: str | None, out_dir: Path) -> list[Path
                 + _safe("overview", lambda: view_overview(cfg, k, deltas, host, lang))
                 + _safe("cost", lambda: view_cost(
                     cfg, usage, analytics,
-                    _safe("models", gen_models.build) + _safe("helpers-card", lambda: gen_helpers.card(helpers)), cards,
+                    _safe("models", gen_models.build) + _safe("helpers-card", lambda: gen_helpers.section(helpers)), cards,
                     _safe("advice-card", lambda: gen_advice.card(advice)) if advice else ""))
                 + _safe("memory-view", lambda: view_memory(cfg, k, m, deltas, host))
-                + ("" if cfg.data else mmap_view)
+                + mmap_view
                 + _safe("cron", lambda: view_cron(cfg, _safe("cron-chart", lambda: gen_cron.build(skipped or ())) + cron_runs, host))
                 + ("" if not cfg.get("views.config_map", True) else
                    _safe("config-map", lambda: gen_settings_file.view(cfg), gen_settings_file.unreadable(cfg), detail=False) if cfg.data else

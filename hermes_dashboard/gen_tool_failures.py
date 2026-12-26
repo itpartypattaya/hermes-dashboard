@@ -164,7 +164,7 @@ def _by_error(data: dict) -> tuple | None:
     return (kind if kind in ENVIRONMENT else status or kind), None      # GitHub's 403 can be a rate limit
 
 
-def _failure(tool: str, content) -> tuple | None:
+def how_it_failed(tool: str, content) -> tuple | None:
     """(kind, exit code or None) of a failed result, None for one that shows no failure."""
     if tool == "skill_manage" or not isinstance(content, str) or content.startswith(MULTIMODAL):
         return None
@@ -224,7 +224,7 @@ def collect(now: float | None = None) -> list[dict] | None:
                        (session, cid, int(ts)))
                 call = calls.setdefault((tool,) + key, [tool, ts, None])
                 call[1] = min(call[1], ts)
-                call[2] = call[2] or _failure(tool, content)
+                call[2] = call[2] or how_it_failed(tool, content)
         finally:
             db.close()
     except sqlite3.Error:
@@ -288,7 +288,7 @@ def card(rows: list[dict] | None) -> str:
     else:
         body = "".join(
             f'<tr><td title="{esc(r["tool"])}">{esc(gen_usage.pretty_tool(r["tool"]))}</td>'
-            f'<td style="text-align:left">{esc(kind_label(r["kind"], r["code"]))}</td>'
+            f'<td style="text-align:start">{esc(kind_label(r["kind"], r["code"]))}</td>'
             f'<td><b>{r["count"]}</b></td><td>{esc(_share(r["count"], r["calls"]))}</td>'
             f'<td class="muted">{date_fmt(datetime.fromtimestamp(r["last"], tz()), "%d.%m %H:%M")}</td>'
             f'<td style="white-space:nowrap">{_by_day(r)}</td></tr>'
@@ -296,7 +296,7 @@ def card(rows: list[dict] | None) -> str:
         if len(rows) > TOP_N:
             body += f'<tr><td class="muted" colspan="6">{esc(_("…{n} more").format(n=len(rows) - TOP_N))}</td></tr>'
         body = (f'<div class="tw"><table class="jtab"><tr><th>{esc(_("Tool"))}</th>'
-                f'<th style="text-align:left">{esc(_("What goes wrong"))}</th><th>{esc(_("Times"))}</th>'
+                f'<th style="text-align:start">{esc(_("What goes wrong"))}</th><th>{esc(_("Times"))}</th>'
                 f'<th>{esc(_("Share of its calls"))}</th><th>{esc(_("Last seen"))}</th><th>{esc(_("By day"))}</th></tr>{body}</table></div>')
     return (head + f'<span class="pill p-avail">{esc(_("14 days"))}</span></div>{body}'
             '<div class="algo" style="margin-top:12px">'

@@ -17,21 +17,29 @@ from hermes_sdk.services import DashboardServices, Services
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ("index", "connectors")
-LANGUAGES = ("en", "ru", "zh")
+LANGUAGES = {"en", *(p.stem for p in (ROOT / "hermes_dashboard" / "locales").glob("*.json"))}
 TIMEOUT_S = 600
 OLD_S = 900                 # a page older than this is built anew when it is opened
 # Names of variables that may hold a key or an address with one in it; hermes_dashboard/config.py has the same idea.
 SECRET = re.compile("KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|COOKIE|SESSION|DSN|WEBHOOK|DATABASE_URL|_PAT$|^PYTHON(?!HOME)|^HERMES_DASHBOARD_(?!HERMES_CLI$)"
                     "|^SSH_|^AWS_|^AZURE_|^GCP_|^GITHUB_|^GH_", re.I)
 
+# A build makes the pages of one language, the one Hermes is in: all of them would take many times as long.
 _lock = threading.Lock()
-_building: set = set()      # folders of the profiles whose pages are being built now
-_failed: dict = {}          # folder -> why the last build gave no pages
+_building: set = set()      # (folder of the profile, language) of the pages that are being built or wait for their turn
+_failed: dict = {}          # the same -> why the last build gave no pages
+_turns: dict = {}           # folder -> the lock of its builds: they share the history and the readings of the quota
 
 
-def _built_at(data: Path) -> float:
+def _file(data: Path, name: str, lang: str) -> Path:
+    if name not in PAGES or lang not in LANGUAGES:
+        raise HTTPException(404, "No such page")
+    return data / "pages" / (f"{name}.html" if lang == "en" else f"{name}.{lang}.html")
+
+
+def _built_at(data: Path, lang: str) -> float:
     try:
-        return (data / "pages" / "index.html").stat().st_mtime
+        return _file(data, "index", lang).stat().st_mtime
     except OSError:
         return 0.0
 
@@ -68,14 +76,15 @@ def _keep_log(data: Path, text: str) -> None:
         pass                        # the pages are there, and the last line of the log goes to the reader anyway
 
 
-def _build(data: Path, env: dict) -> None:
+def _build(data: Path, lang: str, env: dict, turn: threading.Lock) -> None:
     why = ""
     try:
-        done = subprocess.run(
-            [sys.executable, "-m", "hermes_dashboard.build", "--embedded", str(data)], env=env,
-            cwd=ROOT, stdin=subprocess.DEVNULL,     # not where Hermes was started: Python looks for modules there first
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with turn:
+            done = subprocess.run(
+                [sys.executable, "-m", "hermes_dashboard.build", "--embedded", str(data), "--lang", lang], env=env,
+                cwd=ROOT, stdin=subprocess.DEVNULL,     # not where Hermes was started: Python looks for modules there first
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         _keep_log(data, done.stderr)
         if done.returncode:
             why = (done.stderr.strip().splitlines() or [f"exit code {done.returncode}"])[-1][:300]
@@ -83,10 +92,10 @@ def _build(data: Path, env: dict) -> None:
         why = f"{type(error).__name__}: {error}"[:300]
     finally:
         with _lock:
-            _building.discard(data)
-            _failed.pop(data, None)
+            _building.discard((data, lang))
+            _failed.pop((data, lang), None)
             if why:
-                _failed[data] = why
+                _failed[data, lang] = why
 
 
 class AgentPages:
@@ -99,36 +108,37 @@ class AgentPages:
             except RuntimeError as error:       # switched off for the agent the reader looks at
                 raise HTTPException(409, str(error)) from error
 
-        def state(data: Path) -> dict:
-            built = _built_at(data)
+        def state(data: Path, lang: str) -> dict:
+            built = _built_at(data, lang)
             with _lock:
-                return {"built_at": built, "old": time.time() - built > OLD_S, "building": data in _building, "error": _failed.get(data, "")}
+                return {"built_at": built, "old": time.time() - built > OLD_S, "building": (data, lang) in _building, "error": _failed.get((data, lang), "")}
 
         @routes.get("/status")
-        def status() -> dict:
-            return state(own().data_dir)
+        def status(lang: str = "en") -> dict:
+            return state(own().data_dir, lang)
 
         @routes.post("/rebuild")
-        def rebuild() -> dict:
+        def rebuild(lang: str = "en") -> dict:
             mine = own()
             data, env = mine.data_dir, _environment(mine)
+            _file(data, "index", lang)      # a language there is
             data.mkdir(parents=True, exist_ok=True)
             data.chmod(0o700)       # the pages name chats and jobs
             with _lock:
-                start = data not in _building
-                _building.add(data)
+                start = (data, lang) not in _building
+                _building.add((data, lang))
+                turn = _turns.setdefault(data, threading.Lock())
             if start:
-                threading.Thread(target=_build, args=(data, env), name="agent-pages", daemon=True).start()
-            return state(data)
+                threading.Thread(target=_build, args=(data, lang, env, turn), name="agent-pages", daemon=True).start()
+            return state(data, lang)
 
         @routes.get("/page/{name}")
         def page(name: str, lang: str = "en") -> dict:
-            if name not in PAGES or lang not in LANGUAGES:
-                raise HTTPException(404, "No such page")
             data = own().data_dir
-            now = state(data)       # before the page: a build that ends in between is then fetched once more, not missed
+            file = _file(data, name, lang)
+            now = state(data, lang)     # before the page: a build that ends in between is then fetched once more, not missed
             try:
-                html = (data / "pages" / (f"{name}.html" if lang == "en" else f"{name}.{lang}.html")).read_text(encoding="utf-8")
+                html = file.read_text(encoding="utf-8")
             except OSError:
                 html = ""
             return {**now, "html": html}

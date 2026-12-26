@@ -52,15 +52,47 @@ const STRINGS = {
     title: '仪表盘', refresh: '刷新', building: '正在收集数据…', first: '首次生成最多需要一分钟。',
     built: t => `生成于 ${t}`, failed: '页面未能重新生成', unavailable: '无法打开页面', again: '重试', large: '页面过大，无法在此显示。',
     enable: '请为该智能体启用插件，然后重新打开页面。'
+  },
+  'zh-hant': {
+    title: '儀表板', refresh: '重新整理', building: '正在收集資料…', first: '首次產生最多需要一分鐘。',
+    built: t => `產生於 ${t}`, failed: '頁面未能重新產生', unavailable: '無法開啟頁面', again: '重試', large: '頁面過大，無法在此顯示。',
+    enable: '請為此代理啟用外掛，然後重新開啟頁面。'
+  },
+  ja: {
+    title: 'ダッシュボード', refresh: '更新', building: 'データを集めています…', first: '初回の作成には最大 1 分かかります。',
+    built: t => `作成: ${t}`, failed: 'ページを作り直せませんでした', unavailable: 'ページを開けませんでした', again: '再試行', large: 'ページが大きすぎるため、ここには表示できません。',
+    enable: 'このエージェントでプラグインを有効にしてから、ページを開き直してください。'
+  },
+  ar: {
+    title: 'لوحة المعلومات', refresh: 'تحديث', building: 'جارٍ جمع البيانات…', first: 'يستغرق الإنشاء الأول دقيقة على الأكثر.',
+    built: t => `أُنشئت ${t}`, failed: 'لم يُعَد إنشاء الصفحة', unavailable: 'تعذّر فتح الصفحات', again: 'إعادة المحاولة', large: 'الصفحة أكبر من أن تُعرض هنا.',
+    enable: 'فعّل الإضافة لهذا الوكيل، ثم افتح الصفحة من جديد.'
+  },
+  fr: {
+    title: 'Tableau de bord', refresh: 'Actualiser', building: 'Collecte des données…', first: 'La première génération prend jusqu’à une minute.',
+    built: t => `Généré le ${t}`, failed: 'La page n’a pas été régénérée', unavailable: 'Impossible d’ouvrir les pages', again: 'Réessayer', large: 'La page est trop volumineuse pour être affichée ici.',
+    enable: 'Activez le plugin pour cet agent, puis rouvrez la page.'
+  },
+  de: {
+    title: 'Dashboard', refresh: 'Aktualisieren', building: 'Daten werden gesammelt …', first: 'Der erste Aufbau dauert bis zu einer Minute.',
+    built: t => `Erstellt: ${t}`, failed: 'Die Seite wurde nicht neu erstellt', unavailable: 'Die Seiten konnten nicht geöffnet werden', again: 'Erneut versuchen', large: 'Die Seite ist zu groß, um hier angezeigt zu werden.',
+    enable: 'Aktivieren Sie das Plugin für diesen Agenten und öffnen Sie die Seite dann erneut.'
+  },
+  es: {
+    title: 'Panel', refresh: 'Actualizar', building: 'Recopilando los datos…', first: 'La primera generación tarda hasta un minuto.',
+    built: t => `Generado: ${t}`, failed: 'La página no se volvió a generar', unavailable: 'No se pudieron abrir las páginas', again: 'Reintentar', large: 'La página es demasiado grande para mostrarla aquí.',
+    enable: 'Activa el plugin para este agente y vuelve a abrir la página.'
   }
 }
 
 const isKey = said => typeof said === 'string' && /^\w+$/.test(said)
 const message = error => String(error?.message || error)
 
-/** The theme and the view go into the document itself: a frame without an origin remembers neither. */
-function dataUrl(html, theme, view) {
-  const attributes = ` data-theme="${theme === 'dark' ? 'dark' : 'light'}"` + (/^[\w-]+$/.test(view) ? ` data-view="${view}"` : '')
+const isPeriod = said => typeof said === 'string' && /^(7|30|0)$/.test(said)
+
+/** The theme, the view and the period go into the document itself: a frame without an origin remembers none of them. */
+function dataUrl(html, theme, view, period) {
+  const attributes = ` data-theme="${theme === 'dark' ? 'dark' : 'light'}"` + (/^[\w-]+$/.test(view) ? ` data-view="${view}"` : '') + (isPeriod(period) ? ` data-period="${period}"` : '')
   const bytes = new TextEncoder().encode(html.replace('<html', () => '<html' + attributes))
   let text = ''
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
@@ -76,7 +108,7 @@ function Pages({ ctx }) {
   const t = usePluginI18n(ID)
   const { locale } = useI18n()
   const { renderedMode } = useTheme()
-  const lang = locale.startsWith('ru') ? 'ru' : locale.startsWith('zh') ? 'zh' : 'en'
+  const lang = STRINGS[locale] ? locale : 'en'
   const [tab, setTab] = useState('over')
   const [head, setHead] = useState({ tabs: [], about: '', ok: false, fresh: '' })
   const [height, setHeight] = useState(0)
@@ -92,6 +124,7 @@ function Pages({ ctx }) {
   const bar = useRef(null)
   const view = useRef('over')
   const theme = useRef(renderedMode)
+  const period = useRef(ctx.storage?.get('period', ''))
   const tried = useRef(false)
   theme.current = renderedMode
 
@@ -100,11 +133,11 @@ function Pages({ ctx }) {
   const refresh = useCallback(() => {
     setProblem('')
     setState(old => ({ ...old, building: true }))
-    ctx.rest('/rebuild', { method: 'POST' }).then(now => setState(old => ({ ...old, ...now })), error => {
+    ctx.rest(`/rebuild?lang=${lang}`, { method: 'POST' }).then(now => setState(old => ({ ...old, ...now })), error => {
       setState(old => ({ ...old, building: false }))      // the page that is there stays
       setProblem(message(error))
     })
-  }, [ctx])
+  }, [ctx, lang])
 
   // Open a page: show what there is at once, and ask for a new build when it is old.
   useEffect(() => {
@@ -130,7 +163,7 @@ function Pages({ ctx }) {
     const again = () => { timer = setTimeout(look, POLL_MS) }
     const look = async () => {
       try {
-        const now = await ctx.rest('/status')
+        const now = await ctx.rest(`/status?lang=${lang}`)
         const got = now.building ? null : await load()
         if (!live) return
         errors = 0
@@ -154,14 +187,23 @@ function Pages({ ctx }) {
       const tabs = Array.isArray(said.tabs) ? Array.from(said.tabs) : []      // a list may come with holes, which every() skips
       if (tabs.length && tabs.every(one => Array.isArray(one) && isKey(one[0]) && typeof one[1] === 'string')) {
         setHead(old => ({ ...old, tabs, about: typeof said.about === 'string' ? said.about : '', ok: said.ok === true }))
+        if (!tabs.some(([key]) => key === view.current)) {      // there is no such view any more, and the page is at its first
+          view.current = 'over'
+          setTab(old => (old === 'connectors' ? old : 'over'))
+        }
       }
       if (typeof said.fresh === 'string') setHead(old => ({ ...old, fresh: said.fresh }))
+      if (isPeriod(said.period)) {
+        period.current = said.period
+        ctx.storage?.set('period', said.period)
+      }
       if (Number.isFinite(said.height) && said.height > 0) setHeight(said.height)
       if (said.page === 'connectors') setTab('connectors')
       else if (isKey(said.view) || (said.page === 'index' && said.view === '')) {
         view.current = said.view || 'over'
         setTab(view.current)
       }
+      if (Number.isFinite(said.shift)) setJump({ shift: said.shift })     // the page changed above what the reader pressed
       if (Number.isFinite(said.at) && said.at >= 0) setJump({ at: said.at })
     }
     window.addEventListener('message', hear)
@@ -179,6 +221,7 @@ function Pages({ ctx }) {
   // Only Hermes can scroll to a card in the frame: the page in it has no scrollbar, and may not move the one around it.
   useLayoutEffect(() => {
     if (!jump || !scroller.current || !box.current) return
+    if (jump.shift !== undefined) { scroller.current.scrollTop += jump.shift; return }
     const top = box.current.getBoundingClientRect().top - scroller.current.getBoundingClientRect().top + scroller.current.scrollTop
     scroller.current.scrollTop = top + jump.at - bar.current.offsetHeight - 16
   }, [jump])
@@ -192,7 +235,7 @@ function Pages({ ctx }) {
   }
 
   const html = state?.html || ''
-  const src = useMemo(() => (html ? dataUrl(html, theme.current, view.current) : ''), [html])
+  const src = useMemo(() => (html ? dataUrl(html, theme.current, view.current, period.current) : ''), [html])
 
   if (problem && !html) {
     // 404 and 409: the backend of this agent has no such plugin, or it is off there
@@ -219,7 +262,8 @@ function Pages({ ctx }) {
         ] })
     ] }),
     jsxs('div', { style: { marginTop: '0.75rem' }, children: [
-      jsx('div', { ref: bar, style: pinned ? PINNED : BAR, children: head.tabs.length ? jsx(Tabs, { onValueChange: open, value: tab, children:
+      // tabs of Radix run to the right in every language unless they are told
+      jsx('div', { ref: bar, style: pinned ? PINNED : BAR, children: head.tabs.length ? jsx(Tabs, { dir: document.documentElement.dir || undefined, onValueChange: open, value: tab, children:
         jsx(TabsList, { style: LIST, children: head.tabs.map(([key, label]) => jsx(TabsTrigger, {
           'aria-controls': PANEL, id: `${ID}-tab-${key}`, style: tabStyle(key === tab), value: key, children: label
         }, key)) }) }) : null }),
@@ -234,10 +278,11 @@ export default {
   id: ID,
   name: 'Dashboard',
   register(ctx) {
-    ctx.i18n.register({ ...STRINGS, 'zh-hant': STRINGS.zh })
-    ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(AgentPages, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: ctx.i18n.t('title'), codicon: 'dashboard' } }
-    ])
+    ctx.i18n.register(STRINGS)
+    ctx.registerMany([{ id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(AgentPages, { ctx }) }])
+    // the words of the sidebar are given once: in another language they are given again
+    const menu = () => ctx.registerMany([{ id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: ctx.i18n.t('title'), codicon: 'dashboard' } }])
+    let remove = menu()
+    ctx.i18n.onLocaleChange(() => { remove(); remove = menu() })
   }
 }

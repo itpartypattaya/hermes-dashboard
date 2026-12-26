@@ -11,23 +11,24 @@ supported: they rot on the page without anyone noticing.
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import re
 import sqlite3
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from . import gen_chats, provider_status, quota_history
+from . import gen_chats, periods, provider_status, quota_history, usage_history
 from .common import (
-    _host, active, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
-    forced_fallback_of, is_free_row, local_day, metrics, num, parse_ts, primary, primary_cond, primary_model, provider_cond,
+    _host, active, chain_known_since, connect_ro, cost_age_days, duration, esc, eff_bar, fmt_tok, fmt_usd, free_cond, home,
+    forced_fallback_of, former_reserves, is_free_row, local_day, metrics, num, parse_ts, primary, primary_cond, primary_model, provider_cond,
     price_of, prices, provider_name, read_json, recall, recorded_id,
-    remain_color, reserves, reserves_stated, sec,
-    simple_bar, today, tz, ubar, unlisted, usage_from, yaml_get,
+    kept_columns, remain_color, reserves, reserves_stated, sec, sessions_from,
+    simple_bar, sql_str, today, tz, ubar, unlisted, usage_from, yaml_get,
 )
 from .config import DEFAULTS, current
 from .gen_cron import dow_label
-from .i18n import _, date_fmt
+from .i18n import _, date_fmt, lang, number
 from .quota_history import QUOTA_FRESH_S
 
 # ── queries ─────────────────────────────────────────────────────────────
@@ -54,9 +55,9 @@ AGG_SQL = """
 
 
 def agg_where(db, days: int, cond: str, helpers: bool = True, since: str = "started_at") -> dict:
-    """Totals of the calls that match `cond`; see usage_from() for what a row is and for its two times."""
+    """Totals of the calls of `days` (0 = all time) that match `cond`; see usage_from() for what a row is and for its two times."""
     return dict(recall(("usage", days, cond, helpers, since), lambda: dict(db.execute(
-        AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active(), since=since), (f"-{days} days",)).fetchone())))
+        AGG_SQL.format(source=usage_from(helpers), cond=cond, active=active(), since=since), (periods.ago(days),)).fetchone())))
 
 
 def usage_rows(db, cond: str, by: tuple, days: int = 30) -> list[dict]:
@@ -64,23 +65,33 @@ def usage_rows(db, cond: str, by: tuple, days: int = 30) -> list[dict]:
     names = ", ".join(f"coalesce({c},'') {c}" for c in by)
     sql = AGG_SQL.replace("SELECT", f"SELECT {names},", 1) + " GROUP BY " + ", ".join(str(n + 1) for n in range(len(by)))
     return [dict(r) for r in recall(("usage by", by, days, cond), lambda: [dict(r) for r in db.execute(
-        sql.format(source=usage_from(), cond=cond, active=active(), since="started_at"), (f"-{days} days",))])]
+        sql.format(source=usage_from(), cond=cond, active=active(), since="started_at"), (periods.ago(days),))])]
 
 
 def session_counts(db, days: int, cond: str) -> dict:
     """Tool calls and messages: kept per conversation, not per provider."""
-    # the condition may look at `base_url`, as the rows of usage_from() name it
-    url = "coalesce(billing_base_url,'')" if "billing_base_url" in {r[1] for r in db.execute("PRAGMA table_info(sessions)")} else "''"
     return dict(db.execute("SELECT coalesce(sum(tool_call_count),0) tools, coalesce(sum(message_count),0) msgs "
-                           f"FROM (SELECT *, {url} base_url FROM sessions) WHERE (" + cond + ") AND started_at >= strftime('%s','now',?)",
-                           (f"-{days} days",)).fetchone())
+                           f"FROM {sessions_from()} WHERE ({cond}) AND started_at >= strftime('%s','now',?)", (periods.ago(days),)).fetchone())
 
 
 def tool_calls(db, days: int) -> dict[str, int]:
-    """Calls by the name of the tool. One pass: `messages` holds whole files, and reading it costs a second on a large agent."""
-    return recall(("tools", days), lambda: {r[0]: r[1] for r in db.execute(
-        "SELECT tool_name, count(*) FROM messages WHERE tool_name IS NOT NULL AND tool_name != '' "
-        "AND timestamp >= strftime('%s','now',?) GROUP BY tool_name", (f"-{days} days",))})
+    """Calls by the name of the tool. One pass for all periods: `messages` holds whole files, and reading it costs a second on a
+    large agent."""
+    def count() -> dict:
+        found: dict = {d: {} for d in periods.PERIODS}
+        windows = [d for d in periods.PERIODS if d]
+
+        def add(source: str, at: str, calls: str) -> None:
+            sums = ", ".join(f"sum(CASE WHEN {at} >= CAST(strftime('%s','now','{periods.ago(d)}') AS REAL) THEN {calls} ELSE 0 END)" for d in windows)
+            for r in db.execute(f"SELECT tool_name, sum({calls}), {sums} FROM {source} GROUP BY tool_name"):
+                for d, n in zip([0] + windows, tuple(r)[1:]):
+                    if n:
+                        found[d][r[0]] = found[d].get(r[0], 0) + n
+        add("messages WHERE tool_name IS NOT NULL AND tool_name != ''", "timestamp", "1")
+        if kept_columns(db, "kept_tools"):
+            add("kept.kept_tools k WHERE NOT EXISTS (SELECT 1 FROM main.messages m WHERE m.session_id = k.session_id)", "at", "calls")
+        return found
+    return recall(("tools",), count)[days]
 
 
 def tool_count(calls: dict[str, int], like: str, not_like: str | None = None) -> int:
@@ -144,7 +155,7 @@ def source_breakdown(db, days: int, cond: str):
     rs = db.execute(
         "SELECT coalesce(source,'—') s, count(DISTINCT id) c FROM " + usage_from(helpers=False) + " "
         "WHERE " + cond + " AND " + active() + " AND started_at >= strftime('%s','now',?) "
-        "GROUP BY s ORDER BY c DESC", (f"-{days} days",)).fetchall()
+        "GROUP BY s ORDER BY c DESC", (periods.ago(days),)).fetchall()
     return [(_(str(labels.get(r["s"], r["s"]))), r["c"]) for r in rs]
 
 
@@ -322,6 +333,29 @@ def fresh_bill(p: dict) -> dict | None:
     return cost if age <= cfg.number("providers.cost_fresh_days", 6, int) else None
 
 
+def invoice(db, p: dict, days: int) -> dict | None:
+    """The real bill of one entry for a period: {"usd", "days": how many of them are billed or None, "no_price"}, None = no bill.
+
+    The provider gives out thirty days. All time is every day the history has a bill for, and the estimate for the usage of the
+    other days."""
+    if days:
+        cost = fresh_bill(p)
+        if not cost or f"usd_{days}d" not in cost:          # a bill that is silent about this period is not a bill of $0
+            return None
+        return {"usd": float(cost[f"usd_{days}d"]), "days": None, "no_price": 0}
+    if not p.get("cost_cache") or not kept_columns(db, "kept_bills"):
+        return None
+    name = sql_str(usage_history.bill_name(p["cost_cache"]))
+    n, usd = db.execute(f"SELECT count(*), sum(usd) FROM kept.kept_bills WHERE bill = {name}").fetchone()
+    if not n:
+        return None
+    cond = primary_cond() if p.get("main") else provider_cond(p)
+    if not (p["stated"] if p.get("main") else reserves_stated() and not has_plan(p)):
+        cond += " AND NOT included"
+    rest = agg_where(db, 0, f"{cond} AND date(started_at, 'unixepoch') NOT IN (SELECT date FROM kept.kept_bills WHERE bill = {name})")
+    return {"usd": usd + usd_of(rest, p, tariff_only(rest)), "days": n, "no_price": 0 if has_tariff(p) else rest["no_price"]}
+
+
 def has_tariff(p: dict) -> bool:
     return bool(float(p.get("in_per_m") or 0) or float(p.get("out_per_m") or 0))
 
@@ -374,7 +408,7 @@ def main_entry(prim: dict) -> dict | None:
     if prim["billing"] in ("subscription", "free", "local"):
         return None
     return {"id": prim["id"], "label": prim["label"], "in_per_m": prim.get("ref_in_per_m"), "out_per_m": prim.get("ref_out_per_m"),
-            "cost_cache": prim.get("cost_cache"), "stated": prim["billing_stated"]}
+            "cost_cache": prim.get("cost_cache"), "stated": prim["billing_stated"], "main": True}
 
 
 def plans(prim: dict, seen: list[dict]) -> tuple[float, list[str]]:
@@ -400,112 +434,110 @@ def _best_est(a: dict, in_rate: float, out_rate: float) -> tuple[float, str]:
     return float(a["core_usd"]) + rest, "mixed" if rest else "core"
 
 
-def paid_card(p: dict, a7: dict, a30: dict, side: int, answers30: dict, forced30: dict) -> tuple[str, float]:
-    """One usage-billed provider. Returns (html, usd_30d used in totals).
+def paid_card(p: dict, a: dict, side: int, answers: dict, forced: dict, days: int = 30, bill: dict | None = None) -> tuple[str, float]:
+    """One usage-billed provider over a period. Returns (html, usd used in the totals).
 
-    answers30 and forced30 are the chats it answered lately, a7 and a30 the usage that
-    began in the window, `side` the helper requests among a30.
+    answers and forced are the chats it answered in the period, a the usage that began in it, `side` the helper
+    requests among a, bill its invoice().
     """
     cfg = current()
     label = str(p.get("label") or p["id"])
     in_rate, out_rate = float(p.get("in_per_m") or 0), float(p.get("out_per_m") or 0)
-    kind = "paid" if has_tariff(p) or not a30["calls"] else judge(a30)[0]
+    kind = "paid" if has_tariff(p) or not a["calls"] else judge(a)[0]
+    until = max((b for _a, b in p.get("windows", [])), default=None)         # it is no reserve any more
     from_config = bool(p.get("billing"))        # made of the chain in config.yaml, nobody has said that it is paid
-    est30, est_src = _best_est(a30, in_rate, out_rate)
-    est7, _s = _best_est(a7, in_rate, out_rate)
+    est, est_src = _best_est(a, in_rate, out_rate)
 
     cost = read_json(cfg.path_in_home(p["cost_cache"])) if p.get("cost_cache") else None
-    age = cost_age_days(cost)
-    through = (cost or {}).get("data_through")
-    have_export = bool(cost and "usd_30d" in cost)
-    real = fresh_bill(p) is not None
-    source = (cost.get("source") or "api") if real else None
-    usd30 = float(cost["usd_30d"]) if real else est30
-    usd7 = float(cost.get("usd_7d", 0)) if real else est7
-    stale = have_export and not real
+    source = ((cost or {}).get("source") or "api") if bill else None
+    usd = bill["usd"] if bill else est
+    period = periods.name(days)
 
     est_lbl = (_("Hermes core estimate") if est_src == "core" else _("core estimate + tariff") if est_src == "mixed"
-               else _("tariff estimate ${i}/${o} per 1M").format(i=f"{in_rate:.2f}", o=f"{out_rate:.2f}"))
-    if real:
-        sub = _("real $ over 30 days") + f" · {fmt_usd(usd7)} " + _("over 7d")
+               else _("tariff estimate ${i}/${o} per 1M").format(i=number(f"{in_rate:.2f}"), o=number(f"{out_rate:.2f}")))
+    if bill:
+        sub = (_("real $") if bill["days"] is None else _("real $ for {n} days, an estimate for the rest").format(n=bill["days"])) + f" · {period}"
         pill = (f'<span class="pill p-part">{esc(_("PAID · billing export"))}</span>' if source == "csv"
                 else f'<span class="pill p-part">{esc(_("PAID · Cost API"))}</span>')
         src_note = _("Real money from the {src} (the estimate would be ≈{e}).").format(
-            src=_("billing export") if source == "csv" else _("Cost API"), e=fmt_usd(est30)) + " "
+            src=_("billing export") if source == "csv" else _("Cost API"), e=fmt_usd(est)) + " "
     else:
-        sub = f"{est_lbl} · " + _("30 days") + f" · {fmt_usd(usd7)} " + _("over 7d")
+        sub = f"{est_lbl} · {period}"
         pill = f'<span class="pill p-part">{esc(_("PAID · usage billing"))}</span>'
         src_note = ((_("Hermes core estimate from its own price table (estimated_cost_usd).") if est_src != "tariff" else "")
                     + ("" if est_src == "core" else " " + _("Estimate by the public tariff (${i}/1M input, ${o}/1M output).").format(
-                        i=f"{in_rate:.2f}", o=f"{out_rate:.2f}")
+                        i=number(f"{in_rate:.2f}"), o=number(f"{out_rate:.2f}"))
                        + " " + _("Cache reads and writes are not part of the tariff estimate — the real bill is usually higher."))
                     ).strip() + " "
         if kind == "noprice":
             sub, pill = _("Hermes has no price for this model"), f'<span class="pill p-part">{esc(_("price unknown"))}</span>'
             src_note = ""
         elif kind != "paid":
-            sub, pill = _("no bill per token over 30 days"), f'<span class="pill p-ok">{esc(_("$0 per token"))}</span>'
-        if not has_tariff(p) and a30["no_price"]:
-            src_note += (_("Requests without a price, not in the money: {n}.").format(n=num(a30["no_price"])) + " "
+            sub, pill = _("no bill per token") + f" · {period}", f'<span class="pill p-ok">{esc(_("$0 per token"))}</span>'
+        if not has_tariff(p) and a["no_price"]:
+            src_note += (_("Requests without a price, not in the money: {n}.").format(n=num(a["no_price"])) + " "
                          + _("To count them, set their price in providers.prices.") + " ")
     stale_note = ""
-    if stale:
+    if cost and "usd_30d" in cost and not bill:
         stale_note = (
             f'<div class="cfempty" style="margin:10px 0">'
-            + esc(_("A billing export exists but ends on {d} ({n} days ago) and is not used in the numbers. A fresh export replaces the estimate with real $.").format(d=through, n=age))
+            + esc(_("A billing export exists but ends on {d} ({n} days ago) and is not used in the numbers. A fresh export replaces the estimate with real $.").format(
+                d=cost.get("data_through"), n=cost_age_days(cost)))
             + '</div>')
 
+    # what the bill consists of and its days are known for the thirty days the provider gives out
     extra = ""
     cache_note = ""
-    by_type = ((cost or {}).get("by_type") or {}) if real else {}
+    by_type = (cost.get("by_type") or {}) if bill and days == 30 else {}
     if by_type:
         items = sorted(by_type.items(), key=lambda kv: kv[1], reverse=True)
         bmax = max(v for _k, v in items) or 1
-        rows_html = "".join(simple_bar(_(TOKEN_TYPE_LABELS.get(name, name)), usd, bmax,
-                                       TOKEN_TYPE_COLORS.get(name, "var(--ink3)"), value_txt=fmt_usd(usd))
-                            for name, usd in items)
+        rows_html = "".join(simple_bar(_(TOKEN_TYPE_LABELS.get(name, name)), v, bmax,
+                                       TOKEN_TYPE_COLORS.get(name, "var(--ink3)"), value_txt=fmt_usd(v))
+                            for name, v in items)
         extra += f'<div class="cxpt" style="margin-top:14px">{esc(_("What the bill is made of · 30d"))}</div>' + rows_html
         cw = sum(v for k, v in by_type.items() if "cache_write" in k)
-        if usd30 > 0 and cw > 0:
+        if usd > 0 and cw > 0:
             cache_note = " " + _("Main driver of the bill — context cache writes ({c}, {p}% of real $): a token estimate does not see them.").format(
-                c=fmt_usd(cw), p=f"{cw / usd30 * 100:.0f}")
-    buckets = ({b.get("date"): float(b.get("usd") or 0) for b in (cost or {}).get("buckets") or []} if real else {})
+                c=fmt_usd(cw), p=f"{cw / usd * 100:.0f}")
+    buckets = {b.get("date"): float(b.get("usd") or 0) for b in cost.get("buckets") or []} if bill and days == 30 else {}
     if buckets:
-        days = [today() - timedelta(days=i) for i in range(29, -1, -1)]
-        vals = [buckets.get(d.isoformat(), 0.0) for d in days]
+        dates = [today() - timedelta(days=i) for i in range(29, -1, -1)]
+        vals = [buckets.get(d.isoformat(), 0.0) for d in dates]
         vmax = max(vals) or 1
         spk = ""
-        for d, v in zip(days, vals):
+        for d, v in zip(dates, vals):
             h = 4 if v == 0 else int(6 + v / vmax * 54)
             cls = "spk z" if v == 0 else ("spk pk" if v == vmax else "spk")
             spk += f'<div class="{cls}" style="height:{h}px" title="{d.isoformat()}: {fmt_usd(v)}"></div>'
         extra += (f'<div class="cxpt" style="margin-top:14px">{esc(_("Real $ by day · 30d"))}</div>'
                   f'<div class="spark">{spk}</div>'
-                  f'<div class="sparx"><span>{date_fmt(days[0])}</span><span>{date_fmt(days[-1])}</span></div>')
+                  f'<div class="sparx"><span>{date_fmt(dates[0])}</span><span>{date_fmt(dates[-1])}</span></div>')
 
-    if a30["calls"] or answers30["calls"]:
-        forced = forced30["sess"]
-        delib = answers30["sess"] - forced
-        note = _("Fallback rank {r}.").format(r=esc(p.get("rank", "?"))) + " " + _("Over 30d: forced sessions — {f}").format(f=f"<b>{forced}</b>")
+    note = (_("Fallback rank {r}.").format(r=esc(p.get("rank", "?"))) if until is None else
+            _("In the reserve chain until {d}; what it did later is under “Other models”.").format(d=date_fmt(datetime.fromtimestamp(until, tz())))) + " "
+    if a["calls"] or answers["calls"]:
+        delib = answers["sess"] - forced["sess"]
+        note += _("In this period: forced sessions — {f}").format(f=f"<b>{forced['sess']}</b>")
         if delib:
             note += ", " + _("deliberate, outside the interactive sources — {d} ({t} input)").format(
-                d=f"<b>{delib}</b>", t=fmt_tok(answers30["in_tok"] - forced30["in_tok"]))
+                d=f"<b>{delib}</b>", t=fmt_tok(answers["in_tok"] - forced["in_tok"]))
         if side:
             note += ", " + _("helper requests (pictures, titles, review) — {n}").format(n=f"<b>{side}</b>")
         note += ". " + esc(_("Tokens and money of a long chat count on the day it first used this model.")) + " "
     else:
-        note = _("Fallback rank {r}.").format(r=esc(p.get("rank", "?"))) + " " + _("Not triggered yet, no tokens.") + " "
+        note += (_("Not triggered in this period, no tokens.") if days else _("Not triggered yet, no tokens.")) + " "
 
     html = (
-        f'<div class="card paid full"><div class="uhead"><h3>{esc(_("Reserve model") if from_config else _("Paid fallback"))} · {esc(label)}</h3>{pill}</div>'
-        f'<div class="bigusd">{"—" if kind == "noprice" and not real else ("" if real else "≈ ") + fmt_usd(usd30)}<span>{esc(sub)}</span></div>'
+        f'<div class="card paid full"><div class="uhead"><h3>{esc(_("Former reserve") if until else _("Reserve model") if from_config else _("Paid fallback"))} · {esc(label)}</h3>{pill}</div>'
+        f'<div class="bigusd">{"—" if kind == "noprice" and not bill else ("" if bill else "≈ ") + fmt_usd(usd)}<span>{esc(sub)}</span></div>'
         + stale_note
-        + metrics([(_("Input · 7d"), fmt_tok(a7["in_tok"])), (_("Output · 7d"), fmt_tok(a7["out_tok"])),
-                   (_("Input · 30d"), fmt_tok(a30["in_tok"])), (_("Requests · 30d"), str(a30["calls"]))])
+        + metrics([(_("Input"), fmt_tok(a["in_tok"])), (_("Output"), fmt_tok(a["out_tok"])),
+                   (_("From cache"), fmt_tok(a["cache"])), (_("Requests"), num(a["calls"]))])
         + extra
         + f'<div class="algo" style="margin-top:12px">{note}{esc(src_note)}{esc(cache_note)}</div></div>'
     )
-    return html, usd30
+    return html, usd
 
 
 def scale_top(peak: int) -> float:
@@ -542,17 +574,17 @@ def prices_from() -> str:
     return _("tariffs from") + " <b>dashboard.json</b>" if own else _("prices from") + " <b>Hermes</b>"
 
 
-def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, cache: int, plans_usd: float,
-                        beside: str) -> str:
-    """The 30-day total where the main model is not a subscription. `main`: judge() of it; the other two: ($, words)."""
+def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, cache: int, plan: tuple, beside: str, period: str) -> str:
+    """The total where the main model is not a subscription. `main`: judge() of it; the other two: ($, words); `plan`: the
+    subscriptions beside it, ($, words, whether some of them are not in the total)."""
     kind, usd = main
-    total = (usd or 0) + reserve[0] + other[0] + plans_usd
-    known = total > 0 or not blank
+    total = (usd or 0) + reserve[0] + other[0] + plan[0]
+    known = total > 0 or not (blank or plan[2])
     lines = [{"paid": _("The main model is paid by usage."), "subscription": _("The main model is covered by a subscription."),
               "free": _("The main model costs nothing per token."),
               "local": _("The main model runs on your own server: nobody bills its tokens, and what the server itself costs is not counted."),
               "noprice": _("Hermes does not know what the main model costs."),
-              "silent": _("The main model has not answered in these 30 days."),
+              "silent": _("The main model has not answered in this period."),
               "nobody": _("It is not known which model is the main one.")}[kind]]
     if blank:
         lines.append(_("Requests without a price, not in the money: {n}.").format(n=num(blank)))
@@ -562,17 +594,17 @@ def _economics_by_usage(main: tuple, reserve: tuple, other: tuple, blank: int, c
     lines.append(_("Another {c} tokens came from cache.").format(c=fmt_tok(cache)))
     words = {"paid": f"≈{fmt_usd(usd or 0)}", "local": _("own server"), "noprice": _("price unknown"), "subscription": _("in the subscription"),
              "silent": "—", "nobody": "—"}
-    return (f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics · 30 days"))}</h3>'
-            f'<span class="pill p-part">{esc(_("incomplete") if blank else _("estimate"))}</span></div>'
+    return (f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics"))} · {esc(period)}</h3>'
+            f'<span class="pill p-part">{esc(_("incomplete") if blank or plan[2] else _("estimate"))}</span></div>'
             f'<div class="bigusd">{"≈ " + fmt_usd(total) if known else "—"}<span>'
-            + esc(_("spent on models over 30 days") if known else _("price unknown")) + '</span></div>'
+            + esc(_("spent on models") if known else _("price unknown")) + '</span></div>'
             + metrics([(_("Main model"), words.get(kind, "$0")),
                        (_("Reserve models"), reserve[1]), (_("Other models"), other[1]), (_("Without a price"), num(blank))]
-                      + ([(_("Subscriptions"), f"${plans_usd:.0f}/" + _("mo"))] if plans_usd else []))
+                      + ([(_("Subscriptions"), plan[1])] if plan[1] else []))
             + f'<div class="algo" style="margin-top:14px">{esc(" ".join(lines))}</div></div>')
 
 
-def _who_answered(main: int, reserve: int, other: int, has_reserve: bool) -> str:
+def _who_answered(main: int, reserve: int, other: int, has_reserve: bool, period: str) -> str:
     """Routing health where "free against paid" says nothing: the main model itself is billed, or is free."""
     total = main + reserve + other
     share = main / total * 100 if total else 0
@@ -583,7 +615,7 @@ def _who_answered(main: int, reserve: int, other: int, has_reserve: bool) -> str
     if other:
         note += " " + _("Other models were chosen by hand, do background tasks or were the main one before.")
     big = f"{share:.0f}%" if total else "—"
-    return (f'<div class="card"><div class="uhead"><h3>{esc(_("Who answered · 30 days"))}</h3>'
+    return (f'<div class="card"><div class="uhead"><h3>{esc(_("Who answered"))} · {esc(period)}</h3>'
             f'<span class="pill p-avail">{esc(_("requests: {n}").format(n=num(total)))}</span></div>'
             f'<div class="bignum">{big}<span>{esc(_("of the requests went to the main model"))}</span></div>'
             '<div class="split">' + "".join(f'<span style="width:{n / total * 100:.0f}%;background:{c}"></span>' for _l, n, c in parts if n)
@@ -618,115 +650,179 @@ def without_price() -> list[dict] | None:
     return sorted(found.values(), key=lambda r: -r["calls"])
 
 
-def _others_card(rows: list[dict]) -> tuple[str, float, int]:
-    """Models that are neither the main one nor in the reserve chain of config.yaml. Returns (html, usd, requests without a price)."""
+def _others_card(rows: list[dict], days: int) -> tuple[str, float, int, int]:
+    """Models that are neither the main one nor in the reserve chain of config.yaml. Returns (html, usd, requests without a price,
+    requests somebody was paid for or may have been)."""
     if not rows:
-        return "", 0.0, 0
+        return "", 0.0, 0, 0
+    period, known = periods.name(days), chain_known_since()
     verdicts = [judge(r, price_of(r["billing_provider"], r["url"], model=r["model"])) for r in rows]
     usd = sum(u or 0 for _k, u in verdicts)
     blank = sum(r["no_price"] for r in rows if not has_tariff(price_of(r["billing_provider"], r["url"], model=r["model"]) or {}))
     if all(kind == "subscription" for kind, _u in verdicts):
-        big, sub = "$0", _("in the subscription")
+        big, sub = "$0", _("in the subscription") + f" · {period}"
     else:
-        known = usd > 0 or not blank
-        big, sub = ("≈ " + fmt_usd(usd), _("30 days")) if known else ("—", _("price unknown"))
+        big, sub = ("≈ " + fmt_usd(usd), period) if usd > 0 or not blank else ("—", _("price unknown"))
     names = ", ".join(dict.fromkeys(f'{provider_name(r["billing_provider"], r["url"])} {r["model"].rpartition("/")[2]}'.strip()
                                     for r in sorted(rows, key=lambda r: -r["calls"])[:4])) + (" …" if len(rows) > 4 else "")
     note = names + ". " + _("They are not the main model and not in the reserve chain: chosen by hand, set for a background task or used before the main model was changed.")
+    if known is not None and (not days or known > time.time() - days * 86400):
+        note += " " + _("The list of reserve models is known since {d}: a reserve that was replaced before that day is here too.").format(
+            d=date_fmt(datetime.fromtimestamp(known, tz()), "%d.%m.%Y"))
     if blank:
         note += " " + _("Requests without a price, not in the money: {n}.").format(n=num(blank))
     return (f'<div class="card"><div class="uhead"><h3>{esc(_("Other models"))}</h3>'
             f'<span class="pill p-avail">{esc(_("by the prices Hermes knows"))}</span></div>'
             f'<div class="bigusd">{big}<span>{esc(sub)}</span></div>'
-            + metrics([(_("Input · 30d"), fmt_tok(sum(r["in_tok"] for r in rows))), (_("Requests · 30d"), num(sum(r["calls"] for r in rows)))])
-            + f'<div class="algo" style="margin-top:12px">{esc(note)}</div></div>'), usd, blank
+            + metrics([(_("Input"), fmt_tok(sum(r["in_tok"] for r in rows))), (_("Requests"), num(sum(r["calls"] for r in rows)))])
+            + f'<div class="algo" style="margin-top:12px">{esc(note)}</div></div>'), usd, blank, sum(r["calls"] for r, (kind, _u) in zip(rows, verdicts) if kind in ("paid", "noprice"))
 
 
-def build() -> tuple[str, str]:
+def payments(since: date, on: date) -> int:
+    """How many monthly payments of a subscription that began on `since` have been made by `on`. A month without that day is
+    charged on its last one."""
+    due = min(since.day, calendar.monthrange(on.year, on.month)[1])
+    return max(0, (on.year - since.year) * 12 + on.month - since.month + (on.day >= due))
+
+
+def _amount(usd: float) -> str:
+    """A price as its owner knows it, "$20", and a part of one, "$4.67"."""
+    return f"${usd:.0f}" if usd >= 100 or abs(usd - round(usd)) < 0.005 else "$" + number(f"{usd:.2f}")
+
+
+def fixed_costs(prim: dict, plans_usd: float, days: int) -> dict:
+    """What the subscriptions cost in a period: {"main", "plans": $, None = cannot be said, "notes": [...]}.
+
+    A month is the monthly price, a week its share. All time is the payments since the beginning, which only the owner knows:
+    the setting providers.primary.subscription_since. Without it the money is left out and the page says so."""
+    month = prim["subscription_usd_month"] if prim["billing"] == "subscription" else 0
+    if days:
+        share, notes = days / 30, []
+        if days != 30 and (month or plans_usd):
+            notes.append(_("Subscriptions: {n} days of a month, {n}/30 of the price.").format(n=days))
+        elif plans_usd and prim["billing"] != "subscription":       # there the sentence with the total names it
+            notes.append(_("Other subscriptions: ${u} a month.").format(u=f"{plans_usd:.0f}"))
+        return {"main": month * share, "plans": plans_usd * share, "notes": notes}
+    since, notes = started(prim), []
+    if month and since:
+        n = payments(since, today())
+        notes.append(_("Payments for the subscription since {d}: {n} × {u}.").format(d=date_fmt(since, "%d.%m.%Y"), n=n, u=_amount(month)))
+    elif month:
+        notes.append(_("The subscription is not in this total: the day it began is not set (providers.primary.subscription_since)."))
+    if plans_usd:
+        notes.append(_("Other subscriptions (${u} a month) are not in this total: it is not known when they began.").format(u=f"{plans_usd:.0f}"))
+    return {"main": (month * payments(since, today()) if since else None) if month else 0, "plans": None if plans_usd else 0, "notes": notes}
+
+
+def started(prim: dict) -> date | None:
+    try:
+        return date.fromisoformat(str(prim.get("subscription_since") or ""))
+    except ValueError:              # validate() has said so
+        return None
+
+
+def _columns(days: int) -> tuple[list[tuple[date, date]], int]:
+    """([(first day, last day) of every column of a chart], days in one). Up to two months by day, up to fourteen by week."""
+    last = today()
+    n = days or max(7, (last - (periods.first_day() or last)).days + 1)
+    step = 1 if n <= 62 else 7 if n <= 434 else 30
+    ends = [last - timedelta(days=back) for back in range(0, n, step)][::-1]
+    return [(max(end - timedelta(days=step - 1), last - timedelta(days=n - 1)), end) for end in ends], step
+
+
+def _cards(db, days: int) -> tuple[str, str, str]:
+    """(the card of the main model, the other cards of the usage, the cards of the analytics) for one period."""
     cfg = current()
-    db = connect_ro()
-    if db is None:
-        return "", ""
+    period, over = periods.name(days), periods.over(days)
     prim = primary(cfg)
     pid = prim["id"]
     stated = reserves_stated(cfg)
     paid_entries, free_entries = reserves(cfg)
-    with db:
-        # active(): a session with no model call is not usage — README's first
-        # honesty rule — and would otherwise inflate the session count here.
-        prim_cond = primary_cond(cfg) + " AND " + active()
-        cx7 = {**agg_where(db, 7, prim_cond), **session_counts(db, 7, prim_cond)}
-        cx30 = {**agg_where(db, 30, prim_cond), **session_counts(db, 30, prim_cond)}
-        cx_src = source_breakdown(db, 30, prim_cond)
-        paid_data, plan_calls = [], 0
-        for p in paid_entries:
-            if not p.get("id"):
-                continue
-            c = provider_cond(p)
-            # a provider may serve a plan as well: its price is a month, and those calls are no money of this card
-            whole = stated and not has_plan(p)
-            billed = c if whole else f"{c} AND NOT included"
-            a30 = agg_where(db, 30, billed)
-            plan_calls += 0 if whole else agg_where(db, 30, f"{c} AND included")["calls"]
-            paid_data.append((p, agg_where(db, 7, billed), a30,
-                              a30["calls"] - agg_where(db, 30, billed, helpers=False)["calls"],
-                              agg_where(db, 30, c, helpers=False, since="last_seen"),
-                              agg_where(db, 30, forced_fallback_of(c, cfg), helpers=False, since="last_seen")))
-        free30 = agg_where(db, 30, free_cond(cfg))
-        others = usage_rows(db, unlisted(cfg), ("model", "billing_provider", "included", "endpoint"))
-        main_parts = usage_rows(db, primary_cond(cfg), ("included",))
-        seen = [] if stated else usage_rows(db, "1", ("billing_provider", "included", "endpoint"))
-        calls = tool_calls(db, 30)
-        oauth = [(g.get("label", "?"), tool_count(calls, g.get("like", "%"), g.get("not_like")))
-                 for g in cfg.get("usage.oauth_groups", [])]
-        vision = tool_count(calls, "vision_analyze")
-        tts = tool_count(calls, "speak")
-        web = tool_count(calls, "web_search") + tool_count(calls, "web_extract")
-        img = tool_count(calls, "image_generate")
-        day_rows = db.execute(
-            "SELECT " + local_day() + " d, count(*) c FROM sessions "
-            "WHERE " + active() + " AND started_at >= strftime('%s','now','-30 days') GROUP BY d").fetchall()
-        day_tok_rows = db.execute(
-            "SELECT " + local_day() + " d, coalesce(sum(input_tokens),0) i,"
-            " coalesce(sum(output_tokens),0) o, coalesce(sum(reasoning_tokens),0) r,"
-            " coalesce(sum(cache_read_tokens),0) c FROM " + usage_from() + " "
-            "WHERE " + active() + " AND started_at >= strftime('%s','now','-30 days') GROUP BY d").fetchall()
-    db.close()
-    stt, stt_since = log_count(str(cfg.get("usage.stt_log_regex", "Transcribed")))
+    former = former_reserves(cfg)
+    entry = main_entry(prim)
+    # active(): a session with no model call is not usage — README's first
+    # honesty rule — and would otherwise inflate the session count here.
+    prim_cond = primary_cond(cfg) + " AND " + active()
+    cx = {**agg_where(db, days, prim_cond), **session_counts(db, days, prim_cond)}
+    cx_src = source_breakdown(db, days, prim_cond)
+    paid_data, plan_calls = [], 0
+    for p in paid_entries + [e for e in former if e["billing"] == "usage"]:
+        if not p.get("id"):
+            continue
+        c = provider_cond(p)
+        # a provider may serve a plan as well: its price is a month, and those calls are no money of this card
+        whole = stated and not has_plan(p)
+        billed = c if whole else f"{c} AND NOT included"
+        a = agg_where(db, days, billed)
+        plan_calls += 0 if whole else agg_where(db, days, f"{c} AND included")["calls"]
+        answers = agg_where(db, days, c, helpers=False, since="last_seen")
+        if p.get("windows") and not a["calls"] and not answers["calls"]:
+            continue
+        paid_data.append((p, a, a["calls"] - agg_where(db, days, billed, helpers=False)["calls"], answers,
+                          agg_where(db, days, forced_fallback_of(c, cfg), helpers=False, since="last_seen"), invoice(db, p, days)))
+    free = agg_where(db, days, free_cond(cfg))
+    others = usage_rows(db, unlisted(cfg), ("model", "billing_provider", "included", "endpoint"), days)
+    main_parts = usage_rows(db, primary_cond(cfg), ("included",), days)
+    seen = [] if stated else usage_rows(db, "1", ("billing_provider", "included", "endpoint"), days)
+    calls = tool_calls(db, days)
+    oauth = [(g.get("label", "?"), tool_count(calls, g.get("like", "%"), g.get("not_like")))
+             for g in cfg.get("usage.oauth_groups", [])]
+    vision = tool_count(calls, "vision_analyze")
+    tts = tool_count(calls, "speak")
+    web = tool_count(calls, "web_search") + tool_count(calls, "web_extract")
+    img = tool_count(calls, "image_generate")
+    sess_by_day = {r["d"]: r["c"] for r in db.execute(
+        "SELECT " + local_day() + " d, count(*) c FROM " + sessions_from() + " "
+        "WHERE " + active() + " AND started_at >= strftime('%s','now',?) GROUP BY d HAVING d IS NOT NULL", (periods.ago(days),))}
+    tok_by_day = {r["d"]: tuple(r)[1:] for r in db.execute(
+        "SELECT " + local_day() + " d, coalesce(sum(input_tokens),0) i,"
+        " coalesce(sum(output_tokens),0) o, coalesce(sum(reasoning_tokens),0) r,"
+        " coalesce(sum(cache_read_tokens),0) c FROM " + usage_from() + " "
+        "WHERE " + active() + " AND started_at >= strftime('%s','now',?) GROUP BY d HAVING d IS NOT NULL", (periods.ago(days),))}
+    stt, stt_since = recall(("stt", lang()), lambda: log_count(str(cfg.get("usage.stt_log_regex", "Transcribed"))))
     model_main = primary_model()
     prim_label = prim["label"]
     prim_name = model_main if prim_label == _("Main model") else f"{prim_label} {model_main}"     # nobody could tell whose it is
     sub_usd, weekly_budget = prim["subscription_usd_month"], int(prim["weekly_input_budget"])
 
     # ── primary card ─────────────────────────────────────────────────
-    cache_hit = (cx30["cache"] / (cx30["cache"] + cx30["in_tok"]) * 100) if (cx30["cache"] + cx30["in_tok"]) else 0
-    reason_share = (cx30["reason"] / cx30["out_tok"] * 100) if cx30["out_tok"] else 0
+    cache_hit = (cx["cache"] / (cx["cache"] + cx["in_tok"]) * 100) if (cx["cache"] + cx["in_tok"]) else 0
+    reason_share = (cx["reason"] / cx["out_tok"] * 100) if cx["out_tok"] else 0
     # reasoning is a part of the output (Hermes: output_tokens_details.reasoning_tokens), never added to it
-    total_proc30 = cx30["in_tok"] + cx30["out_tok"] + cx30["cache"]
-    avg_tok = ((cx30["in_tok"] + cx30["out_tok"]) / cx30["sess"]) if cx30["sess"] else 0
-    avg_calls = (cx30["calls"] / cx30["sess"]) if cx30["sess"] else 0
+    total_proc = cx["in_tok"] + cx["out_tok"] + cx["cache"]
+    avg_tok = ((cx["in_tok"] + cx["out_tok"]) / cx["sess"]) if cx["sess"] else 0
+    avg_calls = (cx["calls"] / cx["sess"]) if cx["sess"] else 0
     smax = max((c for _l, c in cx_src), default=1)
     pal = ["var(--brand)", "var(--avail)", "var(--ok)", "var(--part)", "var(--no)", "var(--brand-d)"]
     src_bars = "".join(simple_bar(l, c, smax, pal[i % len(pal)]) for i, (l, c) in enumerate(cx_src))
     billing = prim["billing"]
     is_sub = billing == "subscription"
-    entry = main_entry(prim)
-    main_kind, main_usd = ((billing, None) if not entry else ("silent" if pid else "nobody", None) if not cx30["n"] else
-                           settle([cx30] if prim["billing_stated"] else main_parts, entry))
-    bill = fresh_bill(entry) if entry else None
+    main_kind, main_usd = ((billing, None) if not entry else ("silent" if pid else "nobody", None) if not cx["n"] else
+                           settle([cx] if prim["billing_stated"] else main_parts, entry))
+    # how the main model is paid for is judged by the last month; before that its tokens may have cost money
+    outside = [a for a in main_parts if not a["included"]] if is_sub and not prim["billing_stated"] else []
+    out_kind, out_usd = settle(outside) if outside else ("", None)
+    out_usd, out_blank = out_usd or 0.0, sum(a["no_price"] for a in outside)
+    out_calls = sum(a["calls"] for a in outside) if out_kind in ("paid", "noprice") else 0
+    if not entry and not is_sub and not prim["billing_stated"] and cx["n"]:
+        kind, usd = settle(main_parts)
+        if kind == "paid":
+            main_kind, main_usd = kind, usd
+    bill = invoice(db, entry, days) if entry else None
     if bill:
-        main_kind, main_usd = "paid", float(bill["usd_30d"])
-    no_answers, blank = not cx30["n"], cx30["no_price"] if entry and not has_tariff(entry) and not bill else 0
+        main_kind, main_usd = "paid", bill["usd"]
+    no_answers, blank = not cx["n"], (bill["no_price"] if bill else cx["no_price"]) if entry and not has_tariff(entry) else 0
     pill = ((_("subscription · ${u}/mo · tokens on top $0").format(u=f"{sub_usd:.0f}") if sub_usd else _("subscription · tokens on top $0")) if is_sub
             else _("$0 per token") if billing == "free" else _("own server · nobody bills per token") if billing == "local"
             else _("no answers yet") if no_answers else _("price unknown") if main_kind == "noprice" else _("usage billing"))
     pill_cls = "p-avail" if entry else "p-ok"
     main_money = main_note = ""
     if entry and not no_answers:
-        src = (_("real $ over 30 days") if bill else _("Hermes core estimate") if not has_tariff(entry) else _("estimate by the tariff in the settings")
-               if tariff_only(cx30) else _("core estimate + tariff"))
+        src = (_("real $") if bill and bill["days"] is None else _("real $ for {n} days, an estimate for the rest").format(n=bill["days"]) if bill
+               else _("Hermes core estimate") if not has_tariff(entry) else _("estimate by the tariff in the settings")
+               if tariff_only(cx) else _("core estimate + tariff"))
         main_money = (f'<div class="bigusd">—<span>{esc(_("Hermes has no price for this model"))}</span></div>' if main_kind == "noprice" else
-                      f'<div class="bigusd">{"" if bill else "≈ "}{fmt_usd(main_usd or 0)}<span>{esc(src)} · {esc(_("30 days"))}</span></div>')
+                      f'<div class="bigusd">{"" if bill else "≈ "}{fmt_usd(main_usd or 0)}<span>{esc(src)} · {esc(period)}</span></div>')
         if blank:
             main_note += " " + _("Requests without a price, not in the money: {n}.").format(n=num(blank)) + " " + _(
                 "To count them, put the tariff into providers.primary.ref_in_per_m and ref_out_per_m.")
@@ -740,27 +836,28 @@ def build() -> tuple[str, str]:
         f'<div class="card full"><div class="uhead"><h3>{esc(_("Primary model"))} · {esc(prim_name)}</h3>'
         f'<span class="pill {pill_cls}">{esc(pill)}</span></div>'
         + main_money
-        + (ubar(_("Input · 7 days"), cx7["in_tok"], weekly_budget, _("of the weekly reference budget")) if weekly_budget else "")
-        + metrics([(_("Input · 7d"), fmt_tok(cx7["in_tok"])), (_("Output · 7d"), fmt_tok(cx7["out_tok"])),
-                   (_("Reasoning · 7d"), fmt_tok(cx7["reason"])), (_("From cache · 7d"), fmt_tok(cx7["cache"])),
-                   (_("Requests · 7d"), num(cx7["calls"])), (_("Tool calls · 7d"), num(cx7["tools"])),
-                   (_("Messages · 7d"), num(cx7["msgs"])), (_("Sessions · 7d"), str(cx7["sess"]))])
+        + (ubar(_("Input · 7 days"), cx["in_tok"], weekly_budget, _("of the weekly reference budget")) if weekly_budget and days == 7 else "")
+        + f'<div class="cxpt">{esc(period)}</div>'
+        + metrics([(_("Input"), fmt_tok(cx["in_tok"])), (_("Output"), fmt_tok(cx["out_tok"])),
+                   (_("Reasoning"), fmt_tok(cx["reason"])), (_("From cache"), fmt_tok(cx["cache"])),
+                   (_("Requests"), num(cx["calls"])), (_("Tool calls"), num(cx["tools"])),
+                   (_("Messages"), num(cx["msgs"])), (_("Sessions"), num(cx["sess"]))])
         + '<div class="cxsplit">'
-        + f'<div class="cxpanel"><div class="cxpt">{esc(_("Efficiency · 30 days"))}</div>'
-        + eff_bar(_("Context cache"), cache_hit, _("{t} read from cache — context is not recomputed").format(t=fmt_tok(cx30["cache"])), "var(--ok)")
-        + eff_bar(_("Reasoning to output"), reason_share, _("{t} reasoning tokens before answers").format(t=fmt_tok(cx30["reason"])), "var(--avail)")
+        + f'<div class="cxpanel"><div class="cxpt">{esc(_("Efficiency"))} · {esc(period)}</div>'
+        + eff_bar(_("Context cache"), cache_hit, _("{t} read from cache — context is not recomputed").format(t=fmt_tok(cx["cache"])), "var(--ok)")
+        + eff_bar(_("Reasoning to output"), reason_share, _("{t} reasoning tokens before answers").format(t=fmt_tok(cx["reason"])), "var(--avail)")
         + '<div class="umrow" style="grid-template-columns:repeat(3,1fr);margin-top:13px">'
-        + f'<div class="um"><div class="uml">{esc(_("Processed · 30d"))}</div><div class="umv">{fmt_tok(total_proc30)}</div></div>'
+        + f'<div class="um"><div class="uml">{esc(_("Processed"))}</div><div class="umv">{fmt_tok(total_proc)}</div></div>'
         + f'<div class="um"><div class="uml">{esc(_("Avg tokens/session"))}</div><div class="umv">{fmt_tok(avg_tok)}</div></div>'
         + f'<div class="um"><div class="uml">{esc(_("Avg requests/session"))}</div><div class="umv">{avg_calls:.0f}</div></div>'
         + '</div></div>'
-        + f'<div class="cxpanel"><div class="cxpt">{esc(_("Session sources · 30 days"))}</div>' + src_bars
+        + f'<div class="cxpanel"><div class="cxpt">{esc(_("Session sources"))} · {esc(period)}</div>' + src_bars
         + f'<div class="algo" style="margin-top:12px;border-top:0;padding-top:0">{esc(_("Where the work comes from: chats, autonomous cron, CLI and subagents."))}</div></div>'
         + '</div>'
         + f'<div class="algo" style="margin-top:16px">'
-        + esc(_("Over 30 days: {i} input · {o} output · {r} reasoning · {c} requests · {t} tool calls. Processed ≈{p} tokens ({h}% from cache).").format(
-            i=fmt_tok(cx30["in_tok"]), o=fmt_tok(cx30["out_tok"]), r=fmt_tok(cx30["reason"]), c=num(cx30["calls"]),
-            t=num(cx30["tools"]), p=fmt_tok(total_proc30), h=f"{cache_hit:.0f}"))
+        + esc(_("In this period: {i} input · {o} output · {r} reasoning · {c} requests · {t} tool calls. Processed ≈{p} tokens ({h}% from cache).").format(
+            i=fmt_tok(cx["in_tok"]), o=fmt_tok(cx["out_tok"]), r=fmt_tok(cx["reason"]), c=num(cx["calls"]),
+            t=num(cx["tools"]), p=fmt_tok(total_proc), h=f"{cache_hit:.0f}"))
         + (" " + esc(_("No per-token charge — the whole volume is inside the fixed subscription (${u}/mo); the bar is a reference, not a hard limit.").format(u=f"{sub_usd:.0f}")) if is_sub and sub_usd else "")
         + esc(main_note)
         + '</div></div>'
@@ -768,45 +865,53 @@ def build() -> tuple[str, str]:
 
     # ── paid providers ───────────────────────────────────────────────
     paid_html = ""
-    real_paid30 = 0.0
-    paid_calls30 = 0
+    real_paid = 0.0
+    paid_calls = 0
     blank_reserve = 0
-    for p, a7, a30, side, answers30, forced30 in paid_data:
-        h, usd = paid_card(p, a7, a30, side, answers30, forced30)
+    for p, a, side, answers, forced, p_bill in paid_data:
+        h, usd = paid_card(p, a, side, answers, forced, days, p_bill)
         paid_html += h
-        real_paid30 += usd
-        paid_calls30 += a30["calls"]
-        blank_reserve += 0 if has_tariff(p) or fresh_bill(p) else a30["no_price"]
+        real_paid += usd
+        paid_calls += a["calls"]
+        blank_reserve += p_bill["no_price"] if p_bill else 0 if has_tariff(p) else a["no_price"]
     # with the reserves listed in dashboard.json a provider missing there is not money: nobody has said what it is
     other_calls = sum(r["calls"] for r in others)
     if stated:
         others = [r for r in others if price_of(r["billing_provider"], r["url"], cfg)]
-    c_other, other_usd, other_blank = _others_card(others)
-    blank += blank_reserve + other_blank
+    c_other, other_usd, other_blank, other_paid = _others_card(others, days)
+    other_paid += out_calls
+    unknown_calls = other_calls - sum(r["calls"] for r in others)
+    blank += blank_reserve + other_blank + out_blank
 
     def tile(usd: float, unpriced: int) -> str:
         """A group with nothing but unpriced requests: "≈$0.00" would be read as "it cost nothing"."""
         return _("price unknown") if unpriced and not usd else f"≈{fmt_usd(usd)}"
     plans_usd, plans_blank = plans(prim, seen)
-    beside = ""
-    if plans_usd:
-        beside += " " + _("Other subscriptions: ${u} a month.").format(u=f"{plans_usd:.0f}")
+    fixed = fixed_costs(prim, plans_usd, days)
+    fixed_usd = (fixed["main"] or 0) + (fixed["plans"] or 0)
+    left_out = fixed["main"] is None or fixed["plans"] is None
+
+    def monthly(usd: float, part: float | None) -> str:
+        """The cell of a subscription: the price of a month, or what it comes to in this period."""
+        return f"${usd:.0f}/" + _("mo") if days == 30 else _("start date not set") if part is None else f"≈{_amount(part)}"
+    notes = list(fixed["notes"])
     if plans_blank:
-        beside += " " + _("Subscriptions without a price, not in the total: {names}. The setting is providers.prices.").format(names=", ".join(plans_blank))
+        notes.append(_("Subscriptions without a price, not in the total: {names}. The setting is providers.prices.").format(names=", ".join(plans_blank)))
     if not cfg.number("providers.cny_per_usd") and any(p.get("currency") == "CNY" for p in cfg.get("providers.prices")):
-        beside += " " + _("Prices in yuan are not counted until providers.cny_per_usd is set.")
+        notes.append(_("Prices in yuan are not counted until providers.cny_per_usd is set."))
+    beside = "".join(" " + n for n in notes)
 
     # ── free tiers ───────────────────────────────────────────────────
     c_free = ""
-    if free_entries:
-        labels = ", ".join(str(f.get("label") or f.get("id")) for f in free_entries)
+    if free_entries or free["calls"]:
+        labels = ", ".join(str(f.get("label") or f.get("id")) for f in free_entries + [e for e in former if e["billing"] != "usage" and free["calls"]])
         why = (_("Free keys are never counted as money and never as an incident.") if stated else
                _("They take over without adding to the bill: a free model, your own server or a subscription."))
         c_free = (
             f'<div class="card"><div class="uhead"><h3>{esc(_("Free tiers") if stated else _("Reserve models without a bill"))}</h3>'
-            f'<span class="pill p-ok">{esc(_("$0 per token"))}</span></div>'
-            + metrics([(_("Input · 30d"), fmt_tok(free30["in_tok"])), (_("Requests · 30d"), str(free30["calls"])),
-                       (_("Sessions · 30d"), str(free30["sess"]))])
+            f'<span class="pill p-ok">{esc(_("$0 per token"))}</span></div><div class="cxpt">{esc(period)}</div>'
+            + metrics([(_("Input"), fmt_tok(free["in_tok"])), (_("Requests"), num(free["calls"])),
+                       (_("Sessions"), num(free["sess"]))])
             + f'<div class="algo" style="margin-top:12px">{esc(labels)}. {esc(why)}</div></div>'
         )
 
@@ -817,9 +922,9 @@ def build() -> tuple[str, str]:
         gmax = max([v for _l, v in oauth] + [1])
         bars = "".join(simple_bar(l, v, gmax, pal[i % len(pal)]) for i, (l, v) in enumerate(oauth))
         c_oauth = (
-            f'<div class="card"><div class="uhead"><h3>{esc(_("OAuth connectors"))}</h3>'
+            f'<div class="card"><div class="uhead"><h3>{esc(_("OAuth connectors"))} · {esc(period)}</h3>'
             f'<span class="pill p-ok">{esc(_("free quotas"))}</span></div>' + bars
-            + f'<div class="algo" style="margin-top:12px">{esc(_("Calls over 30 days (messages.tool_name). OAuth to your own account — no per-call charge, within the free quotas; not the paid model API above."))}</div></div>'
+            + f'<div class="algo" style="margin-top:12px">{esc(_("Calls {over} (messages.tool_name). OAuth to your own account — no per-call charge, within the free quotas; not the paid model API above.").format(over=over))}</div></div>'
         )
 
     # ── auxiliary providers ──────────────────────────────────────────
@@ -830,7 +935,7 @@ def build() -> tuple[str, str]:
                 else _("by whichever provider Hermes picks") if vis_set in ("", "auto")
                 else _("by provider {p}").format(p=vis_prov))
     c_aux = (
-        f'<div class="card"><div class="uhead"><h3>{esc(_("Auxiliary · recognition"))}</h3>'
+        f'<div class="card"><div class="uhead"><h3>{esc(_("Auxiliary · recognition"))} · {esc(period)}</h3>'
         f'<span class="pill p-avail">{esc(_("not for decisions"))}</span></div>'
         + simple_bar(_("Vision / OCR") + f" · {vis_prov}", vision, amax, "var(--avail)")
         + simple_bar((_("STT · speech · log {s}").format(s=stt_since)).rstrip(), stt, amax, "var(--brand)")
@@ -838,82 +943,101 @@ def build() -> tuple[str, str]:
         + simple_bar(_("TTS · voice"), tts, amax, "var(--part)")
         + simple_bar(_("Images"), img, amax, "var(--no)")
         + f'<div class="algo" style="margin-top:12px">'
-        + esc(_("Calls over 30 days from state.db; STT — from agent.log (the log rotation window, {s}, not 30 days). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (stt.provider, tts.provider in config.yaml), not the model that decides.").format(
-            s=stt_since or _("start unknown"), b=vis_bill))
+        + esc(_("Calls {over} from state.db; STT — from agent.log, whatever the period: as far back as the log goes ({s}). Vision/OCR is billed {b} (auxiliary.vision); STT and the rest are auxiliary recognition providers (stt.provider, tts.provider in config.yaml), not the model that decides.").format(
+            over=over, s=stt_since or _("start unknown"), b=vis_bill))
         + '</div></div>'
     )
 
-    usage = sec(_("API usage — tokens and cost"), _("state.db · 7 and 30 days · real data"),
-                '<div class="grid us2">' + c_primary + quota_card() + balance_card() + paid_html + c_free + c_other + c_oauth + c_aux + '</div>')
-
     # ════════════════ analytics ════════════════
-    codex_would = (cx30["in_tok"] / 1e6 * float(prim.get("ref_in_per_m", 0))
-                   + cx30["out_tok"] / 1e6 * float(prim.get("ref_out_per_m", 0)))
-    real_total30 = (sub_usd if is_sub else 0) + real_paid30 + other_usd + plans_usd
-    free_calls = cx30["calls"] + free30["calls"] + plan_calls
-    total_calls = free_calls + paid_calls30
-    paid_share = (paid_calls30 / total_calls * 100) if total_calls else 0
+    codex_would = (cx["in_tok"] / 1e6 * float(prim.get("ref_in_per_m", 0))
+                   + cx["out_tok"] / 1e6 * float(prim.get("ref_out_per_m", 0)))
+    real_total = real_paid + other_usd + fixed_usd + out_usd
+    # a request is free only when it is known to be: one without a price stands with the paid ones
+    free_calls = cx["calls"] - out_calls + free["calls"] + plan_calls + sum(r["calls"] for r in others) - (other_paid - out_calls)
+    total_calls = free_calls + paid_calls + other_paid
+    paid_share = ((paid_calls + other_paid) / total_calls * 100) if total_calls else 0
     covered = f"≈{fmt_usd(codex_would)}" if codex_would else "—"
-    if sub_usd and codex_would and (real_paid30 or not blank_reserve):
-        total_words = _("Total over 30 days ≈{t}: fixed subscription ${u}/mo (main traffic — {i} input, at a comparable market tariff ≈{w}) plus paid fallback ≈{p}, only when the primary was down. Another {c} tokens came from cache.").format(
-            t=fmt_usd(real_total30 - other_usd - plans_usd), u=f"{sub_usd:.0f}", i=fmt_tok(cx30["in_tok"]), w=fmt_usd(codex_would),
-            p=fmt_usd(real_paid30), c=fmt_tok(cx30["cache"]))
-    else:
-        total_words = _("The subscription covered {i} of input over 30 days, and another {c} tokens came from cache.").format(
-            i=fmt_tok(cx30["in_tok"]), c=fmt_tok(cx30["cache"]))
+    sign = "" if days == 30 else "≈"        # a month is the price itself
+    # the parts of the big number, each of them once
+    parts = [words.format(u=usd) for words, usd in (
+        (_("the subscription {u}"), sign + _amount(fixed["main"] or 0) if fixed["main"] else ""),
+        (_("the main model outside of it {u}"), f"≈{fmt_usd(out_usd)}" if out_usd else ""),
+        (_("paid fallback {u}, only when the primary was down"), f"≈{fmt_usd(real_paid)}" if real_paid else ""),
+        (_("other models {u}"), f"≈{fmt_usd(other_usd)}" if other_usd else ""),
+        (_("other subscriptions {u}"), sign + _amount(fixed["plans"] or 0) if fixed["plans"] else "")) if usd]
+    total_words = _("Total {over} ≈{t}: {parts}.").format(over=over, t=fmt_usd(real_total), parts=" + ".join(parts)) + " " if parts else ""
+    if is_sub:
+        total_words += _("The subscription covered {i} of input {over}, and another {c} tokens came from cache.").format(
+            over=over, i=fmt_tok(cx["in_tok"]), c=fmt_tok(cx["cache"]))
+        if codex_would:
+            total_words += " " + _("At a comparable market tariff that would be ≈{w}.").format(w=fmt_usd(codex_would))
         if not sub_usd:
             total_words += " " + _("Its price is not set (providers.primary.subscription_usd_month) and is not in the total.")
-    if other_usd:
-        total_words += " " + _("On top of it: reserve models ≈{p}, other models ≈{o}.").format(p=fmt_usd(real_paid30), o=fmt_usd(other_usd))
     if blank:
         total_words += " " + _("Requests without a price, not in the money: {n}.").format(n=num(blank))
     total_words += beside
-    total_sub = (_("price unknown") if blank and not real_total30 else _("spent · subscriptions and paid models") if plans_usd or other_usd else
-                 _("spent · subscription ${u} + paid fallback").format(u=f"{sub_usd:.0f}") if sub_usd else _("on top of the subscription"))
-    c_econ = _economics_by_usage((main_kind, main_usd), (real_paid30, tile(real_paid30, blank_reserve)) if any(reserves(cfg)) else (0, _("not configured")),
-                                    (other_usd, tile(other_usd, other_blank)), blank, cx30["cache"], plans_usd, beside) if not is_sub else (
-        f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics · 30 days"))}</h3>'
-        f'<span class="pill p-part">{esc(_("incomplete") if blank else _("real money"))}</span></div>'
-        f'<div class="bigusd">{"—" if blank and not real_total30 else "≈ " + fmt_usd(real_total30)}<span>{esc(total_sub)}</span></div>'
-        + metrics([(_("Subscription"), f"${sub_usd:.0f}/" + _("mo") if sub_usd else _("price not set")), (_("Paid fallback"), tile(real_paid30, blank_reserve)),
+    incomplete = bool(blank or left_out)
+    total_sub = (_("price unknown") if blank and not real_total else _("spent · subscriptions and paid models") if fixed["plans"] or other_usd or out_usd else
+                 _("spent · subscription {u} + paid fallback").format(u=_amount(fixed["main"])) if fixed["main"] else _("on top of the subscription"))
+    c_econ = _economics_by_usage((main_kind, main_usd), (real_paid, tile(real_paid, blank_reserve)) if any(reserves(cfg)) else (0, _("not configured")),
+                                 (other_usd, tile(other_usd, other_blank)), blank, cx["cache"],
+                                 (fixed_usd, monthly(plans_usd, fixed["plans"]) if plans_usd else "", left_out), beside, period) if not is_sub else (
+        f'<div class="card paid"><div class="uhead"><h3>{esc(_("Economics"))} · {esc(period)}</h3>'
+        f'<span class="pill p-part">{esc(_("incomplete") if incomplete else _("real money"))}</span></div>'
+        f'<div class="bigusd">{"—" if incomplete and not real_total else "≈ " + fmt_usd(real_total)}<span>{esc(total_sub)}</span></div>'
+        + metrics([(_("Subscription"), monthly(sub_usd, fixed["main"]) if sub_usd else _("price not set")), (_("Paid fallback"), tile(real_paid, blank_reserve)),
                    (_("Covered by subscription"), covered), (_("Paid share"), f"{paid_share:.0f}%")]
                   + ([(_("Other models"), tile(other_usd, other_blank))] if other_usd or other_blank else [])
-                  + ([(_("Other subscriptions"), f"${plans_usd:.0f}/" + _("mo"))] if plans_usd else []))
+                  + ([(_("Other subscriptions"), monthly(plans_usd, fixed["plans"]))] if plans_usd else []))
         + f'<div class="algo" style="margin-top:14px">'
         + esc(total_words)
         + '</div></div>'
     )
     free_pct = (free_calls / total_calls * 100) if total_calls else 0
     fw = max(3.0, min(97.0, free_pct))
-    elsewhere = " " + _("Another {n} went to other models, see “Spend by model”.").format(n=num(other_calls)) if other_calls else ""
-    c_routing = _who_answered(cx30["calls"], paid_calls30 + free30["calls"] + plan_calls, other_calls, any(reserves(cfg))) if not is_sub else (
-        f'<div class="card"><div class="uhead"><h3>{esc(_("Routing health · 30 days"))}</h3>'
+    elsewhere = " " + _("Another {n} went to other models, see “Spend by model”.").format(n=num(unknown_calls)) if unknown_calls else ""
+    said = (_("Of {t} requests {over}, the subscription and free tiers covered {f}; paid fallbacks — {p}, other paid models — {o}. The higher the green share, the cheaper the agent runs.")
+            if other_paid else _("Of {t} requests {over}, the subscription and free tiers covered {f}; paid fallbacks — only {p}. The higher the green share, the cheaper the agent runs.")
+            ).format(t=num(total_calls), over=over, f=num(free_calls), p=num(paid_calls), o=num(other_paid))
+    c_routing = _who_answered(cx["calls"], paid_calls + free["calls"] + plan_calls, other_calls, any(reserves(cfg)), period) if not is_sub else (
+        f'<div class="card"><div class="uhead"><h3>{esc(_("Routing health"))} · {esc(period)}</h3>'
         f'<span class="pill p-ok">{free_pct:.0f}% {esc(_("free"))}</span></div>'
         f'<div class="bignum">{free_pct:.0f}%<span>{esc(_("requests without per-token payment — subscription + free tiers"))}</span></div>'
         f'<div class="split"><span class="free" style="width:{fw:.0f}%"></span><span class="paid" style="width:{100 - fw:.0f}%"></span></div>'
         '<div class="spleg">'
-        f'<i><span class="dot" style="background:var(--ok)"></span>{esc(_("Subscription + free"))} — {free_calls}</i>'
-        f'<i><span class="dot" style="background:var(--part)"></span>{esc(_("Paid fallback"))} — {paid_calls30}</i></div>'
-        f'<div class="algo" style="margin-top:14px">{esc(_("Of {t} requests over 30 days, the subscription and free tiers covered {f}; paid fallbacks — only {p}. The higher the green share, the cheaper the agent runs.").format(t=total_calls, f=free_calls, p=paid_calls30) + elsewhere)}</div></div>'
+        f'<i><span class="dot" style="background:var(--ok)"></span>{esc(_("Subscription + free"))} — {num(free_calls)}</i>'
+        f'<i><span class="dot" style="background:var(--part)"></span>{esc(_("Paid fallback"))} — {num(paid_calls)}</i>'
+        + (f'<i><span class="dot" style="background:var(--part)"></span>{esc(_("Other paid models"))} — {num(other_paid)}</i>' if other_paid else "")
+        + '</div>'
+        f'<div class="algo" style="margin-top:14px">{esc(said + elsewhere)}</div></div>'
     )
 
-    dmap = {r["d"]: r["c"] for r in day_rows}
-    days_list = [today() - timedelta(days=i) for i in range(29, -1, -1)]
-    counts = [dmap.get(d.isoformat(), 0) for d in days_list]
+    # A window of thirty days opens in the middle of a day, so it touches one date more than the chart has: the totals count it,
+    # as every other card does; the peak and the average are of what is drawn.
+    columns, step = _columns(days)
+    n_days = (columns[-1][1] - columns[0][0]).days + 1
+
+    def inside(by_day: dict, zero) -> list[list]:
+        """The values of the days of every column."""
+        return [[by_day.get((a + timedelta(days=i)).isoformat(), zero) for i in range((b - a).days + 1)] for a, b in columns]
+
+    def dates(a: date, b: date) -> str:
+        return a.isoformat() if a == b else f"{a.isoformat()} – {b.isoformat()}"
+    axis = f'<div class="sparx"><span>{date_fmt(columns[0][0])}</span><span>{date_fmt(columns[-1][1])}</span></div>'
+
+    counts = [sum(col) for col in inside(sess_by_day, 0)]
     dmax = max(counts) or 1
-    act = [c for c in counts if c > 0]
-    total_sess = sum(counts)
-    peak = max(counts) if counts else 0
     spk = "".join(
-        f'<div class="{"spk z" if c == 0 else ("spk pk" if c == peak else "spk")}" style="height:{4 if c == 0 else int(6 + c / dmax * 54)}px" title="{d.isoformat()}: {c}"></div>'
-        for d, c in zip(days_list, counts))
+        f'<div class="{"spk z" if c == 0 else ("spk pk" if c == dmax else "spk")}" style="height:{4 if c == 0 else int(6 + c / dmax * 54)}px" title="{dates(*d)}: {c}"></div>'
+        for d, c in zip(columns, counts))
+    total_sess = sum(sess_by_day.values())
+    drawn = [c for d, c in sess_by_day.items() if d >= columns[0][0].isoformat()]
     c_activity = (
-        f'<div class="card"><div class="uhead"><h3>{esc(_("Activity · 30 days"))}</h3>'
-        f'<span class="pill p-avail">{esc(_("sessions per day"))}</span></div>'
-        f'<div class="spark">{spk}</div>'
-        f'<div class="sparx"><span>{date_fmt(days_list[0])}</span><span>{date_fmt(days_list[-1])}</span></div>'
-        + metrics([(_("Peak · day"), str(peak)), (_("Avg per day"), f"{(total_sess / len(act)) if act else 0:.0f}"),
-                   (_("Active days"), str(len(act))), (_("Sessions · 30d"), str(total_sess))])
+        f'<div class="card"><div class="uhead"><h3>{esc(_("Activity"))} · {esc(period)}</h3>'
+        f'<span class="pill p-avail">{esc({1: _("sessions per day"), 7: _("sessions per week"), 30: _("sessions per 30 days")}[step])}</span></div>'
+        f'<div class="spark">{spk}</div>{axis}'
+        + metrics([(_("Peak · day"), str(max(drawn, default=0))), (_("Avg per day"), f"{(sum(drawn) / len(drawn)) if drawn else 0:.0f}"),
+                   (_("Active days"), str(len(drawn))), (_("Sessions"), num(total_sess))])
         + f'<div class="algo" style="margin-top:14px">{esc(_("How often per day the agent woke up for a task (sessions with at least one model call; watching groups without answering is not counted). Spikes — busy chat days and cron analytics; the flat floor — background reminders."))}</div></div>'
     )
 
@@ -925,7 +1049,7 @@ def build() -> tuple[str, str]:
     tmax = max((v for _k, v in top), default=1)
     palette = ["var(--brand)", "var(--avail)", "var(--ok)", "var(--part)", "var(--no)", "var(--brand-d)", "var(--ink3)"]
     c_tools = (
-        f'<div class="card"><div class="uhead"><h3>{esc(_("Top tools · 30 days"))}</h3>'
+        f'<div class="card"><div class="uhead"><h3>{esc(_("Top tools"))} · {esc(period)}</h3>'
         f'<span class="pill p-avail">{esc(_("what the agent does"))}</span></div>'
         + "".join(simple_bar(l, v, tmax, palette[i % len(palette)]) for i, (l, v) in enumerate(top))
         + f'<div class="algo" style="margin-top:12px">{esc(_("Tool calls from messages, collapsed by meaning (spreadsheets, messenger, memory, web…). Shows where the agent really spends actions."))}</div></div>'
@@ -934,38 +1058,49 @@ def build() -> tuple[str, str]:
     # A column is the input plus the output, and the output is drawn as two parts of itself:
     # the reasoning and the answer after it. Cache is a number only: on the same scale it
     # would leave a few pixels for everything else.
-    tmap = {r["d"]: (r["i"], r["o"] - min(r["r"], r["o"]), min(r["r"], r["o"]), r["c"]) for r in day_tok_rows}
+    tmap = {d: (i, o - min(r, o), min(r, o), c) for d, (i, o, r, c) in tok_by_day.items()}
     CH = 120
-    per_day = [tmap.get(d.isoformat(), (0, 0, 0, 0)) for d in days_list]
-    day_tot = [i + a + r for i, a, r, _c in per_day]
-    tok30, cache30 = sum(day_tot), sum(c for _i, _a, _r, c in per_day)
-    top = scale_top(max(day_tot)) if tok30 else 0
+    per_col = [tuple(map(sum, zip(*col))) for col in inside(tmap, (0, 0, 0, 0))]
+    col_tot = [i + a + r for i, a, r, _c in per_col]
+    tok, cache = sum(i + a + r for i, a, r, _c in tmap.values()), sum(c for _i, _a, _r, c in tmap.values())
+    top = scale_top(max(col_tot)) if any(col_tot) else 0
     cols = ""
-    for d, (i, a, r, c), tot in zip(days_list, per_day, day_tot):
+    for d, (i, a, r, c), tot in zip(columns, per_col, col_tot):
         tip = _("{d}: {t} without cache (input {i}, answer {a}, reasoning {r}) · cache {c}").format(
-            d=d.isoformat(), t=fmt_tok(tot), i=fmt_tok(i), a=fmt_tok(a), r=fmt_tok(r), c=fmt_tok(c))
+            d=dates(*d), t=fmt_tok(tot), i=fmt_tok(i), a=fmt_tok(a), r=fmt_tok(r), c=fmt_tok(c))
         segs = "".join(f'<i class="{cls}" style="height:{max(1, round(v / top * CH))}px"></i>'
                        for cls, v in (("sr", r), ("so", a), ("si", i)) if v)
         cols += f'<div class="{"stc" if tot else "stc z"}" title="{esc(tip)}">{segs}</div>'
     lines = "".join(f'<div class="gl" style="bottom:{h}px"><b>{scale_label(v)}</b></div>'
                     for h, v in ((CH, top), (CH // 2, top / 2)) if v)
-    peak_d, peak_v = max(zip(days_list, day_tot), key=lambda kv: kv[1])
-    cache_share30 = (cache30 / (tok30 + cache30) * 100) if tok30 + cache30 else 0
+    peak_d, peak_v = max(((d, i + a + r) for d, (i, a, r, _c) in tmap.items() if d >= columns[0][0].isoformat()), key=lambda kv: kv[1], default=(today().isoformat(), 0))
+    cache_share = (cache / (tok + cache) * 100) if tok + cache else 0
     c_daily = (
-        f'<div class="card full"><div class="uhead"><h3>{esc(_("Tokens by day · 30 days"))}</h3>'
+        f'<div class="card full"><div class="uhead"><h3>{esc({1: _("Tokens by day"), 7: _("Tokens by week"), 30: _("Tokens by 30 days")}[step])} · {esc(period)}</h3>'
         f'<span class="pill p-avail">{esc(_("all providers · state.db"))}</span></div>'
-        f'<div class="tokch">{lines}<div class="stack" style="height:{CH}px">{cols}</div></div>'
-        f'<div class="sparx"><span>{date_fmt(days_list[0])}</span><span>{date_fmt(days_list[-1])}</span></div>'
+        f'<div class="tokch">{lines}<div class="stack" style="height:{CH}px">{cols}</div></div>{axis}'
         '<div class="spleg" style="margin-top:10px">'
         f'<i><span class="dot si"></span>{esc(_("Input"))}</i>'
         f'<i><span class="dot so"></span>{esc(_("Answer"))}</i>'
         f'<i><span class="dot sr"></span>{esc(_("Reasoning"))}</i></div>'
-        + metrics([(_("Total with cache · 30d"), fmt_tok(tok30 + cache30)), (_("Peak") + " · " + date_fmt(peak_d), fmt_tok(peak_v)),
-                   (_("Avg per day"), fmt_tok(tok30 / 30)), (_("Cache · 30d"), fmt_tok(cache30))])
-        + f'<div class="algo" style="margin-top:14px">{esc(_("Daily token spend across all providers. A column is the input, the reasoning and the answer. Cache is not drawn: it is usually many times larger than the rest and would squeeze the columns into a thin strip. Over 30 days {c} tokens were read from cache, {p}% of everything processed. The peak and the average are counted without it.").format(c=fmt_tok(cache30), p=f"{cache_share30:.0f}"))}</div></div>'
+        + metrics([(_("Total with cache"), fmt_tok(tok + cache)), (_("Peak") + " · " + date_fmt(date.fromisoformat(peak_d)), fmt_tok(peak_v)),
+                   (_("Avg per day"), fmt_tok(sum(col_tot) / n_days)), (_("Cache"), fmt_tok(cache))])
+        + f'<div class="algo" style="margin-top:14px">{esc(_("Token spend across all providers. A column is the input, the reasoning and the answer. Cache is not drawn: it is usually many times larger than the rest and would squeeze the columns into a thin strip. In this period {c} tokens were read from cache, {p}% of everything processed. The peak and the average are counted without it.").format(c=fmt_tok(cache), p=f"{cache_share:.0f}"))}</div></div>'
     )
+    return c_primary, paid_html + c_free + c_other + c_oauth + c_aux, c_econ + c_routing + c_daily + c_activity + c_tools
 
-    analytics = sec(_("Analytics · how the agent works"), _("state.db · tokens, activity, chats · 30 days"),
-                    '<div class="grid us2">' + c_econ + c_routing + c_daily + c_activity + c_tools + gen_chats.build() + '</div>',
+
+def build() -> tuple[str, str]:
+    """(the usage, the analytics): every card for each period, under the switch that chooses one."""
+    db = connect_ro()
+    if db is None:
+        return "", ""
+    with contextlib.closing(db):
+        cards = periods.each("usage", lambda days: _cards(db, days))
+    main, rest, work = (periods.per(lambda days: (cards[days] or (periods.failed(days), "", ""))[part]) for part in range(3))
+    usage = sec(_("API usage — tokens and cost"), _("state.db · real data"),
+                periods.switch() + '<div class="grid us2">' + main + quota_card() + balance_card() + rest + '</div>')
+    analytics = sec(_("Analytics · how the agent works"), _("state.db · tokens, activity, chats"),
+                    periods.switch() + '<div class="grid us2">' + work + gen_chats.build() + '</div>',
                     sec_id="analytics")
     return usage, analytics

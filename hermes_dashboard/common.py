@@ -18,6 +18,7 @@ primary() and reserves() are the one place that knows both. dashboard.json wins.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import ipaddress
 import math
@@ -31,7 +32,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import ADMIN_KEYS, Config, current
-from .i18n import _, lang
+from .i18n import _, lang, number
 
 
 def read_text_safe(path: Path, default: str = "") -> str:
@@ -140,6 +141,10 @@ def fill_zone(cfg: Config) -> Config:
         from .embedded import _zone         # it starts from this module; the rule is the same inside Hermes
         cfg.raw["timezone"] = {**_zone(str(given.get("name") or yaml_get("timezone"))), **({"label": given["label"]} if given.get("label") else {})}
     return cfg
+
+
+# The history usage_history.record() writes; connect_ro() opens it beside state.db as `kept`.
+USAGE_FILE = "dashboard-usage.db"
 
 
 def today() -> date:
@@ -527,6 +532,54 @@ def reserves_stated(cfg: Config | None = None) -> bool:
     return any(p.get("id") for key in ("paid", "free") for p in cfg.get(f"providers.{key}"))
 
 
+def chain_steps(cfg: Config, text: str | None = None) -> list[dict]:
+    """The reserves config.yaml names, one by one: {"id", "name", "host", "url", "model", "billing", "price"}. `text`: an older copy of it."""
+    main, out = primary_id(cfg), []
+    for m in yaml_maps("fallback_providers", text) + yaml_maps("fallback_model", text):
+        name, model = m.get("provider", ""), m.get("model", "")
+        if not name or not model:                       # the core drops such an entry too
+            continue
+        pid = recorded_id(name)
+        url = m.get("base_url") or _endpoint(name)
+        host = _host(url) if pid == "custom" else ""
+        if (pid, host) == (main, _main_host(main)) and _model_key(model) in _model_keys([primary_model()]):
+            continue
+        price = price_of(pid, url, cfg)
+        billing = ("subscription" if pid == "openai-codex" or on_plan(url) or price and price["plan"] and not price["both"]
+                   or not url and _seen_on_plan(pid) else "free" if model.endswith(":free") or on_free_key(pid, model, url, cfg) else
+                   "local" if own_server(url) else "usage")
+        out.append({"id": pid, "name": name, "host": host, "url": url, "model": model, "billing": billing, "price": price})
+    return out
+
+
+@until_changed
+def former_reserves(cfg: Config | None = None) -> list[dict]:
+    """Models that were in the chain and are not now, in the shape of reserves() with "windows": [(since, until)], the time each
+    was one. usage_history notes the chain at every build: Hermes itself keeps no such dates. A list in dashboard.json stands as it is."""
+    cfg = cfg or current()
+    if reserves_stated(cfg):
+        return []
+    now = {(s["id"], s["host"], s["model"]) for s in chain_steps(cfg)}
+    out: dict = {}
+    for r in kept_rows("kept_reserves", "SELECT * FROM kept.kept_reserves WHERE until IS NOT NULL ORDER BY until"):
+        key = (r["provider"], r["host"], r["model"])
+        if key in now:
+            continue
+        name = provider_name(r["name"], "https://" + r["host"] if r["host"] else "")
+        label, price = name + " " + r["model"].rpartition("/")[2], price_of(r["provider"], "https://" + r["host"], cfg) or {}
+        e = out.setdefault(key, {"id": r["provider"], "billing": r["billing"], "models": [r["model"]], "host": r["host"], "provider": name, "label": label,
+                                 "steps": [{"rank": 99, "model": r["model"], "label": label}], "windows": [],
+                                 **({k: price[k] for k in ("in_per_m", "out_per_m")} if price and r["billing"] == "usage" else {})})
+        e["windows"].append((float(r["since"]), float(r["until"])))
+    return list(out.values())
+
+
+def chain_known_since(cfg: Config | None = None) -> float | None:
+    """When the chain was noted for the first time; None where it is of no interest or there is no note yet."""
+    found = [] if reserves_stated(cfg) else kept_rows("kept_meta", "SELECT value FROM kept.kept_meta WHERE key = 'chain since'")
+    return float(found[0]["value"]) if found else None
+
+
 @until_changed
 def reserves(cfg: Config | None = None) -> tuple[list, list]:
     """(paid, free): the entries of dashboard.json, or else the fallback chain of config.yaml in the same shape.
@@ -542,20 +595,9 @@ def reserves(cfg: Config | None = None) -> tuple[list, list]:
                 for p in cfg.get("providers.paid") if p.get("id")], [f for f in cfg.get("providers.free") if f.get("id")]
     main, entries, steps = primary_id(cfg), {}, 0
     main_host = _main_host(main)
-    for m in yaml_maps("fallback_providers") + yaml_maps("fallback_model"):
-        name, model = m.get("provider", ""), m.get("model", "")
-        if not name or not model:                       # the core drops such an entry too
-            continue
-        pid = recorded_id(name)
-        url = m.get("base_url") or _endpoint(name)
-        host = _host(url) if pid == "custom" else ""
-        if (pid, host) == (main, main_host) and _model_key(model) in _model_keys([primary_model()]):
-            continue
-        price = price_of(pid, url, cfg)
-        billing = ("subscription" if pid == "openai-codex" or on_plan(url) or price and price["plan"] and not price["both"]
-                   or not url and _seen_on_plan(pid) else "free" if model.endswith(":free") or on_free_key(pid, model, url, cfg) else
-                   "local" if own_server(url) else "usage")
-        e = entries.setdefault((pid, host, billing), {"id": pid, "billing": billing, "name": name, "url": url, "steps": [],
+    for step in chain_steps(cfg):
+        pid, host, billing, model, price = (step[k] for k in ("id", "host", "billing", "model", "price"))
+        e = entries.setdefault((pid, host, billing), {"id": pid, "billing": billing, "name": step["name"], "url": step["url"], "steps": [],
                                                  **({k: price[k] for k in ("in_per_m", "out_per_m")} if price and billing == "usage" else {})})
         if model not in [step["model"] for step in e["steps"]]:
             steps += 1
@@ -589,7 +631,7 @@ def primary_cond(cfg: Config | None = None) -> str:
     pid = primary_id(cfg)
     if not pid:
         return "(0)"
-    shared = [provider_cond(e) for part in reserves(cfg) for e in part if e["id"] == pid and (e.get("models") or e.get("host"))]
+    shared = [provider_cond(e) for part in (*reserves(cfg), former_reserves(cfg)) for e in part if e["id"] == pid and (e.get("models") or e.get("host"))]
     host = _main_host(pid)
     own = f"billing_provider={_q(pid)}" + (f" AND {_at_host('base_url', host)}" if host else "")
     if on_free_key(pid, primary_model(), yaml_get("model.base_url") or _endpoint(_config_provider()), cfg):
@@ -600,7 +642,7 @@ def primary_cond(cfg: Config | None = None) -> str:
 
 
 def provider_cond(p: dict) -> str:
-    """WHERE fragment for one entry of reserves()."""
+    """WHERE fragment for one entry of reserves() or former_reserves()."""
     parts = [f"billing_provider={_q(p['id'])}"]
     if p.get("models"):
         parts.append(_models_cond(p["models"]))
@@ -610,22 +652,26 @@ def provider_cond(p: dict) -> str:
         parts.append(f"coalesce(model,'') LIKE {_q(p['model_like'])}")
     for m in p.get("exclude_models") or []:
         parts.append(f"coalesce(model,'') <> {_q(m)}")
+    if p.get("windows"):
+        parts.append("(" + " OR ".join(f"started_at >= {a!r} AND started_at < {b!r}" for a, b in p["windows"]) + ")")
+        # the reserve of today may stand for every model of its provider
+        parts += [f"coalesce({provider_cond(e)}, 0) = 0" for part in reserves() for e in part if e["id"] == p["id"]]
     return "(" + " AND ".join(parts) + ")" if p.get("billing") == "free" else _billed("(" + " AND ".join(parts) + ")")
 
 
 def paid(cfg: Config | None = None) -> str:
     cfg = cfg or current()
-    conds = [provider_cond(p) for p in reserves(cfg)[0] if p.get("id")]
+    conds = [provider_cond(p) for p in reserves(cfg)[0] + [e for e in former_reserves(cfg) if e["billing"] == "usage"] if p.get("id")]
     return "(" + " OR ".join(conds) + ")" if conds else "(0)"
 
 
 def free_cond(cfg: Config | None = None) -> str:
     cfg = cfg or current()
     conds = []
-    for f in reserves(cfg)[1]:
+    for f in reserves(cfg)[1] + [e for e in former_reserves(cfg) if e["billing"] != "usage"]:
         if not f.get("id"):
             continue
-        c = provider_cond({**{k: f.get(k) for k in ("id", "models", "host")}, "billing": f.get("billing") or "free"})
+        c = provider_cond({**{k: f.get(k) for k in ("id", "models", "host", "windows")}, "billing": f.get("billing") or "free"})
         if f.get("model"):
             c = f"({c} AND coalesce(model,'')={_q(f['model'])})"
         conds.append(c)
@@ -770,7 +816,7 @@ def paid_label(prov: str, model: str = "", cfg: Config | None = None, url: str =
     for p in free_entries:
         if prov == p.get("id") and _of_entry(p, model, url) and (not p.get("model") or p.get("model") == model):
             return _step_label(p, model) or prov
-    return model or prov
+    return next((p["label"] for p in former_reserves(cfg) if prov == p["id"] and _of_entry(p, model, url)), model or prov)
 
 
 # ── DB helpers ────────────────────────────────────────────────────────
@@ -785,7 +831,57 @@ def connect_ro():
         return None
     db.row_factory = sqlite3.Row
     db.create_function("own_server", 1, own_server)
+    kept = cache_dir() / USAGE_FILE
+    if kept.is_file():
+        try:
+            db.execute("ATTACH ? AS kept", (kept.absolute().as_uri() + "?mode=ro",))
+            db.execute("SELECT 1 FROM kept.sqlite_master").fetchone()
+        except sqlite3.Error:           # damaged: the page shows what Hermes has, and record() says in the log what is wrong
+            with contextlib.suppress(sqlite3.Error):
+                db.execute("DETACH kept")
     return db
+
+
+def kept_columns(db, table: str) -> set:
+    """Columns of a table of the history, empty where there is none."""
+    if "kept" not in {r[1] for r in db.execute("PRAGMA database_list")}:
+        return set()
+    return {r[1] for r in db.execute(f"PRAGMA kept.table_info({table})")}
+
+
+def kept_rows(table: str, sql: str) -> list:
+    """Rows of the history, none where it does not have this table."""
+    db = connect_ro()
+    if db is None:
+        return []
+    with contextlib.closing(db):
+        try:
+            return db.execute(sql).fetchall() if kept_columns(db, table) else []
+        except sqlite3.Error:
+            return []
+
+
+# a conversation Hermes still has is read from state.db alone
+_GONE = "NOT IN (SELECT id FROM main.sessions)"
+
+
+def sessions_from() -> str:
+    """FROM source: `sessions` with the conversations Hermes has deleted since. `base_url` is named as in usage_from()."""
+    db = connect_ro()
+    if db is None:
+        return "sessions"
+    try:
+        live, kept = {r[1] for r in db.execute("PRAGMA main.table_info(sessions)")}, kept_columns(db, "kept_sessions")
+    except sqlite3.Error:               # as in usage_from()
+        return "sessions"
+    finally:
+        db.close()
+    wanted = ("id", "source", "model", "message_count", "tool_call_count", "input_tokens", "output_tokens", "api_call_count",
+              "billing_provider", "chat_id", "chat_type", "display_name")
+    names = ", ".join([c for c in wanted if c in live] + ["CAST(started_at AS REAL) started_at"])      # see when() in usage_from()
+    url = "coalesce(billing_base_url,'') base_url"
+    out = f"SELECT {names}, {url if 'billing_base_url' in live else chr(39) * 2 + ' base_url'} FROM main.sessions"
+    return f"({out}" + (f" UNION ALL SELECT {names}, {url} FROM kept.kept_sessions WHERE id {_GONE}" if kept else "") + ")"
 
 
 def scalar(sql: str, args=(), default=None):
@@ -823,7 +919,7 @@ def usage_from(helpers: bool = True) -> str:
     looks free from its first call to its last. Hermes books every call by the provider
     that answered it in `session_model_usage`, and its own analytics read that table;
     so do we. A conversation it has no rows for (an older state.db) is taken from
-    `sessions`, so both kinds add up.
+    `sessions`, so both kinds add up. A conversation Hermes has deleted is taken from the history of the dashboard.
 
     Columns keep the names of `sessions`, so paid(), fallback() and the rest apply as
     they are. Hermes adds every later call to the same row, so the row has two times:
@@ -838,8 +934,9 @@ def usage_from(helpers: bool = True) -> str:
     if db is None:
         return "sessions"
     try:
-        s_cols = {r[1] for r in db.execute("PRAGMA table_info(sessions)")}
-        u_cols = {r[1] for r in db.execute("PRAGMA table_info(session_model_usage)")}
+        s_cols = {r[1] for r in db.execute("PRAGMA main.table_info(sessions)")}
+        u_cols = {r[1] for r in db.execute("PRAGMA main.table_info(session_model_usage)")}
+        k_cols, ku_cols = kept_columns(db, "kept_sessions"), kept_columns(db, "kept_usage")
     except sqlite3.Error:               # cut short or locked: the query itself will fail where it is caught
         return "sessions"
     finally:
@@ -872,20 +969,26 @@ def usage_from(helpers: bool = True) -> str:
         # does not, and to SQLite any number is less than any text: every row would drop out.
         return f"CAST({expr} AS REAL) {name}"
 
-    old = (f"SELECT s.id, s.source, {when('s.started_at', 'started_at')}, {when('s.started_at', 'last_seen')}, "
-           f"s.billing_provider, s.model, 0 helper, '' task, "
-           f"{columns('s', s_cols)} FROM sessions s")
-    if not u_cols:
-        return f"({old})"
-    task = "u.task" if "task" in u_cols else "''"
-    new = (f"SELECT s.id, s.source, {when('coalesce(u.first_seen, s.started_at)', 'started_at')}, "
-           f"{when('coalesce(u.last_seen, u.first_seen, s.started_at)', 'last_seen')}, u.billing_provider, u.model, "
-           f"{task} <> '' helper, coalesce({task},'') task, "
-           f"{columns('u', u_cols)} FROM session_model_usage u JOIN sessions s ON s.id = u.session_id"
-           + ("" if helpers else f" WHERE {task} = ''"))
-    # These two are also in the counters of `sessions`; the other helpers are only in the table.
-    return (f"({new} UNION ALL {old} WHERE NOT EXISTS (SELECT 1 FROM session_model_usage u "
-            f"WHERE u.session_id = s.id AND {task} IN ('', 'voice_chat')))")
+    def booked(sessions: str, usage: str, s_cols: set, u_cols: set, only: str) -> str:
+        old = (f"SELECT s.id, s.source, {when('s.started_at', 'started_at')}, {when('s.started_at', 'last_seen')}, "
+               f"s.billing_provider, s.model, 0 helper, '' task, "
+               f"{columns('s', s_cols)} FROM {sessions} s WHERE {only}")
+        if not u_cols:
+            return old
+        task = "coalesce(u.task, '')" if "task" in u_cols else "''"
+        new = (f"SELECT s.id, s.source, {when('coalesce(u.first_seen, s.started_at)', 'started_at')}, "
+               f"{when('coalesce(u.last_seen, u.first_seen, s.started_at)', 'last_seen')}, u.billing_provider, u.model, "
+               f"{task} <> '' helper, {task} task, "
+               f"{columns('u', u_cols)} FROM {usage} u JOIN {sessions} s ON s.id = u.session_id WHERE {only}"
+               + ("" if helpers else f" AND {task} = ''"))
+        # These two are also in the counters of `sessions`; the other helpers are only in the table.
+        return (f"{new} UNION ALL {old} AND NOT EXISTS (SELECT 1 FROM {usage} u "
+                f"WHERE u.session_id = s.id AND {task} IN ('', 'voice_chat'))")
+
+    out = booked("main.sessions", "main.session_model_usage", s_cols, u_cols, "1")
+    if k_cols:
+        out += " UNION ALL " + booked("kept.kept_sessions", "kept.kept_usage", k_cols, ku_cols, f"s.id {_GONE}")
+    return f"({out})"
 
 
 # ── age of what is shown ──────────────────────────────────────────────
@@ -946,18 +1049,18 @@ def esc(s) -> str:
 def fmt_tok(n) -> str:
     n = int(n or 0)
     if n >= 1_000_000:
-        return f"{n/1_000_000:.1f}M"
+        return number(f"{n/1_000_000:.1f}M")
     if n >= 1_000:
         return f"{n/1_000:.0f}K"
     return str(n)
 
 
 def fmt_usd(x: float) -> str:
-    return f"${x:.0f}" if x >= 100 else f"${x:.2f}"
+    return f"${x:.0f}" if x >= 100 else number(f"${x:.2f}")
 
 
 def num(n) -> str:
-    return f"{int(n):,}".replace(",", " ")
+    return number(f"{int(n):,}")
 
 
 # ── HTML bricks ───────────────────────────────────────────────────────
@@ -1061,15 +1164,15 @@ def _yaml_flat(text: str) -> dict:
     return {m[2]: re.sub(r"\s+#.*", "", m[3]).strip().strip("'\"") for m in _YAML_PAIR.finditer(text)}
 
 
-def yaml_maps(key: str) -> list[dict]:
-    """The mappings under a top-level key of config.yaml: a list of them or a lone one, in block or flow style.
+def yaml_maps(key: str, text: str | None = None) -> list[dict]:
+    """The mappings under a top-level key of config.yaml (or of `text`, a copy of it): a list of them or a lone one, in block or flow style.
 
     Values are plain strings; what is nested inside an entry is skipped. Hermes itself writes the list
     without an indent, people write it with one.
     """
     out: list[dict] = []
     inside, level = False, None         # level: the column of the entry's own keys
-    lines = iter(read_text_safe(home() / "config.yaml").splitlines())
+    lines = iter((read_text_safe(home() / "config.yaml") if text is None else text).splitlines())
     for line in lines:
         body = line.strip()
         if not body or body.startswith("#"):
