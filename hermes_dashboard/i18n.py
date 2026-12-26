@@ -201,7 +201,9 @@ _ARABIC = r"\u0600-\u06ff"
 # A run of other letters: a path, a command, a name, a price with its sign, a date with its time
 _WORD = rf"[^\s{_ARABIC}()\[\]«»“”\"·|←→—\u2066-\u2069]+"
 # a word in brackets inside a list belongs to it: Signal, iMessage (Photon), IRC
-_RUN = re.compile(rf"{_WORD}(?:(?: \({_WORD}(?: {_WORD})*\),?)? {_WORD})*")
+_FIGURE = r"[$€≈−+-]*\d[\d.,:/]*%?"
+# figures and a colon are a run of their own: in "since 18/03: 3 of 10" the date is read first, and held together with the 3 it came second
+_RUN = re.compile(rf"{_FIGURE}(?: {_FIGURE})*:(?=\s)|{_WORD}(?:(?: \({_WORD}(?: {_WORD})*\),?)? {_WORD})*")
 _PLAIN = re.compile(r"\d[\d.,:/]*%?")       # reads the same without help
 
 

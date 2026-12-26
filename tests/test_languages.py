@@ -184,6 +184,44 @@ class Marks(Case):
             self.assertEqual(re.findall("\u2066(.*?)\u2069", got), [held], text)
             self.assertEqual(re.sub("[\u2066\u2069]", "", got), f"<p>{text}</p>")
 
+    def test_arabic_reads_a_date_before_the_number_after_it(self):
+        """"since 18/03/2026: 3 of 10" held as one run shows the 3 where a reader from the right begins, and the date after it."""
+        for text, held in (("منذ 18/03/2026: 3 من 10", []), ("منذ 18/03 14:05: 3 من 10", ["18/03 14:05"]), ("فوق $5.00: 3.", ["$5.00"]),
+                           ("منذ 25/05/2026: 8 × $20.", ["8 × $20"]), ("خطأ في line 5: command not found", ["line 5: command not found"])):
+            got = self.written("ar", f"<p>{text}</p>")
+            self.assertEqual(re.findall("\u2066(.*?)\u2069", got), held, text)
+            self.assertEqual(re.sub("[\u2066\u2069]", "", got), f"<p>{text}</p>")
+
+    def test_arrows_in_arabic_point_the_way_the_text_runs(self):
+        """The page turns every arrow of a phrase, so a file that has turned one itself gets it back the wrong way."""
+        i18n.set_lang("ar")
+        english = [k for k in i18n._table if "→" in k]
+        self.assertTrue(english)
+        for key in english:
+            self.assertNotIn("→", i18n.punctuate(f"<p>{i18n._(key)}</p>"), key)
+
+    def test_the_settings_are_not_called_like_the_config(self):
+        """They stand side by side in the menu: Config is the one of Hermes, Settings are those of the dashboard."""
+        for lang in sorted(HERMES):
+            i18n.set_lang(lang)
+            self.assertNotEqual(i18n._("Settings"), i18n._("Config"), lang)
+
+    def test_a_tab_is_called_by_its_name(self):
+        """A text that sends the reader to a tab names it as the tab is named."""
+        for tab, key in (("Cost", "The day of the first payment. From it the Cost tab counts what the subscription has cost over all time; empty: it is left out of that total."),
+                         ("Cost", "Added to the 30-day total on the Cost tab."), ("Automation", "The night job has a problem, see Automation.")):
+            for lang in sorted(HERMES):
+                i18n.set_lang(lang)
+                self.assertRegex(i18n._(key), rf"(?<!\w){re.escape(i18n._(tab))}(?!\w)" if lang not in ("zh", "zh-hant", "ja", "ar") else re.escape(i18n._(tab)), f"{lang}: {key}")
+
+    def test_a_reason_ends_where_the_page_ends_the_sentence(self):
+        """The page adds the full stop, or "; " and the next one."""
+        for key in ("the snapshot has a format this dashboard does not know",
+                    "<b>Holographic</b> — single facts with trust and history; the ones that fit are recalled before a reply"):
+            for lang in sorted(HERMES):
+                i18n.set_lang(lang)
+                self.assertNotRegex(i18n._(key), r"[.。]$", f"{lang}: {key}")
+
     def test_what_is_kept_stays_as_it_is(self):
         for lang in sorted(HERMES - {"en"}):
             for html in ('<code>~/.hermes: a, b</code>', '<script>var a = {"x": "a → b, c"}</script>', '<p class="mm-t">чай, tea: الشاي, 5</p>', '<i style="width:5%;color:red"></i>'):
