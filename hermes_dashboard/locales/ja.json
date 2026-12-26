@@ -1156,7 +1156,7 @@
   "How a conversation becomes memory": "会話がメモリになるまで",
   "Between conversations the agent keeps only their transcripts.": "会話と会話の間にエージェントが保持するのは、会話の記録だけです。",
   "DURING THE CONVERSATION": "会話中",
-  "who you are and how you like it": "人となりと好み",
+  "who you are, your ways": "人となりと好み",
   "<b>{files}</b> — short notes with a hard limit, in every conversation; changed through the memory tool": "<b>{files}</b> — 厳密な上限のある短いメモ。どの会話にも含まれ、メモリツールで変更します",
   "the agent decides to write it down": "エージェントが判断して書き留める",
   "{n} layer|{n} layers": "{n} 層",

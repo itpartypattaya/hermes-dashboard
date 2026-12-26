@@ -392,7 +392,7 @@ def _card(ident: str, head: str, pill: str, body: str) -> str:
 
 
 def _strip(title: str, days: list, note: str) -> str:
-    return (f'<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:12px"><span class="ubp" style="margin:0;min-width:150px">{esc(title)}</span>'
+    return (f'<div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:12px"><span class="ubp" style="margin:0;min-width:170px">{esc(title)}</span>'
             f'{day_strip(days, title + ": " + note)}<span class="ubp" style="margin:0">{esc(note)}</span></div>')
 
 

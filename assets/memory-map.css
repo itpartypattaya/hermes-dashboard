@@ -40,6 +40,7 @@
 .mm-t{font-size:18px;line-height:1.45;max-width:62ch;overflow-wrap:anywhere}
 .mm-t a:hover,.mm-m a:hover{text-decoration:underline;text-underline-offset:3px}
 .mm-m{font-size:14px;line-height:1.5;color:var(--ink2);overflow-wrap:anywhere}
+:is(:lang(zh),:lang(ja)) .mm-m>span{display:inline-block}      /* these break after any character: a piece goes down whole */
 .mm-m a,.mm-m b{color:var(--ink);font-weight:600}
 .mm-dim{color:var(--ink2)}
 .mm-warn{color:var(--ask-ink);font-weight:600}
@@ -219,12 +220,13 @@
 .mm-gk i.ln{width:20px;height:3px;border-radius:2px;background:var(--amber);vertical-align:4px}
 
 @media(max-width:1180px){.mm-tile,.mm-tile.big{grid-column:span 3}}
+@media(max-width:1180px){.mm-br{font-size:12px}}
 @media(max-width:900px){
   .mm-hero,.mm-fk,.mm-gr{grid-template-columns:minmax(0,1fr)}
   .mm-mo{grid-template-columns:minmax(0,1fr);padding-inline-start:26px}
   .mm-mo::before{inset-inline-start:4px}
   .mm-mo>h3{text-align:start;position:static;padding-bottom:10px}
-  .mm-mo>h3 small{display:inline;margin-inline-start:8px}
+  .mm-mo>h3 small{display:inline-block;margin-inline-start:8px}
   .mm-mo li::before{inset-inline-start:-26px}
   .mm-top.sub~.mm-mo>h3 small{display:block;margin:0}
   .mm-mo>div{padding-bottom:22px}
@@ -256,5 +258,5 @@
   .mm-gl{max-height:none!important;overflow:visible!important}
 }
 /* a fact is in the language it was said in, which may run the other way */
-[dir=rtl] :is(.mm-t,.mm-h1.fact){unicode-bidi:plaintext;text-align:match-parent}
+[dir=rtl] :is(.mm-t,.mm-h1.fact){unicode-bidi:plaintext;text-align:right}
 [dir=rtl] .mm-say code{direction:rtl}      /* a sentence for the chat, no command */

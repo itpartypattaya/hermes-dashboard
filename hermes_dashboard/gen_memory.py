@@ -237,7 +237,7 @@ def view_memory(cfg: Config, k: dict, m: dict, deltas: dict, host: dict) -> str:
         meta += (" · " if meta else "") + f'{_("backup to branch")} <b>{esc(backup)}</b> {_("daily at")} {esc(host["sync_at"])}'
     tiles = ""
     if holo:
-        growth = deltas.get("facts") or f'<span style="color:var(--ink3);font-size:13px">{_("history is accumulating")}</span>'
+        growth = deltas.get("facts") or f'<span style="color:var(--ink3);font-size:13px;letter-spacing:0">{_("history is accumulating")}</span>'
         tiles += (_plain_tile("Holographic", facts, esc(_stores_txt(cfg) or facts_caption(k.get("FACTS"), host.get("recall"))))
                   + _plain_tile(_("Fact growth"), growth, _("holographic dynamics · 7d"), size=17))
     elif external:
@@ -308,7 +308,7 @@ def memory_flow_svg(facts: str, msgs: str, mempct: str, *, external: str, dreami
             out += '<path class="fl draw" style="--len:70" d="M652 126 C674 120, 682 98, 704 92" marker-end="url(#m-lime)"/>'
         if profile:
             out += box("nd", 706, 148, 76, ".42s", _("ABOUT THE OWNER"), "USER.md" + (" + knowledge" if references else ""),
-                       _("profile and references") if references else _("who you are and how you like it"))
+                       _("profile and references") if references else _("who you are, your ways"))
             if not dreaming:
                 out += '<path class="fl draw" style="--len:70" d="M652 150 C674 156, 682 178, 704 184" marker-end="url(#m-lime)"/>'
         bottom = 224 if profile else 128
