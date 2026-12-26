@@ -1,4 +1,4 @@
-/* The Agent pages in Hermes Desktop and in the Webapp. The page is a finished document from the backend of this
+/* The dashboard of the agent in Hermes Desktop and in the Webapp. The page is a finished document from the backend of this
  * plugin (dashboard/plugin_api.py), shown in the frame Hermes has for foreign content: no origin, no storage, no
  * access to the app. The title, the tabs and the scrolling are of Hermes; the frame is see-through and as tall as its
  * page. The two talk by messages: the frame says which tabs there are, how tall it is and where a link in it leads, and
@@ -39,17 +39,17 @@ const tabStyle = on => ({
 
 const STRINGS = {
   en: {
-    title: 'Agent pages', refresh: 'Refresh', building: 'Collecting the data…', first: 'The first build takes up to a minute.',
+    title: 'Dashboard', refresh: 'Refresh', building: 'Collecting the data…', first: 'The first build takes up to a minute.',
     built: t => `Built ${t}`, failed: 'The page was not rebuilt', unavailable: 'The pages could not be opened', again: 'Try again', large: 'The page is too large to be shown here.',
     enable: 'Turn the plugin on for this agent, then open the page again.'
   },
   ru: {
-    title: 'Страницы агента', refresh: 'Обновить', building: 'Собираю данные…', first: 'Первая сборка занимает до минуты.',
+    title: 'Дашборд', refresh: 'Обновить', building: 'Собираю данные…', first: 'Первая сборка занимает до минуты.',
     built: t => `Собрано ${t}`, failed: 'Страница не пересобралась', unavailable: 'Не удалось открыть страницы', again: 'Повторить', large: 'Страница слишком велика, чтобы показать её здесь.',
     enable: 'Включите плагин для этого агента и откройте страницу снова.'
   },
   zh: {
-    title: '智能体页面', refresh: '刷新', building: '正在收集数据…', first: '首次生成最多需要一分钟。',
+    title: '仪表盘', refresh: '刷新', building: '正在收集数据…', first: '首次生成最多需要一分钟。',
     built: t => `生成于 ${t}`, failed: '页面未能重新生成', unavailable: '无法打开页面', again: '重试', large: '页面过大，无法在此显示。',
     enable: '请为该智能体启用插件，然后重新打开页面。'
   }
@@ -151,17 +151,18 @@ function Pages({ ctx }) {
     const hear = event => {
       const said = event.data
       if (!frame.current || event.source !== frame.current.contentWindow || said?.type !== 'hd-page') return
-      if (Array.isArray(said.tabs) && said.tabs.every(one => Array.isArray(one) && isKey(one[0]) && typeof one[1] === 'string')) {
-        setHead(old => ({ ...old, tabs: said.tabs, about: typeof said.about === 'string' ? said.about : '', ok: said.ok === true }))
+      const tabs = Array.isArray(said.tabs) ? Array.from(said.tabs) : []      // a list may come with holes, which every() skips
+      if (tabs.length && tabs.every(one => Array.isArray(one) && isKey(one[0]) && typeof one[1] === 'string')) {
+        setHead(old => ({ ...old, tabs, about: typeof said.about === 'string' ? said.about : '', ok: said.ok === true }))
       }
       if (typeof said.fresh === 'string') setHead(old => ({ ...old, fresh: said.fresh }))
       if (Number.isFinite(said.height) && said.height > 0) setHeight(said.height)
       if (said.page === 'connectors') setTab('connectors')
-      else if (isKey(said.view) || (said.page === 'index' && !said.view)) {
+      else if (isKey(said.view) || (said.page === 'index' && said.view === '')) {
         view.current = said.view || 'over'
         setTab(view.current)
       }
-      if (Number.isFinite(said.at)) setJump({ at: said.at })
+      if (Number.isFinite(said.at) && said.at >= 0) setJump({ at: said.at })
     }
     window.addEventListener('message', hear)
     return () => window.removeEventListener('message', hear)
@@ -231,7 +232,7 @@ function Pages({ ctx }) {
 
 export default {
   id: ID,
-  name: 'Agent pages',
+  name: 'Dashboard',
   register(ctx) {
     ctx.i18n.register({ ...STRINGS, 'zh-hant': STRINGS.zh })
     ctx.registerMany([

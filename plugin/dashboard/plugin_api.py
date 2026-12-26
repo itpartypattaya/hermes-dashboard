@@ -1,4 +1,4 @@
-"""Backend of the Agent pages: starts the build and hands the finished pages over.
+"""Backend of the dashboard: starts the build and hands the finished pages over.
 
 The engine (hermes_dashboard/, beside this folder) runs as a process of its own: it keeps the language and the
 settings in globals, and a build takes many seconds. It writes only into the folder Hermes gives this plugin.

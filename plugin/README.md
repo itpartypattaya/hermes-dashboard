@@ -1,4 +1,4 @@
-# Agent pages for Hermes
+# Dashboard for Hermes
 
 A page inside Hermes Desktop and the Webapp that shows how your agent is doing: what it costs, what is left of the
 quota, what it remembers, what failed, and what to change. Read-only: it changes nothing in Hermes.
@@ -23,16 +23,26 @@ All pictures show a made-up agent.
 
 ## Install
 
+In Hermes Desktop: **Hermes Market → Plugins** (classic interface: **Capabilities → Plugins**), find `hermes-dashboard`, install it
+with both parts ticked, **Agent plugin** and **Desktop UI**, and turn it on. Then open **Dashboard** in the sidebar. The first
+build takes up to a minute. Needs Hermes 1.1.0 or newer.
+
+In a terminal, on the machine of the agent:
+
 ```bash
 hermes plugins install hermes-dashboard
 hermes plugins enable hermes-dashboard
 ```
 
-Then turn on its desktop half in **Hermes Market → Plugins** (classic interface: **Capabilities → Plugins**) and open
-**Agent pages** in the sidebar. The first build takes up to a minute. Needs Hermes 1.1.0 or newer.
+Hermes Desktop shows the page only after its own part is there and on:
 
-The sections are tabs under the title. The language (English, Russian, Chinese) and the light or dark theme are those of Hermes. Any other language of Hermes
-shows the English pages.
+- **The agent runs on this computer.** Restart Hermes Desktop, or press **Rescan** in the menu of **Hermes Market → Plugins**
+  with an agent of this device chosen. Then turn **Dashboard** on there.
+- **The agent runs on another machine.** The commands put nothing on this computer: install the plugin from the market
+  of the app as well, and leave it installed here. The page is drawn by this computer, the numbers come from the agent.
+
+The sections are tabs under the title. The language (English, Russian, Chinese) and the light or dark theme are those of
+Hermes: **Settings → Appearance**. Any other language of Hermes shows the English pages.
 
 With several agents in one Hermes, turn the plugin on for each one you want to look at. The page follows the agent you
 switch to, and each agent has its own pages in its own home.

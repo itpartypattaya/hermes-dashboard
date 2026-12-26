@@ -5,6 +5,10 @@
 - **Inside Hermes the pages look like a page of Hermes.** The second menu, the background and the title of its own are gone: the
   title, the tabs and **Refresh** are drawn by Hermes, the tabs stay in sight while you scroll, and the page is see-through, so it
   fits the light, the dark and the classic look. A separate installation looks as before.
+- The plugin is called **Dashboard** in the sidebar, no longer "Agent pages". Its README says what to do when the page does not
+  show up after an installation in the terminal, and when the agent runs on another machine.
+- A main model of a provider nobody could name is no longer introduced twice in the title of its card, and the Russian text
+  no longer calls a model "he".
 
 ## v0.13.1 — 2026-12-26
 

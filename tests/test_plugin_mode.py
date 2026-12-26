@@ -143,6 +143,14 @@ class TheBuild(Case):
                 self.assertIn(word, plugin)
             self.assertIn("parent.postMessage", html, name)
 
+    def test_it_has_one_name_everywhere(self):
+        """The reader looks in the sidebar for the name the instructions and the market gave."""
+        script = (ROOT / "plugin" / "desktop" / "plugin.js").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"title: '([^']+)'", script), ["Dashboard", "Дашборд", "仪表盘"])
+        self.assertIn("name: 'Dashboard'", script)
+        self.assertEqual(json.loads((ROOT / "plugin" / "dashboard" / "manifest.json").read_text(encoding="utf-8"))["label"], "Dashboard")
+        self.assertIn("**Dashboard** in the sidebar", (ROOT / "plugin" / "README.md").read_text(encoding="utf-8"))
+
     def told(self, html: str) -> dict:
         """What the page tells the plugin around it when it opens."""
         return json.loads(re.search(r"var page = (\{.*?\});\n", html).group(1))
@@ -240,12 +248,13 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_the_tab_and_the_page_under_it_agree_after_quick_clicks(self):
         """To the map and on to the cost before the map has come: the document stays the one it was, and has to be told."""
-        tab, same, view = self.plugin("""
+        tab, same, view, html = self.plugin("""
             const before = ui.document();
             ui.click('connectors'); ui.click('cost');
             await ui.answer('/page/index', index);
-            return [ui.tab(), ui.document() === before, ui.view()];""")
-        self.assertEqual((tab, same, view), ("cost", True, "cost"))
+            await ui.answer('/page/connectors', map);
+            return [ui.tab(), ui.document() === before, ui.view(), ui.html()];""")
+        self.assertEqual((tab, same, view, html), ("cost", True, "cost", "<html>index</html>"), "the map comes late, and nobody waits for it any more")
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_tab_chosen_while_the_page_loads_is_opened_when_it_has(self):
@@ -263,22 +272,28 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
         got = self.plugin("""
             const steps = [];
             ui.say({view: 'cost', at: 900, height: 4000}); steps.push(ui.tab(), ui.scrolled());
-            ui.say({page: 'connectors', view: ''}); await ui.answer('/page/connectors', map); steps.push(ui.tab(), ui.document() !== '');
-            ui.say({page: 'index', view: 'cost'}); steps.push(ui.tab());
-            ui.say({page: 'index', view: ''}); steps.push(ui.tab());
+            ui.say({page: 'connectors', view: ''}); await ui.answer('/page/connectors', map); steps.push(ui.tab(), ui.html());
+            ui.say({page: 'index', view: 'cost'}); await ui.answer('/page/index', index); steps.push(ui.tab(), ui.html(), ui.view());
+            ui.say({page: 'index', view: ''}); steps.push(ui.tab(), ui.view());
             return steps;""")
-        self.assertEqual(got, ["cost", 884, "connectors", True, "cost", "over"])
+        self.assertEqual(got, ["cost", 884, "connectors", "<html>map</html>", "cost", "<html>index</html>", "cost", "over", "over"])
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_message_that_makes_no_sense_changes_nothing(self):
         """The frame is foreign content for Hermes: an odd message may not take the page of the plugin down."""
         self.assertEqual(self.plugin("""
             const odd = {toString: null};
-            ui.click('cost');
-            for (const one of [{tabs: [[odd, 'x']]}, {tabs: [['x', odd]]}, {view: odd}, {view: ['over']}, {page: 'index', view: odd}, {page: odd}, {at: null}, {at: []}, {at: odd},
-                               {height: odd}, {height: '9'}, {height: Infinity}, {fresh: odd}]) ui.say(one);
-            await ui.answer('/page/index', {...index, html: '<html>new</html>'});
-            return [ui.tab(), ui.scrolled(), ui.panel().style.height];"""), ["cost", 0, "60vh"])
+            const now = () => [ui.tab(), ui.view(), ui.scrolled(), ui.panel().style.height, ui.line(), ui.triggers().length], changed = [];
+            ui.click('cost'); ui.say({fresh: 'just now', at: 300, height: 700});
+            const before = now();
+            for (const one of [{tabs: []}, {tabs: Array(1)}, {tabs: [, ['over', 'x']]}, {tabs: [[odd, 'x']]}, {tabs: [['x', odd]]}, {tabs: odd},
+                               {view: odd}, {view: ['over']}, {page: 'index', view: odd}, {page: 'index', view: null}, {page: 'index', view: false}, {page: 'index'}, {page: odd},
+                               {at: null}, {at: []}, {at: odd}, {at: -100}, {at: NaN}, {height: odd}, {height: '9'}, {height: -9}, {height: Infinity}, {fresh: odd}]) {
+              ui.say(one);
+              if (JSON.stringify(now()) !== JSON.stringify(before)) changed.push(Object.entries(one).map(String));
+            }
+            for (const data of [null, undefined, 0, 'hd-page', odd, {type: odd}]) ui.post(data);
+            return [before, now(), changed];"""), [["cost", "cost", 284, 700, "just now", 3]] * 2 + [[]])
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_very_long_page_is_shown_to_its_end(self):
@@ -291,6 +306,21 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
         self.assertEqual(panel["role"], "tabpanel")
         self.assertEqual([tab["aria-controls"] for tab in tabs], [panel["id"]] * 3)
         self.assertEqual([tab["value"] for tab in tabs if tab["id"] == panel["aria-labelledby"]], ["cost"])
+
+    def test_a_model_of_an_unknown_provider_is_named_once_and_in_good_russian(self):
+        """A fresh Hermes says "auto" for the provider: then the label is just "main model", which the title has already said."""
+        import make_demo
+        make_demo.build_home(self.home)
+        db = sqlite3.connect(self.home / "state.db")        # as after the installation: every table, and no conversation yet
+        for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
+            db.execute(f'DELETE FROM "{table}"')
+        db.commit()
+        db.close()
+        (self.home / "config.yaml").write_text("model:\n  provider: auto\n  default: anthropic/claude-opus-4.6\n  base_url: https://openrouter.ai/api/v1\n", encoding="utf-8")
+        pages = self.build()
+        self.assertIn("<h3>Primary model · anthropic/claude-opus-4.6</h3>", pages["index.html"])
+        self.assertIn("<h3>Основная модель · anthropic/claude-opus-4.6</h3>", pages["index.ru.html"])
+        self.assertIn("резервной модели нет: пока модель недоступна, агент молчит", pages["index.ru.html"])
 
     def test_what_a_view_is_about_stays(self):
         """Only the title moved out: where the numbers come from is still said."""
