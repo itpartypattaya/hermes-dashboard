@@ -24,7 +24,7 @@ from .common import primary, esc, home, jobs_path, read_text_safe, rows
 from .config import Config, current
 from .i18n import _, set_lang
 from .read_yaml import read_yaml
-from . import gen_memory, render, sysinfo
+from . import gen_memory, gen_settings_file, render, sysinfo
 
 GMAIL_OK_LEVELS = {"full", "write", "readwrite", "send", "compose", "modify", "organize"}
 SVC_TITLE = {"gmail": "Gmail", "drive": "Google Drive", "docs": "Google Docs",
@@ -47,7 +47,8 @@ def load_yaml_config() -> dict:
     except ImportError:
         pass
     except Exception as e:  # noqa: BLE001
-        sys.stderr.write(f"[connectors] config.yaml did not parse: {e}\n")
+        # the message quotes the line, which may hold a key; the log is not private
+        sys.stderr.write(f"[connectors] config.yaml did not parse ({type(e).__name__}), see: hermes config check\n")
         return {}
     py = current().venv_python
     if py and os.path.isfile(py):
@@ -145,13 +146,15 @@ def build_connectors(cfg: Config, y: dict, lang: str) -> list[dict]:
             ds += " " + _("Read-only for now.")
         cards.append({"nm": SVC_TITLE.get(svc, svc), "sv": "Google Workspace · MCP", "status": status, "ds": ds})
     for name, srv in mcp.items():
+        name = str(name)                    # `off:` is a name for a server too
         if name == "google-workspace":
             continue
         srv = srv or {}
         title = SVC_TITLE.get(name.replace("google-", ""), name)
-        cmd = srv.get("command") or srv.get("url") or ""
+        # which server it is, without what may be a login, a key or somebody's folder
+        cmd = gen_settings_file.address(str(srv["url"])) if srv.get("url") and not srv.get("command") else re.split(r"[\\/]", str(srv.get("command") or ""))[-1].split(" ")[0]
         cards.append({"nm": title, "sv": "MCP", "status": "ok" if srv.get("enabled") else "avail",
-                      "ds": _desc(cfg, name, lang, _("MCP server ({c}).").format(c=str(cmd)[:60]))})
+                      "ds": _desc(cfg, name, lang, _("MCP server ({c}).").format(c=cmd[:60]))})
     return cards
 
 
