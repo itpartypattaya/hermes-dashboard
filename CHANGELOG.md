@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.15.0 — 2026-12-26
 
 **Two sections more inside Hermes.**
 
