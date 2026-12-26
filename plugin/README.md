@@ -64,7 +64,8 @@ switch to, and each agent has its own pages in its own home.
 When you open the page and the last build is older than 15 minutes, and when you press **Refresh**. There is no schedule,
 so comparisons with last week and the quota forecast only have the days on which you opened the page. A build runs as a
 process of its own, usually for less than a minute and for ten at most, and goes on if you leave the page. It makes the pages of
-the language Hermes is in; after a change of the language the first page takes a build.
+the language Hermes is in and removes those of the others, so nothing outdated is left on the disk; after a change of the language
+the first page takes a build.
 
 ## What it reads, runs, sends and keeps
 

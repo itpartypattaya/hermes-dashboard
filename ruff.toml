@@ -1,0 +1,5 @@
+# Only what is broken or unused: the style of the code is its own.
+target-version = "py39"
+
+[lint]
+select = ["E9", "F"]

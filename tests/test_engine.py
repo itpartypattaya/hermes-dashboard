@@ -529,7 +529,6 @@ class HardeningTests(unittest.TestCase):
         the most expensive state — the primary rejected, every answer silently
         billed to the paid fallback — displayed nothing at all.
         """
-        import json as _json
         from hermes_dashboard import gen_banner
         home = scratch.folder("hd-cred-")
         os.environ.pop("HERMES_HOME", None)

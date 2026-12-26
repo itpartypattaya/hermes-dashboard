@@ -454,6 +454,8 @@ call. It needs Hermes core installed in the same Python:
 python -m unittest discover -s contract -v
 ```
 
+How the code is laid out and what must hold in it: [ARCHITECTURE.md](ARCHITECTURE.md). A hole in security: [SECURITY.md](SECURITY.md), in private please.
+
 ## Memory map
 
 In a separate installation the **Memory map** tab is off

@@ -21,6 +21,7 @@ from .common import fill_zone, primary_id
 from .config import Config, load_config, set_current
 from .i18n import available
 from .provider_status import ADMIN_KEYS
+from .render import page_name
 
 
 def load(folder: Path) -> Config:
@@ -41,6 +42,15 @@ def load(folder: Path) -> Config:
     if primary_id(cfg) == "anthropic" and (bill.is_file() or any(os.environ.get(k) for k in ADMIN_KEYS)):
         raw["providers"]["primary"]["cost_cache"] = str(bill)
     return cfg
+
+
+def forget_other_languages(cfg: Config, lang: str, pages: Path) -> None:
+    """A page of another language is of an earlier build: it may hold a fact the agent has forgotten since, or a map that was
+    switched off, and nobody would build it anew until Hermes changes its language."""
+    keep = {page_name(lang, cfg, base) for base in ("index", "connectors")}
+    for page in pages.glob("*.html"):
+        if page.name not in keep:
+            page.unlink(missing_ok=True)
 
 
 def _zone(name: str) -> dict:

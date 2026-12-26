@@ -11,7 +11,6 @@ import html as html_lib
 import json
 import re
 import sys
-import time
 import unittest
 from collections import Counter
 from pathlib import Path

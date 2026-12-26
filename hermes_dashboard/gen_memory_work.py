@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .common import connect_ro, duration, esc, fmt_age, home, metrics, num, parse_ts, read_json, read_text_safe, tz, yaml_get
+from .common import connect_ro, duration, esc, fmt_age, home, metrics, num, parse_ts, read_json, read_text_safe, tz
 from .config import current
 from .gen_cron import job_problems, read_jobs
 from .gen_cron_history import never_ran, read_ledger, when
