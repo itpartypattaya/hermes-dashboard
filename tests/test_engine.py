@@ -171,6 +171,7 @@ class SqlTests(unittest.TestCase):
         db.commit()
         db.close()
         card = gen_cron.job_telemetry_card()
+        self.assertIn('<div class="tw"><table', card, "six columns do not fit a phone: the table scrolls, the card cuts off what is outside of it")
         self.assertRegex(card, r"<tr><td>broken</td><td>2</td>", "both owner sessions belong to job ccc")
         self.assertRegex(card, r"<tr><td>nightly dream</td><td>1</td>", "the old session id still names aaa")
         self.assertNotIn("deleted job", card, "a session no admission names is not a job")

@@ -1156,7 +1156,7 @@
   "How a conversation becomes memory": "對話如何變成記憶",
   "Between conversations the agent keeps only their transcripts.": "在兩次對話之間，代理只保留對話記錄。",
   "DURING THE CONVERSATION": "對話期間",
-  "who you are and how you like it": "你是誰、有什麼偏好",
+  "who you are, your ways": "你是誰、有什麼偏好",
   "<b>{files}</b> — short notes with a hard limit, in every conversation; changed through the memory tool": "<b>{files}</b> — 有硬性上限的簡短筆記，每次對話都會帶上；透過記憶工具修改",
   "the agent decides to write it down": "由代理決定寫下來",
   "{n} layer|{n} layers": "{n} 層",

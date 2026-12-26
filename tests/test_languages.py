@@ -104,11 +104,11 @@ class NumbersAndDates(Case):
                 i18n.date_fmt(day), i18n.date_fmt(day, "%d.%m %H:%M"), i18n.date_fmt(day, "%d.%m.%Y"))
 
     def test_each_language_writes_its_own_way(self):
-        old = ("1 234 567", "$12.50", "1.5M")
+        old = ("1\u00a0234\u00a0567", "$12.50", "1.5M")
         self.assertEqual({lang: self.written(lang) for lang in sorted(HERMES)}, {
             "en": (*old, "24.12", "24.12 14:30", "24.12.2026"),
             "ru": (*old, "24.12", "24.12 14:30", "24.12.2026"),
-            "zh": (*old, "12-24", "12-24 14:30", "2026-12-24"),
+            "zh": ("1,234,567", "$12.50", "1.5M", "12-24", "12-24 14:30", "2026-12-24"),
             "zh-hant": ("1,234,567", "$12.50", "1.5M", "12/24", "12/24 14:30", "2026/12/24"),
             "ja": ("1,234,567", "$12.50", "1.5M", "12/24", "12/24 14:30", "2026/12/24"),
             "ar": ("1,234,567", "$12.50", "1.5M", "24/12", "24/12 14:30", "24/12/2026"),
@@ -191,6 +191,35 @@ class Marks(Case):
             got = self.written("ar", f"<p>{text}</p>")
             self.assertEqual(re.findall("\u2066(.*?)\u2069", got), held, text)
             self.assertEqual(re.sub("[\u2066\u2069]", "", got), f"<p>{text}</p>")
+
+    def test_a_chain_in_arabic_begins_with_its_first_name(self):
+        """The whole chain was held together as one run from the left, with its arrows turned: the last reserve was read as the first."""
+        got = self.written("ar", "<p>Claude Sonnet → Gemini (paid) → Gemini (free key)</p>")
+        self.assertEqual(got, "<p>\u2066Claude Sonnet\u2069 ← \u2066Gemini (paid)\u2069 ← \u2066Gemini (free key)\u2069</p>")
+
+    def test_in_arabic_a_mark_stays_between_the_words_it_divides(self):
+        """"— provider returned 503" held with its dash shows the dash behind the last word; "(paid)" came before the name it is about."""
+        for text, want in (("— provider returned 503", "— \u2066provider returned 503\u2069"), ("· 4 LLM", "· \u20664 LLM\u2069"),
+                           ("نموذج Gemini Flash (paid)", "نموذج \u2066Gemini Flash (paid)\u2069"), ("المجموع 3 (IRC)", "المجموع 3 (\u2066IRC\u2069)"),
+                           ("استُخدم 33% من", "استُخدم \u206633%\u2069 من")):
+            self.assertEqual(self.written("ar", f"<p>{text}</p>"), f"<p>{want}</p>")
+
+    def test_a_long_number_is_not_broken_between_two_lines(self):
+        for lang in sorted(HERMES):
+            i18n.set_lang(lang)
+            self.assertNotRegex(i18n.number("1,234,567"), r"\d \d", lang)
+
+    def test_the_words_of_the_memory_drawing_fit_their_boxes(self):
+        """An SVG does not wrap: a longer line runs over the frame of its box, and in English over the edge of the drawing."""
+        source = (ROOT / "hermes_dashboard" / "gen_memory.py").read_text(encoding="utf-8")
+        boxes = re.findall(r"out \+= box\((.*?)\n", source)
+        words = {key for one in boxes for key in re.findall(r'_\("([^"]+)"\)', one)} | set(re.findall(r'<text class="ms"[^>]*>\{esc\(_\("([^"]+)"\)\)', source))
+        words |= {"who you are, your ways", "profile and references"}
+        self.assertGreater(len(words), 15, "the drawing is no longer read by this test")
+        for lang in sorted(HERMES - {"ja", "zh", "zh-hant"}):        # a character there is as wide as two letters, and a word is short
+            i18n.set_lang(lang)
+            for key in words:
+                self.assertLessEqual(len(i18n._(key)), 25, (lang, key, i18n._(key)))
 
     def test_arrows_in_arabic_point_the_way_the_text_runs(self):
         """The page turns every arrow of a phrase, so a file that has turned one itself gets it back the wrong way."""

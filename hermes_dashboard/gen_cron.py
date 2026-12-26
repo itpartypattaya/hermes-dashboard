@@ -444,7 +444,7 @@ def job_telemetry_card() -> str:
             f'<th>{_("Input · 30d")}</th><th>{_("Output · 30d")}</th><th>{_("Cache · 30d")}</th></tr>')
     return ('<div class="card full" style="margin-top:15px"><div class="uhead"><h3>' + _("LLM job telemetry · who spends tokens") + '</h3>'
             f'<span class="pill p-avail">{_("state.db · by job id")}</span></div>'
-            f'<table class="jtab">{head}{body}</table>'
+            f'<div class="tw"><table class="jtab">{head}{body}</table></div>'
             f'<div class="algo" style="margin-top:12px">{_("Only LLM cron sessions (script-only jobs spend no tokens and are not here). Input — fresh tokens without cache; cache — context read from the prompt cache; 💳 — sessions that went to a paid fallback. This table says which job to optimise next.")}</div></div>')
 
 
@@ -529,7 +529,7 @@ def build(skipped=()) -> str:
         return sec(_("Day schedule and efficiency"),
                    f'{cfg.get("timezone.name", "UTC")} · ' + _sources() + ' · ' + _("run economics"),
                    bg + rest)
-    X0, X1 = 310, 790
+    X0, X1 = 310, 770
     LBL, RIGHT, NAME_MAX, ROW_H, TOP = 0, 884, 44, 40, 52
     span = X1 - X0
 

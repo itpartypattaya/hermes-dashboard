@@ -849,7 +849,7 @@ def _cards(db, days: int) -> tuple[str, str, str]:
         + f'<div class="cxpanel"><div class="cxpt">{esc(_("Efficiency"))} · {esc(period)}</div>'
         + eff_bar(_("Context cache"), cache_hit, _("{t} read from cache — context is not recomputed").format(t=fmt_tok(cx["cache"])), "var(--ok)")
         + eff_bar(_("Reasoning to output"), reason_share, _("{t} reasoning tokens before answers").format(t=fmt_tok(cx["reason"])), "var(--avail)")
-        + '<div class="umrow" style="grid-template-columns:repeat(3,1fr);margin-top:13px">'
+        + '<div class="umrow three">'
         + f'<div class="um"><div class="uml">{esc(_("Processed"))}</div><div class="umv">{fmt_tok(total_proc)}</div></div>'
         + f'<div class="um"><div class="uml">{esc(_("Avg tokens/session"))}</div><div class="umv">{fmt_tok(avg_tok)}</div></div>'
         + f'<div class="um"><div class="uml">{esc(_("Avg requests/session"))}</div><div class="umv">{avg_calls:.0f}</div></div>'

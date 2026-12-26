@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.18.1 — 2026-12-27
+
+**A forgotten fact leaves every page, and the layout holds in all nine languages.**
+
+- **Inside Hermes a forgotten fact is gone from the pages of every language.** A build makes the pages of the language Hermes is in; those of the
+  others stayed on the disk with what the agent had forgotten since, or with a memory map that was switched off, and were shown first after a change
+  of the language. Now they are removed. After a change of the language the first page takes a build.
+- **Arabic**: the chain of reserve models was read from its end. Percent signs, dashes and words in brackets stay where they belong, and on
+  a phone the drawings open at the names of their rows.
+- **On a phone** the table of cron jobs scrolls instead of being cut off, the tiles of the main model stay on the screen, and the first column of a
+  table is wider than a word.
+- The words of the memory drawing fit their boxes, numbers are not broken between two lines, Japanese breaks lines by its own rules, the
+  long German tabs fit the bar at the bottom.
+- For those who change the code: [ARCHITECTURE.md](ARCHITECTURE.md). For those who find a hole: [SECURITY.md](SECURITY.md).
+
 ## v0.18.0 — 2026-12-27
 
 **A calendar of the year, and the pages inside Hermes no longer mix up their sections.**

@@ -288,7 +288,7 @@ class Card(SkillCase):
         d = self.collect()
         self.assertIn("not much", su.card(d))
         self.assertNotIn("not much", su.card({**d, "tokens": 12000}))
-        self.assertIn("12 000 tokens", su.card({**d, "tokens": 12000}))
+        self.assertIn("12\u00a0000 tokens", su.card({**d, "tokens": 12000}))
 
     def test_nothing_unused(self):
         self.skill("busy", used=1)

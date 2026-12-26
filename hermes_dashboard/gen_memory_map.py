@@ -359,7 +359,7 @@ def ent_link(c: _Ctx, eid) -> str:
 
 
 def dot(*bits) -> str:
-    return " · ".join(b for b in bits if b)
+    return " · ".join(f"<span>{b}</span>" for b in bits if b)      # each is a piece that breaks last: see .mm-m>span
 
 
 def is_new(c: _Ctx, f) -> bool:
@@ -647,7 +647,9 @@ def _by_month(c: _Ctx, facts: list) -> str:
         groups.setdefault(day.strftime("%Y-%m") if day else "", []).append(f)
     shown, out, old, old_n = 0, "", "", 0
     for key, fs in groups.items():
-        name = full[int(key[5:]) - 1] + ("" if int(key[:4]) == c.year else " " + key[:4]) if key else _("No date")
+        name = full[int(key[5:]) - 1] if key else _("No date")
+        if key and int(key[:4]) != c.year:
+            name = _("{date} {year}").format(date=name, year=int(key[:4]))
         html = part(esc(name), pl(len(fs), _("{n} fact|{n} facts")), "<ul>" + "".join(fact_item(c, f) for f in fs) + "</ul>")
         if shown >= OPEN_FACTS:
             old, old_n = old + html, old_n + len(fs)
