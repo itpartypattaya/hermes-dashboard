@@ -124,6 +124,13 @@ class NumbersAndDates(Case):
         self.assertIn("+1,5M", history.badges(change)["input7d"])
         self.assertEqual(history.badges(change)["facts"], "")
 
+    def test_a_part_of_a_price_too(self):
+        """A week of a subscription is $4.67, and a comma stands in it where the language has one."""
+        from hermes_dashboard import gen_usage
+        for lang, said in (("en", "$4.67"), ("de", "$4,67"), ("fr", "$4,67"), ("ja", "$4.67")):
+            i18n.set_lang(lang)
+            self.assertEqual((gen_usage._amount(20 * 7 / 30), gen_usage._amount(20)), (said, "$20"), lang)
+
     def test_plural_forms(self):
         def chosen(lang, forms, numbers):
             i18n.set_lang(lang)
@@ -295,6 +302,15 @@ class TheDirection(Case):
             css = re.sub(r"\[dir=rtl\][^}]*\}", "", css)
             left = re.findall(r"(?<![\w-])(?:(?:margin|padding|border)-(?:left|right)|left|right)\s*:[^;}]+|text-align:(?:left|right)", css)
             self.assertEqual(left, [], name)
+
+    def test_drawings_and_code_do_not_mirror(self):
+        """The coordinates of a drawing are written from the left: turned round, its words ran out of it. And a path is read from the left."""
+        css = re.sub(r"/\*.*?\*/", "", (ROOT / "assets" / "style.css").read_text(encoding="utf-8"), flags=re.S)
+        rtl = dict(re.findall(r"(?m)^\[dir=rtl\] ([^{\n]+)\{([^}]*)\}", css))
+        self.assertIn("direction:ltr", rtl.get(".dg svg", ""))
+        self.assertIn("direction:ltr", " ".join(rule for what, rule in rtl.items() if re.search(r"\bcode\b", what)))
+        for lang in ("zh-Hant", "ja", "ar"):
+            self.assertRegex(css, rf":root:lang\({lang}\)\{{--f-cjk:", "the letters of the language have no font of their own")
 
 
 class TheNames(Case):

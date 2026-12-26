@@ -39,6 +39,7 @@ POLICY = ("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inl
 LONGEST_INSIDE = 2 * 1024 * 1024 * 3 // 4 - 2048
 THEME_KEY = "hd-theme"
 LANG_KEY = "hd-lang"
+PERIOD_KEY = "hd-period"
 
 _FAVICON_CACHE: dict[str, str] = {}
 _MIME = {".ico": "image/x-icon", ".png": "image/png", ".svg": "image/svg+xml",
@@ -147,7 +148,9 @@ def head(cfg: Config, title: str, lang: str, base: str = "index") -> str:
     langs = cfg.languages
     start = ('<script>try{var mt=localStorage.getItem("' + THEME_KEY + '")||'
              '(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");'
-             'document.documentElement.setAttribute("data-theme",mt)}catch(e){}</script>')
+             'document.documentElement.setAttribute("data-theme",mt);'
+             'var mp=localStorage.getItem("' + PERIOD_KEY + '");'
+             'if(/^(7|30|0)$/.test(mp))document.documentElement.setAttribute("data-period",mp)}catch(e){}</script>')
     policy = ""
     if cfg.data:
         start, policy = "", f'<meta http-equiv="Content-Security-Policy" content="{POLICY.format(nonce=cfg.nonce)}">'
@@ -289,6 +292,25 @@ SCRIPT = r"""
       });
     }, {passive:true});
   }
+  // the period of the Cost tab: every card is there three times, style.css shows the chosen one
+  var root = document.documentElement, choices = [].slice.call(document.querySelectorAll(".pers button"));
+  function period(key){
+    root.setAttribute("data-period", key);
+    choices.forEach(function(b){ b.setAttribute("aria-pressed", String(b.dataset.period === key)); });
+  }
+  if(root.getAttribute("data-period")) period(root.getAttribute("data-period"));
+  choices.forEach(function(b){
+    b.addEventListener("click", function(){
+      var at = b.getBoundingClientRect().top;
+      period(b.dataset.period);
+      if(window.hdFrame) hdFrame.period(b.dataset.period);
+      else try{ localStorage.setItem("__PERIOD_KEY__", b.dataset.period); }catch(e){}
+      // the cards above are of another height now: the button stays under the finger
+      var moved = b.getBoundingClientRect().top - at;
+      if(moved && window.hdFrame) hdFrame.shift(moved);
+      else if(moved) scrollBy({top: moved, behavior: "instant"});
+    });
+  });
   var buttons = [].slice.call(document.querySelectorAll("[data-v]"));
   var views = [].slice.call(document.querySelectorAll(".view"));
   function replay(root){
@@ -343,7 +365,9 @@ FRAME_JS = r"""
   function height(){ return Math.ceil(document.body.getBoundingClientRect().height); }
   window.hdFrame = {
     went: function(key, el){ tell({view: key, at: Math.max(0, el.getBoundingClientRect().top - root.getBoundingClientRect().top), height: height()}); },
-    fresh: function(words){ tell({fresh: words}); }
+    fresh: function(words){ tell({fresh: words}); },
+    period: function(key){ tell({period: key}); },
+    shift: function(moved){ tell({shift: moved, height: height()}); }
   };
   tell(page);
   root.style.overflow = "hidden";
@@ -419,7 +443,8 @@ def script(built: int | None = None, every: int = 0, host: dict | None = None) -
     """`host`: what is known of the machine, for the plugin around the page. Its part goes first: the others speak through it."""
     frame = frame_script(current(), host) if current().data else ""
     fresh = "" if built is None else fresh_script(built, every)
-    return script_tag(frame + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY))
+    return script_tag(frame + fresh + SCRIPT.replace("__THEME_KEY__", THEME_KEY).replace("__LANG_KEY__", LANG_KEY)
+                      .replace("__PERIOD_KEY__", PERIOD_KEY))
 
 
 CONNECTORS_JS = """var q=document.getElementById('q'),btns=[].slice.call(document.querySelectorAll('.fbtn')),

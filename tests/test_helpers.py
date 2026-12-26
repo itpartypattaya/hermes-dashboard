@@ -51,7 +51,7 @@ class MoneyTests(HelperCase):
             a = gen_usage.agg_where(db, 30, gen_models.provider_cond(p), helpers=helpers)
         finally:
             db.close()
-        return gen_usage.paid_card(p, a, a, 0, a, a)[1]
+        return gen_usage.paid_card(p, a, 0, a, a)[1]
 
     def paid_helpers(self) -> float:
         return sum(r["usd"] for r in gen_helpers.collect()["rows"] if r["kind"] == "paid")

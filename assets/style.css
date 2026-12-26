@@ -939,10 +939,10 @@ footer{margin-top:40px;color:var(--ink3);font-family:var(--f-num);font-size:11px
 .fld{display:grid;gap:6px;min-width:0}
 .fld>label,.fld>.lb{font:600 13.5px var(--f-body);color:var(--ink)}
 .fctl{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.st :is(input[type=text],input[type=number],select,textarea){min-width:0;max-width:100%;background:var(--tile2);color:var(--ink);
+.st :is(input[type=text],input[type=number],input[type=date],select,textarea){min-width:0;max-width:100%;background:var(--tile2);color:var(--ink);
   border:1px solid var(--edge);border-radius:9px;padding:9px 11px;min-height:42px;font:14px var(--f-body);transition:border-color .15s}
 .fctl>:is(input[type=text],select){flex:0 1 460px}
-.fctl>input[type=number],.fld.narrow .fctl>input[type=text]{flex:0 1 150px;font-family:var(--f-num)}
+.fctl>input[type=number],.fctl>input[type=date],.fld.narrow .fctl>input[type=text]{flex:0 1 150px;font-family:var(--f-num)}
 .st textarea{width:100%;resize:vertical;line-height:1.5}
 .st textarea.mono{font-family:var(--f-num);font-size:12px}
 .st input[type=file]{font-size:13px;color:var(--ink2);max-width:100%}
@@ -1061,3 +1061,19 @@ details summary{font-family:var(--f-num);font-size:11px;letter-spacing:.03em;tex
 [dir=rtl] .dg svg{direction:ltr}
 [dir=rtl] .dg text{unicode-bidi:plaintext}
 [dir=rtl] .cfhead td{padding:15px 18px 9px 13px}
+
+/* ============================================================
+   PERIOD OF THE COST TAB: every card is there for 7 days, 30 days and all time, one of them is shown
+   ============================================================ */
+.per{display:none}
+:root:not([data-period]) .per[data-p="30"],:root[data-period="7"] .per[data-p="7"],:root[data-period="30"] .per[data-p="30"],
+:root[data-period="0"] .per[data-p="0"]{display:contents}
+.pers{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 15px}
+.pers button{border:1px solid var(--edge);background:var(--tile);border-radius:999px;padding:9px 16px;font:500 12.5px/1.2 var(--f-num);
+  color:var(--ink2);cursor:pointer;transition:background .15s,color .15s}
+.pers button:hover{border-color:var(--lime-dim);color:var(--ink)}
+.pers button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.pers button[aria-pressed=true]{color:var(--brand-d);border-color:var(--brand);background:var(--brand-bg)}
+.pers small{font-size:11px;font-weight:400;margin-inline-start:4px}
+.own{margin:0 0 15px;font-size:12.5px;color:var(--ink3)}
+@media print{.pers button[aria-pressed=false]{display:none}}

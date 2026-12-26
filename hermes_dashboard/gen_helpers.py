@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from . import periods
 from .common import connect_ro, esc, fmt_tok, fmt_usd, home, num, sec, yaml_get
 from .gen_models import cut, model_cell, money
 from .i18n import _
@@ -64,7 +65,7 @@ def _pinned(task: str) -> bool | None:
     return provider and model if TASKS[task] == "fork" else provider or model or url
 
 
-def collect() -> dict | None:
+def collect(days: int = 30) -> dict | None:
     """{"rows": [{"task", "model", "owner", "kind", "usd", "calls", "in_tok", "out_tok", "setting", "pinned"}],
     "separated": bool}, the most expensive first; "kind", "owner" and "usd" are those of gen_models.cut().
     None = could not be checked; `separated` is False when this state.db does not name the tasks."""
@@ -76,7 +77,7 @@ def collect() -> dict | None:
             if "task" not in {r[1] for r in db.execute("PRAGMA table_info(session_model_usage)")}:
                 db.execute("SELECT id FROM sessions LIMIT 1")       # not a database of the agent at all: an error
                 return {"rows": [], "separated": False}
-            found = [r for _entry, part in cut(db, ("task", "model"), only="helper = 1") for r in part]
+            found = [r for _entry, part in cut(db, ("task", "model"), only="helper = 1", days=days) for r in part]
         finally:
             db.close()
     except sqlite3.Error:
@@ -123,10 +124,15 @@ def _setting_cell(r: dict) -> str:
     return f'<code>{esc(r["setting"])}</code><span class="sm">{esc(state)}</span>'
 
 
-def card(data: dict | None) -> str:
+def section(data: dict) -> str:
+    """`data`: collect() of every period."""
+    return sec(_("Background tasks: what they cost and what changes them"), _("already inside the cards of this tab"),
+               periods.per(lambda days: card(data[days], days)), sec_id="helpers")
+
+
+def card(data: dict | None, days: int = 30) -> str:
     def block(pill: str, body: str) -> str:
-        return sec(_("Background tasks: what they cost and what changes them"), _("30 days · already inside the cards of this tab"),
-                   f'<div class="card full">{pill}{body}</div>', sec_id="helpers")
+        return f'<div class="card full"><div class="cxpt">{esc(periods.name(days))}</div>{pill}{body}</div>'
 
     def note(text: str, pill: str = "") -> str:
         head = f'<div class="uhead"><span class="pill p-part">{esc(pill)}</span></div>' if pill else ""
@@ -138,7 +144,7 @@ def card(data: dict | None) -> str:
         return note(_("This version of Hermes does not keep background tasks apart from the conversations, so what they cost is not known. The money itself is in the cards of this tab."), _("no data"))
     rows = data["rows"]
     if not rows:
-        return note(_("Hermes has booked no background requests in these 30 days."))
+        return note(_("Hermes has booked no background requests in this period."))
 
     def line(label: str, paid: str, setting: str, model: str, part: list[dict], cls: str = "") -> str:
         calls, i, o = (sum(r[k] for r in part) for k in _SUMS)

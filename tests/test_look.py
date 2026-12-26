@@ -216,8 +216,8 @@ class TokenChartTests(HomeCase):
     def test_the_cache_is_still_told_as_a_number(self):
         card = self.draw((1, 60_000, 40_000, 10_000, 2_000_000), (4, 0, 0, 0, 300_000))
         tiles = self.tiles(card)
-        self.assertEqual(tiles.get("Cache · 30d"), "2.3M")
-        self.assertEqual(tiles.get("Total with cache · 30d"), "2.4M")
+        self.assertEqual(tiles.get("Cache"), "2.3M")
+        self.assertEqual(tiles.get("Total with cache"), "2.4M")
         self.assertIn("Cache is not drawn", text(card))
         self.assertIn("2.3M tokens were read from cache, 96% of everything processed", text(card))
         _h, cols, tips = self.plot(card)
@@ -258,7 +258,7 @@ class TokenChartTests(HomeCase):
         self.session("d1", ago=HOUR, input_tokens=60_000, output_tokens=40_000, reasoning_tokens=10_000)
         with mock.patch.object(i18n, "_lang", "xx"), mock.patch.object(i18n, "_table", Marked()):
             usage, analytics = gen_usage.build()
-        card = analytics[analytics.index("Tokens by day"):analytics.index("Activity · 30 days")]
+        card = analytics[analytics.index("Tokens by day"):analytics.index("‹Activity›")]
         legend = card[card.index('class="spleg"'):card.index('class="umrow"')]
         words = re.findall(r"</span>([^<]*)</i>", legend)
         self.assertGreaterEqual(len(words), 3)

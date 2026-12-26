@@ -14,7 +14,7 @@ import subprocess
 import time
 from contextlib import closing
 
-from .common import (active, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary, primary_id, recorded_id, reserves, reserves_stated,
+from .common import (active, connect_ro, db_path, duration, esc, fmt_tok, is_free_row, jobs_path, paid, parse_ts, primary, primary_id, recorded_id, reserves, reserves_stated,
                      sec, usage_from)
 from .config import current
 from .i18n import _, lang, pl
@@ -318,7 +318,7 @@ def cron_db_stats() -> tuple[int, int]:
     if not db_path().is_file():
         return -1, -1
     try:
-        with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)) as db:
+        with closing(connect_ro()) as db:
             row = db.execute("SELECT count(DISTINCT id), coalesce(sum(input_tokens),0) FROM " + usage_from() + " "
                              "WHERE source='cron' AND " + active() + " "
                              "AND started_at >= strftime('%s','now','-7 days')").fetchone()
@@ -411,8 +411,7 @@ def job_telemetry_card() -> str:
     raw = read_jobs() or []
     names = {j.get("id"): j.get("name") or j.get("id", "?") for j in raw}
     try:
-        with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)) as db:
-            db.row_factory = sqlite3.Row
+        with closing(connect_ro()) as db:          # with the history usage_from() reads
             # an older state.db has no admissions table: its sessions carry the job in their id
             admissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_admissions'"
                                     ).fetchone()

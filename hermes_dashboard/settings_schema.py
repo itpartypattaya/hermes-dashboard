@@ -8,6 +8,7 @@ Field kinds
   text      — one line
   number    — float (money, tariffs)
   int       — whole number (tokens, hours, days)
+  date      — YYYY-MM-DD
   bool      — checkbox (a hidden "0" precedes it, so unchecking is a real value)
   select    — fixed options
   i18n      — one input per configured language → {"en": …, "ru": …}
@@ -90,6 +91,9 @@ SCHEMA = [
                      "key look like ordinary paid use to it: choose here."},
             {"path": "providers.primary.subscription_usd_month", "kind": "number", "label": "Subscription price",
              "unit": "$/month", "help": "Added to the 30-day total on the Cost tab."},
+            {"path": "providers.primary.subscription_since", "kind": "date", "label": "Subscribed since",
+             "help": "The day of the first payment. From it the Cost tab counts what the subscription has cost over all time; "
+                     "empty: it is left out of that total."},
         ]},
         {"id": "prices", "title": "Prices of models", "intro":
             "Only for what Hermes has no price for, and for keys that cost nothing: it cannot tell a free key from a paid one. "

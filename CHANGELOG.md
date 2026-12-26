@@ -12,6 +12,25 @@
   the settings page included. With five languages and more the switch and the rows of the settings page no longer run out of
   the page. `zh-TW` and `zh-HK` in `dashboard.json` now mean Traditional Chinese.
 - `python tools/extract_strings.py <code>` also finds translations that lost a parameter, a tag or a plural form; `all` sums up every language.
+**One choice of the period for the Cost tab: 7 days, 30 days, all time.** Every card, the table of models, the background tasks,
+the charts and the chats show the chosen period and agree with each other in it. The page remembers the choice, inside Hermes too.
+
+- **A period says since when there is data**: "30 days since 14.12" for a young agent or a cleaned journal, and always for all time.
+- **All time outlives the journal of Hermes.** Every build copies the counters of the conversations into
+  `cache/dashboard-usage.db`: model, tokens, money, chat, names of tools, never a word of the text. What Hermes deletes later stays
+  in the totals. The days of the real bill are kept as well, the provider gives out only thirty.
+- **Subscribed since**, a new field of the main model on the settings page (`providers.primary.subscription_since`): what the
+  subscription has cost over all time is counted from it. Without it the subscription is left out of that total, and the page says so.
+  In a week a subscription is 7/30 of its price; thirty days are the monthly price, as before.
+- The weekly budget bar is shown with the 7 days, which it is about.
+- Requests Hermes booked without a chat (before 0.20) are one line in the list of chats, not one for every messenger.
+- **The total in the words is the big number.** The sentence under "Economics" left the other models out of its total and named the
+  reserve twice; now it is the same sum, with each part once. The paid share and the routing count the requests to other paid models too.
+- **A reserve that was replaced stays a reserve for its time.** The dashboard notes the chain of `config.yaml` at every build and reads the
+  copies of it Hermes keeps, so the money and the forced switches of the former reserve no longer move to "Other models". Since when the chain is
+  known is said on the page; earlier than that nothing is guessed.
+- Money the main model cost by tokens before it was on a subscription is in "all time".
+
 - **The capability map judges by the rules of Hermes.** It used to retell `config.yaml`: a plugin nobody had switched on was "YES", an MCP
   server without `enabled` was "available" although it was running, a channel written as `telegram:` was not there at all. Now
   every card says one of six things: **works** (a tool answered, a model replied or somebody wrote in the last 30 days, and when),

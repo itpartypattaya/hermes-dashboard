@@ -194,7 +194,7 @@ class TheRealBill(Case):
         self.assertEqual(self.total(), "≈$2.00")
         self.bill()
         self.assertEqual(self.total(), "≈$50.00")
-        self.assertIn("real $ over 30 days", self.usage)
+        self.assertIn("real $ · 30 days", self.usage)
         self.bill(days=60)
         self.assertEqual(self.total(), "≈$2.00", "an old bill is not today's money")
 

@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,7 @@ DEFAULTS: dict[str, Any] = {
             "label": "",                        # empty = the name of the provider
             "billing": "",                      # subscription | usage | free, empty = by the records of Hermes
             "subscription_usd_month": 0,        # fixed $/month, 0 = no fixed part
+            "subscription_since": "",           # YYYY-MM-DD, the day it began: what it has cost over all time is counted from it
             "weekly_input_budget": 0,           # scale of the weekly bar, 0 = no bar
             "ref_in_per_m": 0,                  # subscription: market reference, 0 = do not estimate savings;
             "ref_out_per_m": 0,                 # usage: the tariff where Hermes itself has no price
@@ -379,6 +381,13 @@ class Config:
                     raise ValueError
             except (TypeError, ValueError, OverflowError):
                 errs.append(f"{key} must be a number (got {raw!r})")
+        since = self.get("providers.primary.subscription_since")
+        try:
+            # a day ahead is allowed: the owner may live where it is tomorrow already
+            if since and date.fromisoformat(str(since)) > date.today() + timedelta(days=1):
+                errs.append(f"providers.primary.subscription_since is in the future ({since})")
+        except ValueError:
+            errs.append(f"providers.primary.subscription_since must be a date like 2026-03-18 (got {since!r})")
         try:
             off = float(self.get("timezone.offset_hours", 0))
             # datetime.timezone() rejects anything outside (-24h, 24h); saving 24

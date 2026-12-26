@@ -27,7 +27,7 @@ number cannot be collected automatically, it is not on the page.**
 ```bash
 git clone https://github.com/itpartypattaya/hermes-agent-dashboard
 cd hermes-agent-dashboard
-python tools/make_demo.py /tmp/demo      # invents an agent: 30 days of fake telemetry
+python tools/make_demo.py /tmp/demo      # invents an agent: five months of fake telemetry
 xdg-open /tmp/demo/index.html            # or: open /tmp/demo/index.html
 ```
 
@@ -85,15 +85,15 @@ flowchart LR
 5. **The settings page is the only part that keeps running**, and it is optional: everything it does can be done by
    editing the files on the server.
 
-The dashboard writes only its own files: the pages, `cache/`, the week-over-week and quota
-histories and its settings.
+The dashboard writes only its own files: the pages, `cache/`, the histories (week over week, quota, usage)
+and its settings.
 
 ## What you get
 
 | View | Content |
 |---|---|
 | **Overview** | **Needs attention** first: at most five rows, what happened, how long ago and where to look, what was checked and is fine, and what could not be checked, with the age of the page; then gateway / uptime / load / disk / RAM, sessions and fallback KPIs with week-over-week deltas, the routing chain with the *live* active step, a curated event feed, security tiles (scanner fail-open, watchdog status, rules-file date, evals count) |
-| **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **answers** that failed, hit the limit or cost the most; **tools that keep failing**, day by day; **what every request carries** before your first word: the agent's character, project rules, notes, skills, tool descriptions; **skills nobody uses** |
+| **Cost** | **What to change** first: at most three conclusions by plain rules, each with its numbers and what to do, down to the name of the setting; then, for **7 days, 30 days or all time**, whichever you choose, the primary-model card (weekly budget bar, cache hit rate, reasoning share, session sources), live subscription quota with a **forecast** (will it last until the reset at this pace), one card per **paid** provider with money in three layers of certainty, free tiers, OAuth connectors, auxiliary providers; **spend by model**, which adds up to the cards; **background tasks** (titles, pictures, compression…): what each costs and which setting changes its model — then analytics: economics, routing health, tokens by day (without the cache, with a scale), activity, top tools, requests by chat; **answers** that failed, hit the limit or cost the most; **tools that keep failing**, day by day; **what every request carries** before your first word: the agent's character, project rules, notes, skills, tool descriptions; **skills nobody uses** |
 | **Memory** | durable facts (how many are stored and how many the agent can still recall) and their growth, memory and skill edits **waiting for your approval** (number and age, never the text), bounded files against their limits, memory-tool calls, transcript count; **Holographic at work**: what was learnt, changed and forgotten in 7 and 30 days, how often the memory is used; **Dreaming at work**: how the last nights went, what waits for your answer; **does the agent see its rules**: whether SOUL.md, AGENTS.md / CLAUDE.md and the notes reached the model whole, were cut or hidden; the pipeline diagram of the memory this agent really has |
 | **Memory map** *(experimental)* | *off by default* (`views.memory_map`); inside Hermes it is the last part of **Memory** and [appears by itself](#inside-hermes); see [Memory map (experimental)](#memory-map-experimental) for its risks: what the agent actually remembers, from the holographic plugin's read-only export — the facts themselves as plain sentences by month, with when the last new one came and what search no longer finds; a graph of what is connected with what; a card per name and per fact (source, trust in words, versions); what is needed from you, with both sides quoted and what to answer; the last week, forgotten and closed (a forgotten fact is only its number and date) |
 | **Automation** | day timeline of every cron job (agent cron + system crontab), no-op economy, jobs grouped by billing tier, per-job token telemetry, **run history**: every job by day, failed, skipped and undelivered runs |
@@ -140,6 +140,8 @@ These are the opinions of this dashboard — they are what its numbers mean.
 * **"ok" has to be recent.** A cron job or watchdog that is behind its own schedule is shown
   as overdue, and a quota snapshot older than three hours is called an old snapshot.
 * **Log-derived metrics print the real window of the log**, not a round "30 days".
+* **A period says since when there is data.** An agent of twelve days has "30 days since 14.12", not a quiet month. All time
+  always carries its date, and a subscription is in it only when the day it began is set.
 * **No detector, no metric.** Something nobody measures is absent, not an eternal zero.
 * **No manual readings.** Balances typed in by hand rot on the page without anyone
   noticing, so the engine gives them nowhere to live.
@@ -176,6 +178,9 @@ the page builds, and stderr says why.
 | **Memory map** tab | the holographic memory plugin with its `memory_map.py` exporter at `memory_map.plugin_dir`, and `views.memory_map: true`. The exporter runs in its own process with a timeout; the plugin decides what may be shown, the tab only draws it. A failed export leaves the tab saying so, never numbers. Inside Hermes there is nothing to set: Holographic 0.61.0 or later is enough ([Inside Hermes](#inside-hermes)). |
 | **Config descriptions** (the prose column of the Config view) | a hand-written JSON per language at `paths.config_descriptions.<lang>` — format in `examples/config-descriptions.en.json`. |
 | **Week-over-week deltas** | nothing, but they need history: the build appends one row per day to `paths.history_csv`, so deltas appear after the first week. |
+| **All time** on the Cost tab | nothing: every build copies the counters of the conversations (model, tokens, money, chat, names of tools; never a word of the text) from `state.db` into `cache/dashboard-usage.db`. What Hermes deletes later, by `sessions.auto_prune` or by hand, stays in the totals; what it had deleted before the first build is gone. The file holds the names of chats and is readable by its owner only. To forget a deleted chat here too, delete the file: the next build starts it anew from what Hermes still has. |
+| **Former reserves** | nothing: every build notes which models `fallback_providers` names, in the same file, and takes the days before the first note from the five copies of `config.yaml` Hermes keeps in `backups/config/`. A reserve replaced earlier than that is under "Other models", and the card says so. |
+| **Subscription over all time** | the day of the first payment: `providers.primary.subscription_since`, on the settings page "Subscribed since". |
 | **Quota forecast** | the subscription quota card, and history: every new reading goes to `cache/dashboard-quota-history.csv`. The forecast stays silent until the readings of the current window cover enough time (from an hour for a short window to a day for a weekly one). |
 
 ## Where the numbers come from
@@ -203,7 +208,8 @@ the page builds, and stderr says why.
 | model chain, vision/STT/TTS, MCP servers, plugins, channels | `config.yaml`; web search and the browser also by their calls in `state.db`. `.env` and `auth.json` are never opened |
 | gateway state, uptime, load, disk, RAM | systemd and `/proc` |
 | last sync and deploy | the autosync log and `git log` |
-| real $ | a billing export CSV or a provider Cost API, cached under `cache/` |
+| real $ | a billing export CSV or a provider Cost API, cached under `cache/`. The provider gives out thirty days; for all time the dashboard keeps each billed day, and estimates the days without a bill |
+| usage of deleted conversations | `cache/dashboard-usage.db`, which the dashboard fills itself |
 | week-over-week deltas | a CSV the dashboard appends to itself, one row per day |
 
 ## Configuration — `dashboard.json`
@@ -219,7 +225,7 @@ the settings page.
 | `paths` | `hermes_home`, `out_dir`, `venv_python`, `hermes_cli`, `node`, `budgets_env`, `config_descriptions` per language, `settings_url`, `gateway_unit`, `history_csv` |
 | `i18n` | default language and the list to build |
 | `timezone` | `name`, for example `Asia/Bangkok`. Absent: the zone of Hermes (`timezone` in `config.yaml`), else that of the machine. `offset_hours` and `label` override it by hand |
-| `providers` | `primary` (billing type, subscription price, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) and for free keys (`"free": true`, with `model` for one model of the provider) with `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records, the bill of Anthropic from `cache/`. A list in `paid` or `free` replaces the chain as a whole |
+| `providers` | `primary` (billing type, subscription price and since when, weekly reference budget, market reference tariff, quota cache), `paid[]` (id, label, tariffs, `model_like`/`exclude_models`, `cost_cache`, rank), `free[]`, `prices[]` for what Hermes has no price for (id or host, currency, `per_month`, `in_per_m`, `out_per_m`) and for free keys (`"free": true`, with `model` for one model of the provider) with `cny_per_usd`, `fallback_sources`, `cost_fresh_days`. All of it is optional: the main model and the reserve chain are read from `config.yaml`, prices from Hermes' own records, the bill of Anthropic from `cache/`. A list in `paid` or `free` replaces the chain as a whole |
 | `chats`, `sources` | chat_id → name, `sessions.source` → caption |
 | `usage` | OAuth groups (SQL LIKE), tool-name grouping, the STT log pattern |
 | `cron` | nightly-consolidation job id, watchdog tiles, owner prefixes to strip, timeline categories, system crontab lines to plot |

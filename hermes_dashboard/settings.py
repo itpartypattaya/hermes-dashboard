@@ -154,6 +154,9 @@ def _read_field(f: dict, fields: dict[str, str], was, langs: list[str]):
         return None if raw is None else was if _same(raw, was) else raw.strip()
     if kind in ("number", "int"):
         return None if raw is None else was if _same(raw, was) else _num(raw, kind)
+    if kind == "date":
+        # an impossible one is named by Config.validate(), for the file as well as for the form
+        return None if raw is None else raw.strip()
     if kind == "bool":
         return None if raw is None else raw in ("1", "on", "true")
     if kind == "csv":
@@ -546,7 +549,7 @@ def _ident(name: str) -> str:
 
 
 def _input(name: str, value, kind: str = "text", placeholder: str = "", form: str = FORM, label: str = "", options: str = "") -> str:
-    t = "number" if kind in ("number", "int") else "text"
+    t = "number" if kind in ("number", "int") else "date" if kind == "date" else "text"
     step = ' step="any"' if kind == "number" else ' step="1"' if kind == "int" else ""
     # none of the numbers here means anything at zero but "not set"
     shown = "" if t == "number" and value in (0, None) else _drawn(value)
@@ -577,7 +580,7 @@ def _fld(f: dict, control: str, ident: str = "", unit: str = "", hint: str = "",
     """One setting. `data-f` is what the script watches; without a single control to name, the label is a heading."""
     label = esc(_(f["label"]))
     head = f'<label for="{ident}">{label}</label>' if ident else f'<div class="lb">{label}</div>'
-    cls = "fld" + (" narrow" if f.get("narrow") or f["kind"] in ("number", "int") else "") + (f' {f["cls"]}' if f.get("cls") else "")
+    cls = "fld" + (" narrow" if f.get("narrow") or f["kind"] in ("number", "int", "date") else "") + (f' {f["cls"]}' if f.get("cls") else "")
     return (f'<div class="{cls}" data-f="{esc(f["path"])}" data-n="{label}">{head}<div class="fctl">{control}'
             + (f'<span class="funit">{esc(_(unit))}</span>' if unit else "") + '</div><div class="was" hidden></div>'
             + (f'<div class="fhint">{hint}</div>' if hint else "") + "</div>")
@@ -662,7 +665,7 @@ def _chats(f: dict, cur) -> str:
     """The chats of the last month are named already; the ones named by hand before stay in the list."""
     names = dict(cur) if isinstance(cur, dict) else {}
     try:
-        seen = [r for r in gen_chats.last_month() or [] if r["cid"]]
+        seen = [r for r in gen_chats.chats() or [] if r["cid"]]
     except sqlite3.Error:
         seen = []
     rows = [(r["cid"], r["dn"] or r["cid"], (_("DM") + " · " if r["ctype"] == "dm" else "") + _("requests: {n}").format(n=common.num(r["calls"])))

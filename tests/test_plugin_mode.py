@@ -302,6 +302,29 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
         self.assertEqual(got, ["cost", 884, "connectors", "<html>map</html>", "cost", "<html>index</html>", "cost", "over", "over"])
 
     @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_the_period_chosen_in_the_page_is_there_in_the_next_one(self):
+        """The frame forgets it with the document: after a new build, and in the next window of Hermes."""
+        got = self.plugin("""
+            const steps = [ui.period()];
+            ui.say({period: '0'}); steps.push(ui.period());
+            ui.click('connectors'); await ui.answer('/page/connectors', map);
+            ui.click('cost'); await ui.answer('/page/index', {...index, html: '<html>new</html>'}); steps.push(ui.period(), ui.kept());
+            for (const odd of ['90', 7, null, {toString: null}, '7" onload="x']) ui.say({period: odd});
+            steps.push(ui.kept());
+            return steps;""")
+        self.assertEqual(got, [None, None, "0", {"period": "0"}, {"period": "0"}])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
+    def test_the_pressed_period_stays_where_it_was(self):
+        """The cards above it are of another height after the choice; only Hermes can scroll."""
+        got = self.plugin("""
+            ui.say({view: 'cost', at: 900, height: 4000}); const before = ui.scrolled();
+            ui.say({shift: -345, height: 3600}); const after = ui.scrolled();
+            ui.say({shift: 'x'}); ui.say({shift: null});
+            return [before, after, ui.scrolled(), ui.tab()];""")
+        self.assertEqual(got, [884, 539, 539, "cost"])
+
+    @unittest.skipUnless(shutil.which("node"), "the plugin needs node to run")
     def test_a_message_that_makes_no_sense_changes_nothing(self):
         """The frame is foreign content for Hermes: an odd message may not take the page of the plugin down."""
         self.assertEqual(self.plugin("""
