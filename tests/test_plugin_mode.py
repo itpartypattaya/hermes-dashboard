@@ -106,11 +106,12 @@ class TheBuild(Case):
         self.assertFalse(site.exists())
 
     def test_its_own_settings_file_names_the_agent_but_opens_nothing(self):
+        """The config map of a separate installation imports the core of Hermes: the plugin has a view of its own, whatever the file asks for."""
         self.data.mkdir(parents=True)
         site = self.home / "site"
         (self.data / "dashboard.json").write_text(json.dumps({
             "agent": {"name": "Aurora"}, "i18n": {"default": "ru", "languages": ["ru"]},
-            "paths": {"out_dir": str(site), "settings_url": "settings/", "venv_python": str(self.home / "not-asked")}, "security": {"shield_file": "SHIELD.md"},
+            "paths": {"out_dir": str(site), "settings_url": "settings/", "venv_python": sys.executable}, "security": {"shield_file": "SHIELD.md"},
             "views": {"web_fonts": True, "memory_map": True, "config_map": True}}), encoding="utf-8")
         pages = self.build()
         self.assertEqual(len(pages), 6)
@@ -118,7 +119,8 @@ class TheBuild(Case):
         self.assertIn("Aurora", html)
         self.assertIn('<html lang="en"', html)
         self.assertNotIn("fonts.googleapis.com", html)
-        self.assertNotIn('id="v-cfg"', html)
+        self.assertNotIn("DEFAULT_CONFIG", html)
+        self.assertIn("runs on the defaults of Hermes", html)
         self.assertNotIn('id="v-mmap"', html)
         self.assertNotIn('href="settings/"', html)
         self.assertFalse(site.exists())
@@ -175,8 +177,10 @@ class TheBuild(Case):
 
     def test_a_map_that_is_switched_off_has_no_tab(self):
         self.data.mkdir(parents=True)
-        (self.data / "dashboard.json").write_text(json.dumps({"views": {"connectors": False}}), encoding="utf-8")
-        self.assertEqual([key for key, _label in self.told(self.build()["index.html"])["tabs"]], ["over", "cost", "mem", "cron"])
+        (self.data / "dashboard.json").write_text(json.dumps({"views": {"connectors": False, "config_map": False}}), encoding="utf-8")
+        html = self.build()["index.html"]
+        self.assertEqual([key for key, _label in self.told(html)["tabs"]], ["over", "cost", "mem", "cron"])
+        self.assertNotIn('id="v-cfg"', html)
 
     def test_the_line_under_the_title_says_what_is_known(self):
         """The name only if the owner gave one, the gateway only if somebody could tell: "Hermes, unknown" says nothing."""
@@ -232,7 +236,7 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
             self.assertEqual(ran.returncode, 0, ran.stderr[-1500:])
             got = json.loads(ran.stdout)
             self.assertEqual(got["before"]["fresh"], {"ru": "обновлено только что", "zh": "刚刚更新"}.get(name.split(".")[1], "updated just now"), name)
-            self.assertEqual((got["before"]["height"], len(got["before"]["tabs"])), (1235, 5), name)
+            self.assertEqual((got["before"]["height"], len(got["before"]["tabs"])), (1235, 6), name)
             self.assertEqual(got["steps"], ["v-cost", "", "v-cost", "dark", "v-over", "v-cost"], name)
             self.assertEqual(got["named"], 0, f"{name}: an echo takes the reader back to a tab already left")
             self.assertEqual(got["link"], {"type": "hd-page", "view": "over", "at": 321, "height": 1235}, name)
@@ -350,7 +354,7 @@ console.log(JSON.stringify({before, named, steps, link: said.at(-1), after: open
         self.assertNotIn("parent.postMessage", html)
 
     def test_no_advice_that_the_reader_cannot_follow(self):
-        """No cron, no settings page and no memory map in the plugin: a page that sends the reader there is a dead end."""
+        """No cron and no settings page in the plugin: a page that sends the reader there is a dead end."""
         import make_demo
         make_demo.build_home(self.home)
         facts = sqlite3.connect(self.home / "memory_store.db")
@@ -700,9 +704,11 @@ class TheTree(unittest.TestCase):
     def test_it_holds_what_the_page_needs_and_nothing_of_the_core(self):
         import build_plugin
         tree = build_plugin.tree()
-        self.assertNotIn("hermes_dashboard/gen_memory_map.py", tree)
+        for name in ("gen_config.py", "memory_export.py"):          # one imports the core of Hermes, the other runs a file of another plugin
+            self.assertNotIn("hermes_dashboard/" + name, tree)
         for name in ("plugin.yaml", "__init__.py", "README.md", "LICENSE", "dashboard/manifest.json", "dashboard/plugin_api.py",
-                     "desktop/plugin.js", "hermes_dashboard/build.py", "hermes_dashboard/locales/ru.json", "assets/style.css", "assets/embedded.css"):
+                     "desktop/plugin.js", "hermes_dashboard/build.py", "hermes_dashboard/locales/ru.json", "assets/style.css", "assets/embedded.css",
+                     "hermes_dashboard/gen_settings_file.py", "hermes_dashboard/gen_memory_map.py", "assets/memory-map.css", "assets/memory-map.js"):
             self.assertIn(name, tree)
         for name, data in tree.items():
             if name.endswith(".py"):

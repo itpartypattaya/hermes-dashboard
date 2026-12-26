@@ -4,8 +4,8 @@
 
 A plugin catalog entry points at a commit, and everything in that commit is read by the reviewer and checked by
 `hermes plugins validate`. So the plugin gets a tree of its own, without the parts that only a separate
-installation uses: the config map (it imports the core of Hermes), the memory map (it
-runs a script of another plugin), the settings server, the scripts for cron.
+installation uses: the config map that imports the core of Hermes, the export of the memory map that runs a
+script of another plugin, the settings server, the scripts for cron.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NOT_IN_PLUGIN = {"gen_config.py", "settings.py", "settings_schema.py", "codex_quota.py", "gen_memory_map.py", "memory-map.css", "memory-map.js"}
+NOT_IN_PLUGIN = {"gen_config.py", "settings.py", "settings_schema.py", "codex_quota.py", "memory_export.py"}
 ENGINE = ("hermes_dashboard/**/*.py", "hermes_dashboard/locales/*.json", "assets/*")
 
 
