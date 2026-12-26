@@ -16,7 +16,8 @@ Security model:
     that already protects the dashboard with basic-auth (examples/nginx.conf);
   • every POST needs the CSRF token minted at start-up and a same-host Origin;
   • only paths declared in the schema are written — an unknown form field is
-    ignored, so a stray name cannot inject a key into dashboard.json;
+    ignored, so a stray name cannot inject a key into dashboard.json — and only
+    those whose value has changed;
   • it never chooses what runs: "rebuild" spawns one fixed command, budgets.env
     (which cron wrappers `source`) takes only plain numbers from here, and the
     paths of what the build executes or opens (SERVER_ONLY) are read-only;
@@ -27,12 +28,16 @@ from __future__ import annotations
 
 import argparse
 import email.parser
+import functools
+import hashlib
 import hmac
+import html as html_lib
 import json
 import math
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -42,13 +47,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from . import render
+from . import common, gen_banner, gen_chats, gen_usage, render
 from .common import atomic_write, cost_age_days, esc, read_json
-from .config import LANG_CHARS, Config, child_environment, load_config, set_current
-from .i18n import _, name as lang_name, set_lang
-from .settings_schema import BUDGET_HELP, SCHEMA
+from .config import DEFAULTS, LANG_CHARS, Config, child_environment, load_config, set_current
+from .gen_cron import read_jobs
+from .i18n import _, available, canonical, date_fmt, name as lang_name, set_lang
+from .settings_schema import BUDGET_HELP, PAY_WAYS, SCHEMA
 
 MAX_UPLOAD = 5 * 1024 * 1024
+LOCK_WAIT_S = 5
 from .collectors.anthropic_cost import CSV_SUFFIX as CSV_NAME   # one convention, one place
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_LINE_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
@@ -107,99 +114,191 @@ def _csv_list(s: str) -> list[str]:
 
 # ── reading the form back into a config dict ────────────────────────────
 
-def _langs(cfg: Config) -> list[str]:
-    return cfg.languages
+FIELDS = [f for section in SCHEMA for card in section["cards"] for f in card["fields"]]
+AMOUNTS = {"tokens": ("in_per_m", "out_per_m"), "plan": ("per_month",), "both": ("per_month", "in_per_m", "out_per_m"), "free": ()}
 
 
-def apply_form(cfg: Config, data: dict, fields: dict[str, str]) -> list[str]:
-    """Write every schema-declared field from the form into `data`. Returns problems."""
+def apply_form(data: dict, fields: dict[str, str]) -> list[str]:
+    """Write into `data` what the form changed in the fields of the schema. Returns problems.
+
+    A value that is the one the page has shown is not written: the file would fill up with today's defaults, and what
+    the dashboard finds out by itself would be frozen in it.
+    """
     errs: list[str] = []
-    langs = _langs(cfg)
-    for section in SCHEMA:
-        for card in section["cards"]:
-            for f in card["fields"]:
-                if f["path"] in SERVER_ONLY:
-                    continue
-                try:
-                    _apply_field(cfg, data, f, fields, langs)
-                except ValueError as e:
-                    errs.append(f'{f["path"]}: {e}')
+    shown = Config(data)
+    for f in FIELDS:
+        path = f["path"]
+        if path in SERVER_ONLY:
+            continue
+        try:
+            if f["kind"] == "zone":
+                _apply_zone(data, fields)
+                continue
+            was = shown.get(path)
+            new = _read_field(f, fields, was, shown.languages)
+        except ValueError as e:
+            errs.append(f"{path}: {e}")
+            continue
+        if new is not None and new != was:
+            put(data, path, new)
+    if fields.get("_reserves_auto") == "1":
+        _reserves_from_hermes(data)
     return errs
 
 
-def _apply_field(cfg: Config, data: dict, f: dict, fields: dict[str, str], langs: list[str]) -> None:
+def _read_field(f: dict, fields: dict[str, str], was, langs: list[str]):
+    """The value the form gives to this field, None when it has none."""
     path, kind = f["path"], f["kind"]
-    if kind in ("text", "select"):
-        if path in fields:
-            put(data, path, fields[path].strip())
-    elif kind in ("number", "int"):
-        if path in fields:
-            put(data, path, _num(fields[path], kind))
-    elif kind == "bool":
-        if path in fields:
-            put(data, path, fields[path] in ("1", "on", "true"))
-    elif kind == "csv":
-        if any(k == path for k in fields):
-            put(data, path, _csv_list(fields[path]))
-    elif kind == "i18n":
-        got = {l: fields[f"{path}.{l}"].strip() for l in langs if f"{path}.{l}" in fields}
-        if got:
-            cur = dig(data, path)
-            merged = dict(cur) if isinstance(cur, dict) else {}
-            merged.update(got)
-            put(data, path, {k: v for k, v in merged.items() if v})
-    elif kind == "i18n_lines":
-        got = {l: [x.strip() for x in fields[f"{path}.{l}"].splitlines() if x.strip()]
-               for l in langs if f"{path}.{l}" in fields}
-        if got:
-            cur = dig(data, path)
-            merged = dict(cur) if isinstance(cur, dict) else {}
-            merged.update(got)
-            put(data, path, {k: v for k, v in merged.items() if v})
-    elif kind == "map":
-        rows = _rows(fields, f"{path}.__k")
-        if rows is None:
-            return
+    raw = fields.get(path)
+    if kind in ("text", "select", "language"):
+        return None if raw is None else was if _same(raw, was) else raw.strip()
+    if kind in ("number", "int"):
+        return None if raw is None else was if _same(raw, was) else _num(raw, kind)
+    if kind == "bool":
+        return None if raw is None else raw in ("1", "on", "true")
+    if kind == "csv":
+        return None if raw is None else _csv_list(raw)
+    if kind in ("i18n", "i18n_lines"):
+        got = {l: fields[f"{path}.{l}"].replace("\r\n", "\n").strip() for l in langs if f"{path}.{l}" in fields}
+        if kind == "i18n_lines":
+            got = {l: [x.strip() for x in v.splitlines() if x.strip()] for l, v in got.items()}
+        return _with_texts(was, got, langs) if got else None
+    if kind == "languages":
+        if f"{path}.__present" not in fields:
+            return None
+        known = available()
+        now = {canonical(l) for l in was or []}
+        on = {l for l in known if fields.get(f"{path}.{l}") == "1"}
+        # one without a translation here is not on the page: validate() names it
+        return was if on == now & set(known) else [l for l in known if l in on] + sorted(now - set(known))
+    rows = _rows(fields, f"{path}.{'__k' if kind in ('map', 'chats') else 'id' if kind == 'prices' else f['item'][0]['key']}")
+    if rows is None:
+        return None
+    if fields.get(f"{path}.__was", _mark(was)) != _mark(was):
+        raise ValueError(_("this list has been changed in the file while the page was open. Open the page again and repeat the change."))
+    if kind in ("map", "chats"):
         out = {}
         for i in rows:
-            k = fields.get(f"{path}.__k.{i}", "").strip()
-            v = fields.get(f"{path}.__v.{i}", "").strip()
-            if k:
+            k, v = (fields.get(f"{path}.{part}.{i}", "").strip() for part in ("__k", "__v"))
+            if k and (v or kind == "map"):
                 out[k] = v
-        put(data, path, out)
-    elif kind == "objects":
-        rows = _rows(fields, f"{path}.{f['item'][0]['key']}")
-        if rows is None:
-            return
-        out = []
-        shown = dig(data, path, cfg.get(path))      # the list the form was drawn from: a row keeps its number there
-        shown = shown if isinstance(shown, list) else []
-        for i in rows:
-            item = {}
-            for sub in f["item"]:
-                name = f"{path}.{sub['key']}.{i}"
-                sk, skind = sub["key"], sub["kind"]
-                if skind == "i18n":
-                    got = {l: fields[f"{name}.{l}"].strip() for l in langs if f"{name}.{l}" in fields}
-                    # the form has only the languages being built; the texts in the others stay as they were
-                    was = (shown[i] or {}).get(sk) if i < len(shown) else None
-                    got = {k: v for k, v in {**(was if isinstance(was, dict) else {}), **got}.items() if v}
-                    if got:
-                        item[sk] = got
-                elif name in fields:
-                    raw = fields[name].strip()
-                    if skind in ("number", "int"):
-                        if raw != "":
-                            item[sk] = _num(raw, skind)
-                    elif skind == "csv":
-                        if raw:
-                            item[sk] = _csv_list(raw)
-                    elif raw:
-                        item[sk] = raw
-            primary = next((s["key"] for s in f["item"] if s.get("primary")), f["item"][0]["key"])
-            if item.get(primary):
-                out.append(item)
-        put(data, path, out)
+        return out
+    # a row keeps the number it had in the list the form was drawn from, and with it what the form does not show
+    stored = was if isinstance(was, list) else []
+    read = _read_price if kind == "prices" else _read_row
+    out = []
+    for i in rows:
+        old = stored[i] if i < len(stored) else {}
+        item = read(f, fields, i, old if isinstance(old, dict) else {}, langs)
+        if item or old and item == old:
+            out.append(item)
+    return out
+
+
+def _mark(value) -> str:
+    """Tells one state of a list from another: its rows are known to the form by their numbers."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _same(raw: str, value) -> bool:
+    """The control still says what it was drawn with."""
+    return raw.strip() == _drawn(value).strip()
+
+
+def _drawn(value) -> str:
+    return "" if value is None else ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+
+
+def _texts(value, langs: list[str]) -> dict:
+    """A caption by language; one written as a plain string is for all of them and stands in the first field."""
+    return dict(value) if isinstance(value, dict) else {langs[0]: value} if value else {}
+
+
+def _with_texts(was, got: dict, langs: list[str]):
+    # the form has only the languages being built; the texts in the others stay as they were
+    before = {k: v for k, v in _texts(was, langs).items() if v}
+    after = {k: v for k, v in {**before, **got}.items() if v}
+    return was if after == before else after
+
+
+def _read_row(f: dict, fields: dict[str, str], i: int, old: dict, langs: list[str]) -> dict:
+    item = {k: v for k, v in old.items() if k not in {sub["key"] for sub in f["item"]}}
+    for sub in f["item"]:
+        key, kind = sub["key"], sub["kind"]
+        name = f"{f['path']}.{key}.{i}"
+        if kind == "i18n":
+            value = _with_texts(old.get(key), {l: fields[f"{name}.{l}"].strip() for l in langs if f"{name}.{l}" in fields}, langs)
+        else:
+            raw = fields.get(name, "")
+            if key in old and _same(raw, old[key]):
+                item[key] = old[key]
+                continue
+            value = _num(raw, kind) if kind in ("number", "int") and raw.strip() else _csv_list(raw) if kind == "csv" else raw.strip()
+        if value or value == 0 and kind in ("number", "int"):
+            item[key] = value
+    primary = next((sub["key"] for sub in f["item"] if sub.get("primary")), f["item"][0]["key"])
+    return item if item.get(primary) or item == old else {}
+
+
+def pay_way(p: dict) -> str:
+    month, tokens = common.amount(p.get("per_month")), common.amount(p.get("in_per_m")) or common.amount(p.get("out_per_m"))
+    return "free" if p.get("free") else "both" if month and tokens else "plan" if month else "tokens"
+
+
+def _read_price(f: dict, fields: dict[str, str], i: int, old: dict, _langs) -> dict:
+    """One row of providers.prices: only the amounts of the way it is paid are kept."""
+    def said(key: str) -> str:
+        return fields.get(f"{f['path']}.{key}.{i}", "").strip()
+    how = said("how") if said("how") in AMOUNTS else "tokens"
+    as_it_was = how == pay_way(old)
+    item = {k: v for k, v in old.items() if k not in ("id", "model", "free", "currency", "per_month", "in_per_m", "out_per_m")}
+    for key in ("id", "model", "per_month", "in_per_m", "out_per_m"):
+        raw = said(key)
+        if key in old and _same(raw, old[key]) and (as_it_was or key == "id"):
+            item[key] = old[key]
+        elif raw and (key == "id" or key == "model" and how == "free"):
+            item[key] = raw
+        elif raw and key in AMOUNTS[how]:
+            item[key] = _num(raw, "number")
+    if how == "free":
+        item["free"] = True
+    elif as_it_was and "free" in old:
+        item["free"] = old["free"]
+    currency = said("currency") or "USD"
+    if currency == (old.get("currency") or "USD"):
+        item.update({"currency": old["currency"]} if "currency" in old else {})
+    elif currency != "USD":
+        item["currency"] = currency
+    answered = how == "free" or any(item.get(k) for k in AMOUNTS[how])
+    return item if item.get("id") and (answered or old) else {}
+
+
+def _apply_zone(data: dict, fields: dict[str, str]) -> None:
+    """"=" is what the file says now, "" the zone of Hermes, anything else a name; the offset is counted from it at every build."""
+    name = fields.get("timezone.name", "=")
+    now = common.stated_zone(data)
+    others = {k: v for k, v in now.items() if k not in ("name", "offset_hours", "label")}
+    if name == "=" or name == (now.get("name") if "offset_hours" not in now else None):
+        return
+    if name and name not in zones():
+        raise ValueError(f"«{name}» is not a time zone")
+    data.pop("timezone", None)
+    if name or others:
+        data["timezone"] = {**others, **({"name": name} if name else {})}
+
+
+def _reserves_from_hermes(data: dict) -> None:
+    """Drops the list written by hand. What Hermes cannot know of it, which keys are free, moves to the prices."""
+    shown = Config(data)
+    prices = list(shown.get("providers.prices"))
+    told = {(p.get("id"), p.get("model") or "") for p in prices if p.get("free")}
+    for p in shown.get("providers.free"):
+        if p.get("id") and (p["id"], p.get("model") or "") not in told:
+            prices.append({"id": p["id"], **({"model": p["model"]} if p.get("model") else {}), "free": True})
+    for key in ("paid", "free"):
+        data.get("providers", {}).pop(key, None)
+    if prices:
+        put(data, "providers.prices", prices)
 
 
 def _rows(fields: dict[str, str], prefix: str) -> list[int] | None:
@@ -254,14 +353,23 @@ def render_env(lines: list[dict], values: dict[str, str], extra: list[tuple[str,
 
 class State:
     def __init__(self, cfg: Config):
-        self.cfg = cfg
-        set_current(cfg)
+        self._use(cfg)
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.build_log = ""
-        self.build_running = False
-        self.last_build: float | None = None
+        self.build_running = self.build_again = self.build_failed = False
         self.messages: list[tuple[str, str]] = []
+
+    def _use(self, cfg: Config) -> None:
+        self.cfg = cfg
+        set_current(cfg)
+        common.fill_zone(cfg)
+
+    def sync(self) -> None:
+        """The file is also edited on the server: the page shows what it says now."""
+        given = self._on_disk(self.cfg_path())
+        if given and given != self.cfg.given:
+            self._use(Config(given, self.cfg.path))
 
     def flash(self, kind: str, text: str) -> None:
         self.messages.append((kind, text))
@@ -301,9 +409,12 @@ class State:
             return f"the current dashboard.json is not valid JSON ({e}) — fix it on disk first"
         if not isinstance(data, dict):
             data = {}
-        errs = apply_form(self.cfg, data, fields)
+        before = json.dumps(data)
+        errs = apply_form(data, fields)
         if errs:
             return "; ".join(errs[:4])
+        if json.dumps(data) == before:
+            return None
         errs = Config(data).validate()
         if errs:
             return "; ".join(errs)
@@ -330,8 +441,7 @@ class State:
         if p.is_file():
             p.with_suffix(".json.bak").write_bytes(p.read_bytes())
         _atomic(p, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        self.cfg = load_config(str(p))
-        set_current(self.cfg)
+        self._use(load_config(str(p)))
         return None
 
     @staticmethod
@@ -383,19 +493,33 @@ class State:
 
     def rebuild(self) -> None:
         if self.build_running:
+            self.build_again = True         # it may have read the settings before the last save
             return
         self.build_running = True
 
         def run():
             cmd = [sys.executable, "-m", "hermes_dashboard.build", "--config", str(self.cfg_path())]
             env = child_environment(self.cfg.home, {"PYTHONPATH": str(Path(__file__).parent.parent)})
-            try:
-                r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
-                self.build_log = f"$ {' '.join(cmd)}\nrc={r.returncode}\n" + (r.stdout + r.stderr)[-6000:]
-            except (OSError, subprocess.SubprocessError) as e:
-                self.build_log = f"build failed to start: {e}"
-            self.last_build = time.time()
-            self.build_running = False
+            tries = 0
+            while True:
+                self.build_again = False
+                try:
+                    r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
+                    self.build_failed = r.returncode != 0
+                    self.build_log = f"$ {' '.join(cmd)}\nrc={r.returncode}\n" + (r.stdout + r.stderr)[-6000:]
+                    locked = "another build holds" in r.stderr
+                except (OSError, subprocess.SubprocessError) as e:
+                    self.build_failed, self.build_log, locked = True, f"build failed to start: {e}", False
+                # the build of cron is at work, with the settings from before the save
+                if locked and tries < 20:
+                    tries += 1
+                    time.sleep(LOCK_WAIT_S)
+                    continue
+                self.build_failed = self.build_failed or locked     # the pages are still the old ones
+                with self.lock:                 # a save holds it too: it finds a build that will look once more, or none
+                    if not self.build_again:
+                        self.build_running = False
+                        return
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -411,62 +535,69 @@ def _age_txt(p: Path) -> str:
     return _("today") if d < 1 else _("{d} days old").format(d=f"{d:.0f}")
 
 
-# ── form widgets (design-system markup) ─────────────────────────────────
+# ── form widgets ────────────────────────────────────────────────────────
+# Every control names its form by an attribute: the rare settings stand between other forms, and forms do not nest.
 
-def _fld(label: str, control: str, help_txt: str = "", unit: str = "", cls: str = "") -> str:
-    u = f'<span class="funit">{esc(_(unit))}</span>' if unit else ""
-    h = f'<div class="fhint">{help_txt}</div>' if help_txt else ""
-    return (f'<div class="fld {cls}"><label>{esc(label)}</label>'
-            f'<div class="fctl">{control}{u}</div>{h}</div>')
+FORM = ' form="cfg"'
 
 
-def _input(name: str, value, kind: str = "text", placeholder: str = "", locked: bool = False) -> str:
+def _ident(name: str) -> str:
+    return "f-" + re.sub(r"[^\w-]", "-", name)
+
+
+def _input(name: str, value, kind: str = "text", placeholder: str = "", form: str = FORM, label: str = "", options: str = "") -> str:
     t = "number" if kind in ("number", "int") else "text"
-    step = ' step="any"' if kind == "number" else (' step="1"' if kind == "int" else "")
-    ph = f' placeholder="{esc(placeholder)}"' if placeholder else ""
-    off = " disabled" if locked else ""
-    return (f'<input type="{t}"{step}{off} name="{esc(name)}" value="{esc("" if value is None else value)}"{ph}>')
+    step = ' step="any"' if kind == "number" else ' step="1"' if kind == "int" else ""
+    # none of the numbers here means anything at zero but "not set"
+    shown = "" if t == "number" and value in (0, None) else _drawn(value)
+    return (f'<input type="{t}"{step}{form} id="{_ident(name)}" name="{esc(name)}" value="{esc(shown)}"'
+            + (f' placeholder="{esc(placeholder)}"' if placeholder else "") + (f' aria-label="{esc(label)}"' if label else "")
+            + (f' list="{options}"' if options else "") + ">")
 
 
 def _textarea(name: str, value: str, rows: int = 3) -> str:
-    return f'<textarea name="{esc(name)}" rows="{rows}">{esc(value)}</textarea>'
+    return f'<textarea{FORM} id="{_ident(name)}" name="{esc(name)}" rows="{rows}">\n{esc(value)}</textarea>'
 
 
-def _select(name: str, value, options) -> str:
+def _select(name: str, value, options, label: str = "") -> str:
     opts = "".join(
         f'<option value="{esc(v)}"{" selected" if str(value) == str(v) else ""}>{esc(t)}</option>'
         for v, t in options)
-    return f'<select name="{esc(name)}">{opts}</select>'
+    return (f'<select{FORM} id="{_ident(name)}" name="{esc(name)}"' + (f' aria-label="{esc(label)}"' if label else "") + f'>{opts}</select>')
 
 
-def _checkbox(name: str, value: bool) -> str:
-    return (f'<input type="hidden" name="{esc(name)}" value="0">'
-            f'<label class="sw"><input type="checkbox" name="{esc(name)}" value="1"'
-            f'{" checked" if value else ""}><span></span></label>')
+def _switch(name: str, on: bool, label: str, hint: str, locked: bool = False) -> str:
+    control = (f'<input type="checkbox"{FORM} id="{_ident(name)}" name="{esc(name)}" value="1"{" checked" if on else ""}'
+               f'{" disabled" if locked else ""}>')
+    return (("" if locked else f'<input type="hidden"{FORM} name="{esc(name)}" value="0">')
+            + f'<label class="st-switch"><b>{esc(label)}</b>{control}' + (f'<span class="fhint">{hint}</span>' if hint else "") + "</label>")
+
+
+def _fld(f: dict, control: str, ident: str = "", unit: str = "", hint: str = "", tag: str = "label") -> str:
+    """One setting. `data-f` is what the script watches; without a single control to name, the label is a heading."""
+    label = esc(_(f["label"]))
+    head = f'<label for="{ident}">{label}</label>' if ident else f'<div class="lb">{label}</div>'
+    cls = "fld" + (" narrow" if f.get("narrow") or f["kind"] in ("number", "int") else "") + (f' {f["cls"]}' if f.get("cls") else "")
+    return (f'<div class="{cls}" data-f="{esc(f["path"])}" data-n="{label}">{head}<div class="fctl">{control}'
+            + (f'<span class="funit">{esc(_(unit))}</span>' if unit else "") + '</div><div class="was" hidden></div>'
+            + (f'<div class="fhint">{hint}</div>' if hint else "") + "</div>")
 
 
 def _sub_control(name: str, sub: dict, value, langs: list[str]) -> str:
-    kind = sub["kind"]
+    kind, label = sub["kind"], _(sub["label"])
     if kind == "i18n":
-        cur = value if isinstance(value, dict) else ({langs[0]: value} if value else {})
-        out = ""
-        for l in langs:
-            out += '<span class="minilang">' + esc(lang_name(l)) + "</span>" + _input(name + "." + l, cur.get(l, ""))
-        return out
+        cur = _texts(value, langs)
+        return "".join('<span class="minilang">' + esc(lang_name(l)) + "</span>"
+                       + _input(name + "." + l, cur.get(l, ""), label=f"{label}, {lang_name(l)}") for l in langs)
     if kind == "select":
-        return _select(name, value, sub["options"])
-    if kind == "csv":
-        return _input(name, ", ".join(value or []) if isinstance(value, list) else (value or ""))
-    return _input(name, value, kind, sub.get("placeholder", ""))
-
-
-def _delbtn() -> str:
-    title = esc(_("Remove row"))
-    return '<button type="button" class="rowdel" title="' + title + '">\u00d7</button>'
+        return _select(name, value, sub["options"], label)
+    # a number of a list is shown as it stands: zero there is somebody's word
+    return _input(name, _drawn(value) if value == 0 else value, kind, sub.get("placeholder", ""), label=label, options=sub.get("list", ""))
 
 
 def _orow(cells: str) -> str:
-    return '<div class="orow">' + cells + _delbtn() + '</div>'
+    title = esc(_("Remove row"))
+    return f'<div class="orow">{cells}<button type="button" class="rowdel" title="{title}" aria-label="{title}">\u00d7</button></div>'
 
 
 def _rc(label: str) -> str:
@@ -474,91 +605,201 @@ def _rc(label: str) -> str:
     return '<div class="rc" data-label="' + esc(label) + '">'
 
 
-def _rowset(path: str, present_key: str, grid: str, head: str, rows: str, tmpl: str,
-            next_i: int, add_label: str) -> str:
-    hidden = '<input type="hidden" name="' + esc(path) + "." + esc(present_key) + '.__present" value="1">'
-    return ('<div class="rowset" data-path="' + esc(path) + '" data-next="' + str(next_i) + '" '
-            'style="--cols:' + esc(grid) + '">' + hidden
-            + '<div class="orow ohead">' + head + '</div><div class="obody">' + rows + '</div>'
-            + "<template>" + tmpl + "</template>"
-            + '<button type="button" class="addrow">+ ' + esc(add_label) + "</button></div>")
+def _rowset(path: str, present_key: str, body: str, tmpl: str, next_i: int, add_label: str, head: str = "", grid: str = "") -> str:
+    return (f'<div class="rowset" data-path="{esc(path)}" data-next="{next_i}"' + (f' style="--cols:{esc(grid)}"' if grid else "") + ">"
+            + f'<input type="hidden"{FORM} name="{esc(path)}.{esc(present_key)}.__present" value="1">'
+            + (f'<div class="orow ohead">{head}</div>' if head else "") + f'<div class="obody">{body}</div><template>{tmpl}</template>'
+            + f'<button type="button" class="addrow">+ {esc(_(add_label))}</button></div>')
 
 
-def _objects(path: str, f: dict, cur, langs: list[str]) -> str:
-    item = f["item"]
-    grid = " ".join(sub.get("width", "1fr") for sub in item)
-    head = "".join("<span>" + esc(_(sub["label"])) + "</span>" for sub in item) + "<span></span>"
+def _objects(f: dict, cur, langs: list[str]) -> str:
+    path, item = f["path"], f["item"]
+
+    def row(i, obj) -> str:
+        return _orow("".join(_rc(_(sub["label"])) + _sub_control(f'{path}.{sub["key"]}.{i}', sub, obj.get(sub["key"]), langs) + "</div>"
+                             for sub in item))
     values = cur if isinstance(cur, list) else []
-    rows = ""
-    for i, obj in enumerate(values):
-        cells = ""
-        for sub in item:
-            name = path + "." + sub["key"] + "." + str(i)
-            cells += _rc(_(sub["label"])) + _sub_control(name, sub, (obj or {}).get(sub["key"]), langs) + "</div>"
-        rows += _orow(cells)
-    tmpl_cells = ""
-    for sub in item:
-        tmpl_cells += (_rc(_(sub["label"]))
-                       + _sub_control(path + "." + sub["key"] + ".__I__", sub, "", langs) + "</div>")
-    return _rowset(path, item[0]["key"], grid, head, rows, _orow(tmpl_cells), len(values),
-                   _(f.get("add_label", "Add row")))
+    return _rowset(path, item[0]["key"], "".join(row(i, o) for i, o in enumerate(values) if isinstance(o, dict)), row("__I__", {}),
+                   len(values), f.get("add_label", "Add row"), "".join(f'<span>{esc(_(sub["label"]))}</span>' for sub in item) + "<span></span>",
+                   " ".join(sub.get("width", "1fr") for sub in item))
 
 
-def _map(path: str, f: dict, cur, _langs) -> str:
-    key_label, val_label = _(f.get("key_label", "Key")), _(f.get("val_label", "Value"))
-    head = "<span>" + esc(key_label) + "</span><span>" + esc(val_label) + "</span><span></span>"
+def _map(f: dict, cur) -> str:
+    path, names = f["path"], (_(f["key_label"]), _(f["val_label"]))
+
+    def row(i, k, v) -> str:
+        return _orow("".join(_rc(n) + _input(f"{path}.{part}.{i}", x, label=n) + "</div>" for part, n, x in zip(("__k", "__v"), names, (k, v))))
     items = list(cur.items()) if isinstance(cur, dict) else []
-    rows = ""
-    for i, (k, v) in enumerate(items):
-        cells = (_rc(key_label) + _input(path + ".__k." + str(i), k) + "</div>"
-                 + _rc(val_label) + _input(path + ".__v." + str(i), v) + "</div>")
-        rows += _orow(cells)
-    tmpl_cells = (_rc(key_label) + _input(path + ".__k.__I__", "") + "</div>"
-                  + _rc(val_label) + _input(path + ".__v.__I__", "") + "</div>")
-    return _rowset(path, "__k", "1fr 1.4fr", head, rows, _orow(tmpl_cells), len(items),
-                   _(f.get("add_label", "Add row")))
+    return _rowset(path, "__k", "".join(row(i, *kv) for i, kv in enumerate(items)), row("__I__", "", ""), len(items),
+                   f["add_label"], "".join(f"<span>{esc(n)}</span>" for n in names) + "<span></span>", "1fr 1.4fr")
 
 
-def render_field(cfg: Config, data: dict, f: dict, langs: list[str]) -> str:
+def _prices(f: dict, cur, unpriced: list[dict]) -> str:
+    """What was answered, then a ready row for every provider somebody has to answer about."""
+    path = f["path"]
+
+    def row(i, p: dict, note: str = "") -> str:
+        def cell(key: str, label: str, cls: str, kind: str = "number") -> str:
+            return f'<div class="pc {cls}"><span>{esc(label)}</span>{_input(f"{path}.{key}.{i}", p.get(key), kind, label=label)}</div>'
+        return _orow('<div class="prow">' + cell("id", _("Provider"), "p-id", "text")
+                     + f'<div class="pc p-how"><span>{esc(_("How you pay"))}</span>'
+                     + _select(f"{path}.how.{i}", pay_way(p), [(v, _(t)) for v, t in PAY_WAYS], _("How you pay")) + "</div>"
+                     + cell("per_month", _("A month"), "p-month") + cell("in_per_m", _("1M in"), "p-tok") + cell("out_per_m", _("1M out"), "p-tok")
+                     + f'<div class="pc p-cur"><span>{esc(_("Currency"))}</span>'
+                     + _select(f"{path}.currency.{i}", p.get("currency") or "USD", [("USD", "$"), ("CNY", "¥")], _("Currency")) + "</div>"
+                     + cell("model", _("Only this model"), "p-model", "text") + (f'<div class="fhint">{note}</div>' if note else "") + "</div>")
+    stored = cur if isinstance(cur, list) else []
+    body = "".join(row(i, p) for i, p in enumerate(stored))
+    body += "".join(row(i, {"id": u["id"]}, _not_in_money(u["calls"])) for i, u in enumerate(unpriced, len(stored)))
+    return _rowset(path, "id", body, row("__I__", {}), len(stored) + len(unpriced), f["add_label"])
+
+
+def _not_in_money(calls: int) -> str:
+    return esc(_("Requests over 30 days that are not in the money: {n}.").format(n=common.num(calls)))
+
+
+def _chats(f: dict, cur) -> str:
+    """The chats of the last month are named already; the ones named by hand before stay in the list."""
+    names = dict(cur) if isinstance(cur, dict) else {}
+    try:
+        seen = [r for r in gen_chats.last_month() or [] if r["cid"]]
+    except sqlite3.Error:
+        seen = []
+    rows = [(r["cid"], r["dn"] or r["cid"], (_("DM") + " · " if r["ctype"] == "dm" else "") + _("requests: {n}").format(n=common.num(r["calls"])))
+            for r in seen]
+    rows += [(cid, cid, _("silent for 30 days")) for cid in names if cid not in {r[0] for r in rows}]
+    if not rows:
+        return f'<div class="fhint">{esc(_("Nobody wrote to the agent through a messenger in the last 30 days."))}</div>'
+    path = f["path"]
+    return f'<input type="hidden"{FORM} name="{esc(path)}.__k.__present" value="1">' + "".join(
+        f'<div class="st-chat"><input type="hidden"{FORM} name="{esc(path)}.__k.{i}" value="{esc(cid)}">'
+        f'<span>{esc(title)}<small>{esc(sub)}</small></span>'
+        + _input(f"{path}.__v.{i}", names.get(cid, ""), placeholder=_("as in the messenger"), label=_("Your name for {c}").format(c=title)) + "</div>"
+        for i, (cid, title, sub) in enumerate(rows))
+
+
+# ── the time zone ───────────────────────────────────────────────────────
+
+@functools.lru_cache(maxsize=1)
+def zones() -> list[str]:
+    """Names to choose from; empty where the system has no zone data (Windows without the tzdata package)."""
+    import zoneinfo
+    old = ("Etc/", "US/", "Brazil/", "Canada/", "Chile/", "Mexico/", "SystemV/", "posix/", "right/")
+    return sorted(z for z in zoneinfo.available_timezones() if z == "UTC" or "/" in z and not z.startswith(old))
+
+
+def _zone_text(cfg: Config) -> str:
+    zone, by_hand = cfg["timezone"], "offset_hours" in (common.stated_zone(cfg.given))
+    offset = f"UTC{common.tz().utcoffset(None).total_seconds() / 3600:+g}".replace("UTC+0", "UTC") if by_hand else zone["label"]
+    return ", ".join(dict.fromkeys(filter(None, (str(zone.get("name") or ""), offset))))
+
+
+def _zone_field(cfg: Config, f: dict) -> str:
+    given = common.stated_zone(cfg.given)
+    hermes = str(common.yaml_get("timezone"))
+    first = _("As in Hermes ({z})").format(z=hermes) if hermes else _("As on this server")
+    options = [("", first)]
+    value = given.get("name") or ""
+    if "offset_hours" in given or value and value not in zones():
+        options.append(("=", _zone_text(cfg)))
+        value = "="
+    return _fld(f, _select("timezone.name", value, options + [(z, z) for z in zones()]), _ident("timezone.name"), hint=esc(_(f["help"])))
+
+
+def render_field(cfg: Config, f: dict, langs: list[str], unpriced: list[dict]) -> str:
     path, kind = f["path"], f["kind"]
-    cur = dig(data, path, cfg.get(path))
+    cur = cfg.get(path)
     # a help text is words, not markup: it names index.<lang>.html and <b>
-    label, help_txt, unit = _(f["label"]), esc(_(f.get("help", ""))), f.get("unit", "")
-    narrow = "narrow" if f.get("narrow") else ""
-    if path in SERVER_ONLY:
-        return _fld(label, _input(path, cur, "text", locked=True),
-                    f'{help_txt} <b>{_("Changed only in the file on the server.")}</b>'.strip(), unit, narrow)
-    if kind in ("text",):
-        return _fld(label, _input(path, cur, "text", f.get("placeholder", "")), help_txt, unit, narrow)
-    if kind in ("number", "int"):
-        return _fld(label, _input(path, cur, kind), help_txt, unit, "narrow")
-    if kind == "select":
-        return _fld(label, _select(path, cur, [(v, _(t)) for v, t in f["options"]]), help_txt, unit)
+    hint, ident = esc(_(f.get("help", ""))), _ident(path)
     if kind == "bool":
-        return _fld(label, _checkbox(path, bool(cur)), help_txt, "", "row")
-    if kind == "csv":
-        val = ", ".join(cur) if isinstance(cur, list) else (cur or "")
-        return _fld(label, _input(path, val), help_txt, unit)
-    if kind == "i18n":
-        cur = cur if isinstance(cur, dict) else {}
-        ctl = ""
+        locked = bool(f.get("needs")) and not cfg.get(f["needs"])
+        if locked:
+            hint = esc(_("Needs {key}: changed only in the file on the server.").format(key=f["needs"]))
+        return (f'<div class="fld" data-f="{esc(path)}" data-n="{esc(_(f["label"]))}">'
+                + _switch(path, bool(cur) and not locked, _(f["label"]), hint, locked) + "</div>")
+    if kind == "zone":
+        return _zone_field(cfg, f)
+    if kind == "select":
+        options = [(v, _(t)) for v, t in f["options"]]
+        return _fld(f, _select(path, cur, options), ident, hint=hint)
+    if kind == "language":
+        return _fld(f, _select(path, cfg.default_lang, [(l, lang_name(l)) for l in available()]), ident, hint=hint)
+    if kind == "languages":
+        boxes = "".join(f'<label class="st-box1"><input type="checkbox"{FORM} name="{esc(path)}.{l}" value="1"'
+                        f'{" checked" if l in {canonical(x) for x in cur or []} else ""}>{esc(lang_name(l))}</label>' for l in available())
+        return _fld(f, f'<input type="hidden"{FORM} name="{esc(path)}.__present" value="1">' + boxes)
+    if kind in ("i18n", "i18n_lines"):
+        texts, ctl = _texts(cur, langs), ""
         for l in langs:
-            box = (_textarea(path + "." + l, cur.get(l, ""), 3) if f.get("textarea")
-                   else _input(path + "." + l, cur.get(l, "")))
+            name, v = path + "." + l, texts.get(l) or ""
+            box = (_textarea(name, "\n".join([v] if isinstance(v, str) else v), 4) if kind == "i18n_lines" else
+                   _textarea(name, v, 3) if f.get("textarea") else _input(name, v, label=f'{_(f["label"])}, {lang_name(l)}'))
             ctl += '<div class="langrow"><span class="minilang">' + esc(lang_name(l)) + "</span>" + box + "</div>"
-        return _fld(label, ctl, help_txt)
-    if kind == "i18n_lines":
-        cur = cur if isinstance(cur, dict) else {}
-        ctl = ""
-        for l in langs:
-            box = _textarea(path + "." + l, "\n".join(cur.get(l, []) or []), 4)
-            ctl += '<div class="langrow"><span class="minilang">' + esc(lang_name(l)) + "</span>" + box + "</div>"
-        return _fld(label, ctl, help_txt or _("One item per line."))
-    if kind in ("objects", "map"):
-        hint = '<div class="fhint">' + help_txt + "</div>" if help_txt else ""
-        inner = _objects(path, f, cur, langs) if kind == "objects" else _map(path, f, cur, langs)
-        return '<div class="fld wide"><label>' + esc(label) + "</label>" + hint + inner + "</div>"
-    return ""
+        return _fld(f, ctl, hint=hint or (esc(_("One item per line.")) if kind == "i18n_lines" else ""))
+    composite = {"objects": lambda: _objects(f, cur, langs), "map": lambda: _map(f, cur), "chats": lambda: _chats(f, cur),
+                 "prices": lambda: _prices(f, cur, unpriced)}
+    if kind in composite:
+        mark = f'<input type="hidden"{FORM} name="{esc(path)}.__was" value="{_mark(cur)}">'
+        return _fld(f, mark + composite[kind](), hint=hint)
+    return _fld(f, _input(path, cur, kind, f.get("placeholder", ""), options=f.get("list", "")), ident, f.get("unit", ""), hint)
+
+
+# ── what each line says while it is closed ──────────────────────────────
+
+def _is_mine(cfg: Config, data: dict, path: str) -> bool:
+    """Set by the owner and different from the default: an older page wrote the defaults down with every save."""
+    said = dig(data, path)
+    # the zone of the config is filled in from Hermes, so here the file itself is asked
+    return said is not None and (said if path == "timezone" else cfg.get(path)) not in (dig(DEFAULTS, path), {})
+
+
+def summaries(cfg: Config, unpriced: list[dict], known: bool) -> dict:
+    """{id of a card: (its value in words, where it comes from or "", whether an answer is missing)}."""
+    prim, chats = common.primary(cfg), cfg.get("chats.names")
+    chats = chats if isinstance(chats, dict) else {}
+    words = {"subscription": _("subscription"), "usage": _("usage"), "free": "$0", "local": _("own server")}.get(prim["billing"], _("price unknown"))
+    if prim["billing"] == "subscription" and prim["subscription_usd_month"]:
+        words += f' ${prim["subscription_usd_month"]:g}/' + _("mo")
+    tabs = [_(f["label"]) for f in FIELDS if f["path"].startswith("views.") and f["path"] != "views.web_fonts" and cfg.get(f["path"])
+            and (not f.get("needs") or cfg.get(f["needs"]))]
+    chain = sorted((step["rank"], step["label"]) for part in common.reserves(cfg) for e in part for step in e.get("steps", []))
+    stated = common.reserves_stated(cfg)
+    names = [gen_banner._names(e)[0] for part in common.reserves(cfg) for e in part] if stated else [label for _rank, label in chain]
+    no_price = ", ".join(u["name"] for u in unpriced)
+    return {
+        "pay": (f'{prim["label"]} · {words}', _("from Hermes"), any(i[0] == "pay" for i in needs(cfg, unpriced))),
+        "prices": (_("{p}: no price").format(p=no_price) if unpriced else
+                   ", ".join(dict.fromkeys(common.provider_name(str(p.get("id") or "")) for p in cfg.get("providers.prices"))) or (_("Hermes knows them all") if known else _("no data")),
+                   _("from Hermes"), bool(unpriced)),
+        "name": (f'{cfg.get("agent.glyph")} {cfg.get("agent.name")}', "", False),
+        "lang": (", ".join(lang_name(l) for l in cfg.languages), "", False),
+        "zone": (_zone_text(cfg), _("from Hermes") if common.yaml_get("timezone") else _("from the server"), False),
+        "chats": (", ".join(map(str, chats.values())) or _("as in the messenger"), _("from the messenger"), False),
+        "tabs": (", ".join(tabs) or "—", "", False),
+        "fonts": ("Google" if cfg.get("views.web_fonts") else _("of your system"), "", False),
+        "reserves": (", ".join(names) or _("none"), _("from Hermes"), False),
+    }
+
+
+def needs(cfg: Config, unpriced: list[dict]) -> list[tuple]:
+    """[(card, what is wrong, why it matters, button)]: only what the dashboard cannot find out by itself."""
+    out, prim = [], common.primary(cfg)
+    if prim["id"] and not prim["billing"]:
+        out.append(("pay", _("It is not known how {p} is paid for.").format(p=prim["label"]), _("Hermes does not record it."), _("Answer")))
+    if prim["billing"] == "subscription" and not prim["subscription_usd_month"]:
+        out.append(("pay", _("The price of the {p} subscription is not set.").format(p=prim["label"]),
+                    _("It is missing in the total of 30 days."), _("Set the price")))
+    if unpriced:
+        out.append(("prices", _("Hermes does not know the price of {p}.").format(p=", ".join(u["name"] for u in unpriced)),
+                    html_lib.unescape(_not_in_money(sum(u["calls"] for u in unpriced))), _("Set the price")))
+    if common.reserves_stated(cfg) and _chain_in_hermes():
+        out.append(("reserves", _("The list of reserve models is written by hand."),
+                    _("The dashboard can read it from Hermes, then it will not grow old."), _("Take from Hermes")))
+    return out
+
+
+def _chain_in_hermes() -> bool:
+    return any(m.get("provider") and m.get("model") for m in common.yaml_maps("fallback_providers") + common.yaml_maps("fallback_model"))
 
 
 # ── page ────────────────────────────────────────────────────────────────
@@ -571,169 +812,125 @@ def _csrf(state: State, lang: str, action: str) -> str:
             f'<input type="hidden" name="lang" value="{esc(lang)}">')
 
 
-def build_page(state: State, lang: str, host: dict) -> str:
-    cfg = state.cfg
-    langs = cfg.languages
-    p = state.cfg_path()
-    try:
-        data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
-    except ValueError:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    raw_text = p.read_text(encoding="utf-8") if p.is_file() else "{}\n"
+def _line(ident: str, title: str, value: str, source: str, cls: str, body: str) -> str:
+    return (f'<details id="r-{ident}"><summary><b>{esc(title)}</b><span class="val">{esc(value)}</span>'
+            f'<span class="src{cls}" data-changed="{esc(_("changed"))}">{esc(source)}</span></summary><div class="st-in">{body}</div></details>')
+
+
+def _files(state: State, lang: str, cfg: Config, raw_text: str) -> str:
+    """The rare things that are files and not settings; each is a form of its own."""
     e = esc
-
-    flashes = ""
-    for kind, text in state.pop_flash():
-        flashes += '<div class="flash ' + kind + '">' + e(text) + "</div>"
-
-    # ── status tiles ────────────────────────────────────────────────
     csvp = state.csv_path()
-    paid = cfg.get("providers.paid", []) or []
-    cost_json = None
-    for prov in paid:
-        if prov.get("cost_cache"):
-            cost_json = cfg.path_in_home(prov["cost_cache"])
-            break
-    cj = (read_json(cost_json) or {}) if cost_json else {}
-    age = cost_age_days(cj)
-    fresh = cfg.get("providers.cost_fresh_days", 6)
-    if not cj:
-        cost_cls, cost_val, cost_sub = "warn", _("no data"), _("upload an export below")
-    elif age is not None and age <= fresh:
-        cost_cls, cost_val = "ok", _("real $")
-        cost_sub = _("data through {d} · {n} days old").format(d=cj.get("data_through", "—"), n=age)
+    found = [read_json(cfg.path_in_home(b)) for b in common.bills(cfg)]
+    bill = next((b for b in found if b), None)
+    age = cost_age_days(bill)
+    if not bill:
+        said = _("no data")
+    elif age is not None and age <= cfg.number("providers.cost_fresh_days", 6, int):
+        said = _("real $") + " · " + _("data through {d} · {n} days old").format(d=bill.get("data_through", "—"), n=age)
     else:
-        cost_cls, cost_val = "warn", _("estimate")
-        cost_sub = _("export ends {d} — too old to use").format(d=cj.get("data_through", "—"))
-    last_build = datetime.fromtimestamp(state.last_build).strftime("%H:%M:%S") if state.last_build else "—"
-    build_val = _("running…") if state.build_running else last_build
+        said = _("export ends {d} — too old to use").format(d=bill.get("data_through", "—"))
+    upload = (f'<p class="fhint">{e(_("Only where the bill does not come by itself: with an admin key of Anthropic in the environment of the build it does. While the newest day of the export is fresh, the page shows real money, then an estimate again."))}</p>'
+              + '<form method="post" enctype="multipart/form-data">' + _csrf(state, lang, "upload_csv")
+              + f'<div class="fld"><label for="csv">{e(_("CSV file"))}</label><div class="fctl"><input type="file" id="csv" name="csv" accept=".csv,text/csv" required></div>'
+              + f'<div class="fhint">{e(_("Saved as"))} <code>{e(csvp.name)}</code> · {e(_age_txt(csvp))}</div></div>'
+              + f'<button class="b2">{e(_("Upload"))}</button></form>')
 
-    def tile(cls, label, value, sub, size=17):
-        return ('<div class="kpi ' + cls + '"><div class="l">' + e(label) + '</div><div class="v" '
-                'style="font-size:' + str(size) + 'px">' + e(value) + '</div><div class="x">' + e(sub) + "</div></div>")
-
-    tiles = (tile("ok", _("Configuration"), p.name, str(p.parent), 15)
-             + tile(cost_cls, _("Money source"), cost_val, cost_sub)
-             + tile("info", _("Manual rebuild"), build_val, _("cron keeps rebuilding on its own schedule"))
-             + tile("", _("Output directory"), cfg.out_dir.name, str(cfg.out_dir), 15))
-
-    def intro(text):
-        return '<div class="algo" style="border-top:0;padding-top:0;margin-top:0">' + text + "</div>"
-
-    # ── data and rebuild ────────────────────────────────────────────
-    upload_txt = _("Money is shown by the best available source. An export from the provider console is the only "
-                   "way to see real $: drop the CSV here and it lands in the cache that the paid-provider card "
-                   "reads. While its newest day is inside the freshness window the card prints real money; when "
-                   "it falls behind, the page drops back to an estimate and says so — an old export is never "
-                   "passed off as today.")
-    upload_card = (
-        '<div class="card"><h3>' + e(_("Billing export (CSV)")) + "</h3>" + intro(upload_txt)
-        + '<form method="post" enctype="multipart/form-data">' + _csrf(state, lang, "upload_csv")
-        + '<div class="fld"><label>' + e(_("CSV file")) + '</label><div class="fctl">'
-        + '<input type="file" name="csv" accept=".csv,text/csv" required></div>'
-        + '<div class="fhint">' + e(_("Saved as")) + " <code>" + e(csvp.name) + "</code> · "
-        + e(_age_txt(csvp)) + "</div></div>"
-        + '<button class="btn">' + e(_("Upload")) + "</button></form></div>")
-
-    rebuild_txt = _("Runs the generator once with the settings saved on disk. Saving a form does not rebuild by "
-                    "itself — the cron does that on its schedule; this button is for seeing a change immediately.")
-    rebuild_card = (
-        '<div class="card"><h3>' + e(_("Rebuild")) + "</h3>" + intro(rebuild_txt)
-        + '<form method="post">' + _csrf(state, lang, "rebuild")
-        + '<button class="btn">' + e(_("Rebuild now")) + "</button></form>"
-        + '<details style="margin-top:12px"><summary>' + e(_("last build log")) + "</summary>"
-        + '<pre class="logbox">' + e(state.build_log or _("no build yet")) + "</pre></details></div>")
-
-    # ── budgets.env ─────────────────────────────────────────────────
     bp = state.budgets_path()
-    env_lines = parse_env(bp.read_text(encoding="utf-8") if bp.is_file() else "")
-    bfields = ""
-    for ln in env_lines:
-        if ln["kind"] != "kv":
-            continue
-        unit, help_txt = BUDGET_HELP.get(ln["key"], ("", ""))
-        hint = _(help_txt) if help_txt else e(ln["comment"].lstrip("# ").strip())
-        bfields += _fld(ln["key"], _input("budget." + ln["key"], ln["value"]), hint, unit, "narrow")
-    newkv = _input("budget.__newkey", "", "text", "NEW_KEY") + _input("budget.__newval", "", "text", "value")
-    bfields += ('<div class="fld wide"><label>' + e(_("Add a variable")) + '</label><div class="fctl newkv">'
-                + newkv + '</div><div class="fhint">'
-                + e(_("Appended to the end of the file: a name of A–Z, digits and underscores, and a number."))
-                + "</div></div>")
-    budget_txt = _("A plain shell file of <code>KEY=value</code> lines, shared by the dashboard and by any alert "
-                   "cron you run, so both speak the same numbers. These are <b>reference points, not limits</b>: "
-                   "nothing here throttles the agent — they set the scale of the weekly bar and the threshold at "
-                   "which the quota alert speaks up. Saving rewrites only the values; comments and their order "
-                   "stay as they are, and unknown keys are left untouched.")
-    budgets_card = (
-        '<div class="card full"><h3>' + e(_("Budget file")) + " · budgets.env</h3>" + intro(budget_txt)
-        + '<form method="post">' + _csrf(state, lang, "save_budgets")
-        + '<div class="fset">' + bfields + "</div>"
-        + '<button class="btn">' + e(_("Save budget file")) + "</button></form>"
-        + '<div class="fhint" style="margin-top:10px">' + e(str(bp)) + " · " + e(_age_txt(bp)) + "</div></div>")
+    rows = ""
+    for ln in parse_env(bp.read_text(encoding="utf-8") if bp.is_file() else ""):
+        if ln["kind"] == "kv":
+            unit, help_txt = BUDGET_HELP.get(ln["key"], ("", ""))
+            hint = e(_(help_txt)) if help_txt else e(ln["comment"].lstrip("# ").strip())
+            rows += (f'<div class="fld narrow"><label for="{_ident("budget." + ln["key"])}">{e(ln["key"])}</label><div class="fctl">'
+                     + _input("budget." + ln["key"], ln["value"], form="") + (f'<span class="funit">{e(_(unit))}</span>' if unit else "")
+                     + f'</div><div class="fhint">{hint}</div></div>')
+    budgets = (f'<p class="fhint">{e(_("Numbers your own alert jobs read together with the dashboard. They are reference points, not limits: nothing here throttles the agent. Only the values are rewritten; comments and unknown keys stay."))}</p>'
+               + '<form method="post">' + _csrf(state, lang, "save_budgets") + rows
+               + f'<div class="fld"><div class="lb">{e(_("Add a variable"))}</div><div class="fctl">'
+               + _input("budget.__newkey", "", "text", "NEW_KEY", "", _("Name")) + _input("budget.__newval", "", "text", "0", "", _("Value"))
+               + f'</div><div class="fhint">{e(_("Appended to the end of the file: a name of A–Z, digits and underscores, and a number."))}</div></div>'
+               + f'<button class="b2">{e(_("Save budget file"))}</button></form>')
 
-    # ── schema-driven sections, one save form each ──────────────────
-    body = ""
-    for section in SCHEMA:
-        cards = ""
-        for card in section["cards"]:
-            head = intro(_(card["intro"])) if card.get("intro") else ""
-            wide = any(fld["kind"] in ("objects", "map", "i18n_lines") for fld in card["fields"])
-            inner = ""
-            for fld in card["fields"]:
-                inner += render_field(cfg, data, fld, langs)
-            cards += ('<div class="card' + (" full" if wide else "") + '"><h3>' + e(_(card["title"])) + "</h3>"
-                      + head + '<div class="fset">' + inner + "</div></div>")
-        body += ('<div class="sec" id="s-' + section["id"] + '"><div class="sec-h"><h2>'
-                 + e(_(section["title"])) + '</h2><span class="ln"></span><span class="note">'
-                 + e(_(section["note"])) + "</span></div>"
-                 + '<form method="post">' + _csrf(state, lang, "save_settings")
-                 + '<div class="grid g2">' + cards + "</div>"
-                 + '<div class="savebar"><button class="btn">' + e(_("Save this section"))
-                 + '</button><span class="fhint">' + e(_("Only the fields of this section are written."))
-                 + "</span></div></form></div>")
+    raw = (f'<p class="fhint">{e(_("All settings at once, also those that are not on this page. Checked before it is saved; the previous version stays in dashboard.json.bak. Paths and programs are changed only in the file on the server."))}</p>'
+           + '<form method="post">' + _csrf(state, lang, "save_config_raw")
+           + f'<textarea class="mono" name="text" rows="18" aria-label="dashboard.json">\n{e(raw_text)}</textarea>'
+           + f'<button class="b2">{e(_("Save raw JSON"))}</button></form>')
+    log = f'<pre class="logbox" id="log">{e(state.build_log or _("no build yet"))}</pre>'
+    return (_line("bill", _("Bill of the provider"), said, "", "", upload)
+            + _line("budgets", _("Budget file"), "budgets.env", "", "", budgets)
+            + _line("raw", _("Raw file"), state.cfg_path().name, "", "", raw)
+            + _line("log", _("Log of the update"), _("what the last update from this page said"), "", "", log))
 
-    nav = ""
-    for sect in SCHEMA:
-        nav += '<a class="fbtn" href="#s-' + sect["id"] + '">' + e(_(sect["title"])) + "</a>"
 
-    raw_txt = _("The form above writes only the fields it knows. Everything else — and any key added by a newer "
-                "engine version — can be edited here. Validated on save; the previous version is kept as "
-                "<code>dashboard.json.bak</code>.")
-    advanced = (
-        '<div class="sec"><div class="sec-h"><h2>' + e(_("Raw file")) + '</h2><span class="ln"></span>'
-        '<span class="note">' + e(_("for anything the form does not cover")) + "</span></div>"
-        + '<div class="card full"><h3>dashboard.json</h3>' + intro(raw_txt)
-        + '<form method="post">' + _csrf(state, lang, "save_config_raw")
-        + '<textarea class="mono" name="text" rows="18">' + e(raw_text) + "</textarea>"
-        + '<div class="savebar"><button class="btn ghost">' + e(_("Save raw JSON")) + "</button></div>"
-        + "</form></div></div>")
+def _updated(cfg: Config) -> str:
+    built = cfg.out_dir / "index.html"
+    if not built.is_file():
+        return _("The dashboard has not been built yet.")
+    return _("Dashboard updated {t}.").format(t=date_fmt(datetime.fromtimestamp(built.stat().st_mtime, common.tz()), "%d.%m %H:%M"))
 
-    intro_txt = _("Everything the pages cannot collect by themselves: who the agent is, which providers cost "
-                  "money and at which tariff, which cron jobs are watchdogs. No number on the dashboard comes "
-                  "from here — these settings only tell the collectors how to read and label what they find.")
-    title = str(cfg.get("agent.name", "Hermes")) + " — " + _("dashboard settings")
+
+def build_page(state: State, lang: str, host: dict) -> str:
+    state.sync()
+    cfg, e = state.cfg, esc
+    p = state.cfg_path()
+    data = state._on_disk(p)
+    raw_text = p.read_text(encoding="utf-8") if p.is_file() else "{}\n"
+    asked_hermes = gen_usage.without_price()
+    unpriced = asked_hermes or []
+    said = summaries(cfg, unpriced, asked_hermes is not None)
+
+    messages = "".join(f'<div class="flash {kind}">{e(text)}</div>' for kind, text in state.pop_flash())
+    if state.build_running:
+        messages += (f'<div class="flash" id="poll" data-done="{e(_("Done: the dashboard is up to date."))}" data-failed="{e(_("The last update failed, the dashboard shows the pages from before. The log is under “For experts”."))}" '
+                     f'data-open="{e(_("Open the dashboard"))}">{e(_("The dashboard is being updated, usually it takes less than a minute."))}</div>')
+    elif state.build_failed:
+        messages += (f'<div class="flash bad">{e(_("The last update failed, the dashboard shows the pages from before. The log is under “For experts”."))} '
+                     f'<a href="#r-log">{e(_("Log of the update"))}</a></div>')
+
+    asked = "".join(f'<div class="st-need"><p><b>{e(what)}</b> {e(why)}</p><a class="b2" href="#r-{card}">{e(button)}</a></div>'
+                    for card, what, why, button in needs(cfg, unpriced))
+
+    def line(card: dict) -> str:
+        mine = common.reserves_stated(cfg) if card["id"] == "reserves" else any(_is_mine(cfg, data, f["path"]) for f in card["fields"])
+        value, source, missing = said.get(card["id"], (_(card.get("note", "")), "", False))
+        source, cls = ((_("answer needed"), " miss") if missing else (_("set by you"), " you") if mine else
+                       (source or (_("by default") if card["id"] in said else ""), ""))
+        body = f'<p class="fhint">{e(_(card["intro"]))}</p>' if card.get("intro") else ""
+        if card["id"] == "reserves" and common.reserves_stated(cfg) and _chain_in_hermes():
+            label = _("Read the list from Hermes")
+            body += (f'<div class="fld" data-f="_reserves_auto" data-n="{e(label)}"><label class="st-switch"><b>{e(label)}</b>'
+                     f'<input type="checkbox"{FORM} name="_reserves_auto" value="1"><span class="fhint">'
+                     + e(_("The list below is removed with its names and tariffs. Free keys are kept, the bill of Anthropic is found by itself.")) + "</span></label></div>")
+        body += "".join(render_field(cfg, f, cfg.languages, unpriced) for f in card["fields"])
+        return _line(card["id"], _(card["title"]), value, source, cls, body)
+
+    def section(s: dict) -> str:
+        return "".join(line(card) for card in s["cards"])
+    sections = "".join(f'<h2 class="st-h">{e(_(s["title"]))}</h2><div class="st-box">{section(s)}</div>' for s in SCHEMA if s["id"] != "rare")
+    rare = next(s for s in SCHEMA if s["id"] == "rare")
+    number = sum(_is_mine(cfg, data, f["path"]) for card in rare["cards"] for f in card["fields"])
+
+    jobs = "".join(f'<option value="{e(j.get("id", ""))}">{e(j.get("name") or "")}</option>' for j in read_jobs() or [])
     page = [
-        render.head(cfg, title, lang, base="settings"),
+        render.head(cfg, str(cfg.get("agent.name", "Hermes")) + " — " + _("dashboard settings"), lang, base="settings"),
         render.rail(cfg, lang, "", host["dot"], host["gwt"], host["sync"], host["sha"], host["commit"],
                     current_page="settings", link_prefix="../"),
-        '<main class="work"><div class="pad">',
-        ('<div class="vh"><div class="kick">' + e(_("Settings")) + " · " + e(p.name) + "</div><h1>"
-         + e(_("Dashboard settings")) + "</h1><p>" + e(intro_txt) + '</p><div class="meta">'
-         + e(_("served on")) + " <b>127.0.0.1</b> · " + e(_("behind the same basic-auth as the dashboard"))
-         + "</div></div>"),
-        flashes,
-        '<div class="kpis prime">' + tiles + "</div>",
-        '<div class="controls">' + nav + "</div>",
-        ('<div class="sec"><div class="sec-h"><h2>' + e(_("Data and rebuild")) + '</h2><span class="ln"></span>'
-         '<span class="note">' + e(_("the two things that change what the pages show right now")) + "</span></div>"
-         + '<div class="grid g2">' + upload_card + rebuild_card + budgets_card + "</div></div>"),
-        body,
-        advanced,
-        ("<footer><span>" + e(_("Settings")) + " · " + e(str(p)) + '</span><span><a href="../">'
-         + e(_("back to the dashboard")) + "</a></span></footer>"),
-        "</div></main>",
+        '<main class="work"><div class="pad"><div class="st">',
+        f'<div class="st-top"><div><h1>{e(_("Settings"))}</h1><p id="when">{e(_updated(cfg))}</p></div>'
+        f'<form method="post">{_csrf(state, lang, "rebuild")}<button class="b2">{e(_("Update now"))}</button></form></div>',
+        f'<div role="status">{messages}</div>', asked,
+        f'<form method="post" id="cfg" autocomplete="off">{_csrf(state, lang, "save_settings")}</form>',
+        sections,
+        f'<details class="st-rare" id="r-rare"><summary>{e(_("For experts"))}'
+        + (f' <span>· {e(_("set by you: {n}").format(n=number))}</span>' if number else "") + "</summary>"
+        f'<p class="fhint">{e(_("For when the dashboard got something wrong. Usually there is nothing to change here."))}</p>'
+        f'<div class="st-box">{section(rare)}{_files(state, lang, cfg, raw_text)}</div></details>',
+        f'<datalist id="jobs">{jobs}</datalist>',
+        f'<div class="st-bar" id="bar" data-unsaved="{e(_("Not saved: {n}"))}" data-was="{e(_("Was: {v}"))}" data-empty="{e(_("empty"))}"><p></p>'
+        f'<a class="b2" href="?lang={e(lang)}">{e(_("Cancel"))}</a>'
+        f'<button class="b1"{FORM} name="then" value="rebuild">{e(_("Save and update the dashboard"))}</button></div>',
+        "</div></div></main>",
         render.bottom_tabs(cfg, lang, "", current_page="settings", link_prefix="../"),
         render.script(),
         "<script>" + FORM_JS + "</script></body></html>",
@@ -743,25 +940,89 @@ def build_page(state: State, lang: str, host: dict) -> str:
 
 FORM_JS = """
 (function(){
+  var bar = document.getElementById("bar"), form = document.getElementById("cfg"), leaving = false;
+  var fields = [].slice.call(document.querySelectorAll("[data-f]"));
+  function controls(w){ return [].slice.call(w.querySelectorAll("[name]")); }
+  function value(c){ return c.type === "checkbox" ? (c.checked ? "1" : "") : c.value; }
+  function state(w){ return JSON.stringify(controls(w).map(function(c){ return [c.name, value(c)]; })); }
+  var was = fields.map(function(w){
+    var c = controls(w).filter(function(c){ return c.type !== "hidden"; });
+    return {all: state(w), one: c.length === 1 && c[0].type !== "checkbox" ? c[0] : null,
+            text: c.length === 1 ? (c[0].options ? c[0].options[c[0].selectedIndex].text : c[0].value) : ""};
+  });
+  function look(){
+    var names = [];
+    fields.forEach(function(w, i){
+      var now = state(w) !== was[i].all, note = w.querySelector(".was");
+      w.classList.toggle("changed", now);
+      if(now) names.push(w.dataset.n);
+      if(note && was[i].one){ note.hidden = !now; note.textContent = bar.dataset.was.replace("{v}", was[i].text || bar.dataset.empty); }
+    });
+    document.querySelectorAll(".st-box > details").forEach(function(d){
+      var s = d.querySelector(".src"), on = !!d.querySelector(".changed");
+      if(s.dataset.said === undefined) s.dataset.said = s.textContent;
+      s.textContent = on ? s.dataset.changed : s.dataset.said;
+      s.classList.toggle("chg", on);
+    });
+    bar.hidden = !names.length;
+    bar.firstElementChild.innerHTML = "<b></b> <span></span>";
+    bar.querySelector("b").textContent = bar.dataset.unsaved.replace("{n}", names.length);
+    bar.querySelector("span").textContent = names.join(", ");
+    return names.length;
+  }
+  function open(hash, focus){
+    var d = /^#r-/.test(hash) && document.querySelector(hash);
+    if(!d) return;
+    for(var p = d; p; p = p.parentElement) if(p.tagName === "DETAILS") p.open = true;
+    d.scrollIntoView({block: "start"});
+    var c = focus && d.querySelector(".st-in input:not([type=hidden]), .st-in select");
+    if(c) c.focus({preventScroll: true});
+  }
+  document.addEventListener("input", look);
+  document.addEventListener("change", look);
   document.addEventListener("click", function(e){
-    var add = e.target.closest(".addrow");
+    var add = e.target.closest(".addrow"), del = e.target.closest(".rowdel"), to = e.target.closest('a[href^="#r-"]');
     if(add){
-      var set = add.closest(".rowset"), i = parseInt(set.dataset.next || "0", 10);
-      var html = set.querySelector("template").innerHTML.split("__I__").join(String(i));
-      var wrap = document.createElement("div");
-      wrap.innerHTML = html;
-      set.querySelector(".obody").appendChild(wrap.firstElementChild);
+      var set = add.closest(".rowset"), i = parseInt(set.dataset.next || "0", 10), wrap = document.createElement("div");
+      wrap.innerHTML = set.querySelector("template").innerHTML.split("__I__").join(String(i));
+      var row = set.querySelector(".obody").appendChild(wrap.firstElementChild);
       set.dataset.next = String(i + 1);
-      return;
+      row.querySelector("input,select").focus();
     }
-    var del = e.target.closest(".rowdel");
-    if(del){ del.closest(".orow").remove(); }
+    if(del){ var next = del.closest(".rowset").querySelector(".addrow"); del.closest(".orow").remove(); next.focus(); }
+    if(to){ e.preventDefault(); open(to.getAttribute("href"), true); }
+    if(e.target.closest("#bar a")) leaving = true;
+    if(add || del) look();
+  });
+  form.addEventListener("submit", function(e){
+    if(!look()){ e.preventDefault(); return; }
+    leaving = true;
+    // only what was touched is sent: somebody may have edited the rest of the file meanwhile
+    fields.forEach(function(w){ if(!w.classList.contains("changed")) controls(w).forEach(function(c){ c.disabled = true; }); });
   });
   document.querySelectorAll("form").forEach(function(f){
-    var btn = f.querySelector("button.btn");
-    if(!btn) return;
-    f.addEventListener("submit", function(){ btn.disabled = true; btn.classList.add("busy"); });
+    f.addEventListener("submit", function(e){
+      if(e.defaultPrevented) return;
+      if(f !== form) leaving = !look();
+      [].slice.call(f.elements).forEach(function(b){ if(b.type === "submit") b.classList.add("busy"); });
+    });
   });
+  window.addEventListener("pageshow", function(e){ if(e.persisted) location.reload(); });
+  window.addEventListener("beforeunload", function(e){ if(!leaving && !bar.hidden){ e.preventDefault(); e.returnValue = ""; } });
+  look();
+  if(location.hash) open(location.hash);
+  var poll = document.getElementById("poll");
+  function ask(){
+    fetch("health", {cache: "no-store"}).then(function(r){ return r.json(); }).then(function(s){
+      if(s.building){ setTimeout(ask, 1500); return; }
+      document.getElementById("when").textContent = s.updated;
+      poll.className = "flash " + (s.failed ? "bad" : "ok");
+      poll.textContent = s.failed ? poll.dataset.failed : poll.dataset.done;
+      if(s.failed) fetch("log", {cache: "no-store"}).then(function(r){ return r.text(); }).then(function(t){ document.getElementById("log").textContent = t; });
+      else { var a = document.createElement("a"); a.href = "../"; a.textContent = poll.dataset.open; poll.append(" ", a); }
+    }).catch(function(){ setTimeout(ask, 5000); });
+  }
+  if(poll) setTimeout(ask, 1500);
 })();
 """
 
@@ -783,7 +1044,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Robots-Tag", "noindex")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # not "no-referrer": a browser then sends "Origin: null" with the forms of this very page, and _same_host() refuses them
+        self.send_header("Referrer-Policy", "same-origin")
         # The page currently has inline style/script blocks. Keep those working,
         # while restricting every other resource and all navigation targets.
         self.send_header(
@@ -857,7 +1119,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/log"):
             return self._send(self.state.build_log or _("no build yet"), ctype="text/plain; charset=utf-8")
         if path.endswith("/health"):
-            return self._send(json.dumps({"ok": True, "building": self.state.build_running}),
+            return self._send(json.dumps({"ok": True, "building": self.state.build_running, "failed": self.state.build_failed,
+                                          "updated": _updated(self.state.cfg)}),
                               ctype="application/json")
         return self._send(build_page(self.state, lang, self._host_info()),
                           extra={"Set-Cookie": f"hd-lang={lang}; Path=/; HttpOnly; SameSite=Lax"
@@ -905,7 +1168,9 @@ class Handler(BaseHTTPRequestHandler):
         with st.lock:
             if action == "save_settings":
                 err = st.save_settings(fields)
-                st.flash("bad" if err else "ok", err or _("Settings saved. Rebuild to see them on the dashboard."))
+                st.flash("bad" if err else "ok", err or _("Settings saved."))
+                if not err and fields.get("then") == "rebuild":
+                    st.rebuild()
             elif action == "save_config_raw":
                 err = st.save_config_raw(fields.get("text", ""))
                 st.flash("bad" if err else "ok", err or _("dashboard.json saved (backup: dashboard.json.bak)."))
@@ -919,11 +1184,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     err = st.save_csv(f[1], f[0])
                     st.flash("bad" if err else "ok",
-                             err or _("Export saved as {p}. Rebuild to see real $ on the dashboard.").format(
+                             err or _("Export saved as {p}. Update the dashboard to see real $ on it.").format(
                                  p=st.csv_path().name))
             elif action == "rebuild":
                 st.rebuild()
-                st.flash("ok", _("Rebuild started — refresh this page in a few seconds and check the log."))
             else:
                 st.flash("bad", _("Unknown action."))
         self.send_response(303)

@@ -372,6 +372,8 @@ class TheOldCommand(StatusCase):
     def test_the_alert_says_what_it_said(self):
         reset = self.now + 3 * DAY
         self.hermes({"openai_codex": [""]}, codex=(0, hw.usage(windows=[("Session", 10.0, self.now + HOUR), ("Weekly", 93.0, reset)]), ""))
+        (self.home / "dashboard").mkdir(exist_ok=True)      # the zone of stamp(); without it the alert names the hour of this machine
+        (self.home / "dashboard" / "dashboard.json").write_text('{"timezone": {"name": "UTC", "offset_hours": 0, "label": "UTC"}}', encoding="utf-8")
         done = self.run_it("--alert")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip(), "\u26a0\ufe0f Subscription quota almost exhausted (weekly window): 7% left. "

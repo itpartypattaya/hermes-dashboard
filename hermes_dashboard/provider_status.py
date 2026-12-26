@@ -20,14 +20,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .common import _config_provider, atomic_write, cache_dir, parse_ts, primary_id, read_json, recorded_id, reserves, tz
-from .config import Config, child_environment, current
+from .common import _config_provider, atomic_write, bills, cache_dir, parse_ts, primary_id, read_json, recorded_id, reserves, tz
+from .config import ADMIN_KEYS, Config, child_environment, current
 
 FILE = "provider-status.json"
 TIMEOUT_S = 45
 FRESH_S = 3 * 3600              # several builds in a row have not learned anything: that is no longer "now"
 SILENT_S = 86400                # who has nothing to tell is asked again after a day, not at every build
-ADMIN_KEYS = ("HERMES_DASHBOARD_ANTHROPIC_ADMIN_KEY", "ANTHROPIC_ADMIN_KEY")
 
 # Window key → label. The label does NOT name the duration: upstream turned out to return a single 'Session' window that
 # resets after a WEEK, while the card labelled it "5 hours". The page shows the time until the reset instead.
@@ -265,6 +264,5 @@ def checked(cfg: Config | None = None) -> bool:
 def bill_without_key(cfg: Config | None = None) -> bool:
     """The real bill came from the Cost API and the key is not in the environment (any more): it will not be renewed."""
     cfg = cfg or current()
-    files = {p.get("cost_cache") for p in [cfg.get("providers.primary")] + cfg.get("providers.paid", [])} - {None, ""}
-    bills = [read_json(cfg.path_in_home(f)) for f in files]
-    return any(isinstance(b, dict) and b.get("source") == "admin_api" for b in bills) and not any(os.environ.get(k) for k in ADMIN_KEYS)
+    found = [read_json(cfg.path_in_home(f)) for f in bills(cfg)]
+    return any(isinstance(b, dict) and b.get("source") == "admin_api" for b in found) and not any(os.environ.get(k) for k in ADMIN_KEYS)

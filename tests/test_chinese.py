@@ -115,7 +115,7 @@ class ChinesePageTests(PageCase):
         page = re.sub(r"<textarea.*?</textarea>|<option.*?</option>|placeholder=\"[^\"]*\"", "", page, flags=re.S)
         page = page.replace(str(self.home), "~")
         shown = Shown(page).pieces
-        self.assertIn("服务商与费用", " ".join(t for _w, t in shown))
+        self.assertIn("模型价格", " ".join(t for _w, t in shown))
         found = foreign(shown, OWN | {"index", "public", "systemctl", "is-active", "dashboard"})
         self.assertEqual(found, [], "\n".join(found))
 

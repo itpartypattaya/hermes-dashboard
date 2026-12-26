@@ -571,6 +571,14 @@ class Page(MapCase):
                     g.build_page(self.cfg, lang, HOST)
         self.assertEqual(asked.call_count, 3, "tools, channels and models, each asked once")
 
+    def test_an_address_where_a_name_belongs(self):
+        """A person pastes the address of a service where Hermes wants its name; behind the host may stand a key."""
+        bad = "https://api.example.com/v1/SECRET/run?key=SECRET"
+        y = {"web": {"search_backend": bad, "extract_backend": bad}, "browser": {"engine": bad}, "stt": {"provider": bad}, "tts": {"provider": bad, "edge": {"voice": bad}},
+             "model": {"provider": bad, "default": bad}, "fallback_providers": [{"provider": bad, "model": bad}], "auxiliary": {"vision": {"provider": bad, "model": bad}}}
+        self.assertNotIn("SECRET", self.built(y))
+        self.assertNotIn("SECRET", self.built({"browser": {"cloud_provider": bad}, "tts": {"edge": {"voice": bad}}, "stt": {"provider": "groq", "groq": {"model": bad}}}))
+
     def test_any_shape_of_a_section(self):
         for bad in (None, [], "x", 7, [None], {"x": None}, {"x": []}, {None: 1}, {True: {"enabled": True}}):
             y = {k: bad for k in ("mcp_servers", "platforms", "gateway", "telegram", "plugins", "model", "stt", "tts", "auxiliary",

@@ -1,8 +1,12 @@
 /* Memory map view (gen_memory_map.py): its pages and the drawing of the connections. Inlined only when
    views.memory_map is on. Plain ES5 like the rest of the page, no library, no request. Stored text is only ever put
-   in as text. */
+   in as text.
+   In a separate installation the map is a view with an address, #mmap/<page>. Inside Hermes it is a part of the Memory view in
+   a frame without an address, a "Back" and a scrollbar: the page that is open is kept here, and Hermes is asked to scroll. */
 (function(){
   var root = document.getElementById("v-mmap"); if(!root) return;
+  var inside = !root.classList.contains("view"), here = "#mmap", left = {}, followed = "";
+  function address(){ return inside ? here : location.hash; }
   function all(sel, el){ return [].slice.call((el || root).querySelectorAll(sel)); }
 
   /* ── pages: #mmap/<page>, #mmap/graph/<id> ── */
@@ -20,7 +24,7 @@
     if(pg === "graph"){ graph = graph || makeGraph(root.querySelector(".mm-gr")); if(graph) graph.show(bits[1] || ""); }
   }
   function route(){
-    var h = (location.hash || "").replace("#", "");
+    var h = (address() || "").replace("#", "");
     if(h !== "mmap" && h.indexOf("mmap/") !== 0){
       // "Back" from the map to another view: the base script reads the hash only on load, so switch here
       if(root.classList.contains("on") && /^[a-z]+$/.test(h) && document.getElementById("v-" + h)){
@@ -29,18 +33,25 @@
       }
       return false;
     }
+    if(inside){ open(h.slice(5) || "home"); return true; }
     all(".view", document).forEach(function(v){ v.classList.toggle("on", v.id === "v-mmap"); });
     all("[data-v]", document).forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-v") === "mmap"); });
     open(h.slice(5) || "home");
     return true;
   }
-  // a followed link opens its page from the top; "Back" returns to the place in the list it was followed from
-  var left = {}, followed = "";
-  root.addEventListener("click", function(e){
+  // a followed link opens its page from the top; "Back" (inside Hermes the link "←") returns to the place in the list it was followed from
+  if(inside) document.addEventListener("click", function(e){
+    var a = e.target.closest && e.target.closest('a[href^="#mmap"]');
+    if(!a) return;
+    e.preventDefault();
+    left[here] = a; here = a.getAttribute("href").replace("/home", "");      // one page, two addresses
+    route(); hdFrame.went("mem", a.classList.contains("mm-back") && left[here] || root);
+  });
+  else root.addEventListener("click", function(e){
     var a = e.target.closest && e.target.closest('a[href^="#mmap"]');
     if(a && !e.ctrlKey && !e.metaKey && !e.shiftKey){ left[location.hash] = scrollY; followed = a.getAttribute("href"); }
   });
-  addEventListener("hashchange", function(){
+  if(!inside) addEventListener("hashchange", function(){
     if(route()) scrollTo({top: followed === location.hash ? 0 : left[location.hash] || 0, behavior: "instant"});
     followed = "";
   });
@@ -233,7 +244,8 @@
     }
     function choose(id){
       var want = "#mmap/graph" + (id ? "/" + id : "");
-      if(location.hash !== want && history.replaceState) history.replaceState(null, "", want);
+      if(inside) here = want;
+      else if(location.hash !== want && history.replaceState) history.replaceState(null, "", want);
       pick(id);
     }
 

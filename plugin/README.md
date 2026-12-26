@@ -5,8 +5,10 @@ quota, what it remembers, what failed, and what to change. Read-only: it changes
 
 - **Overview**: what needs attention, the state of the gateway and of the machine, the model chain
 - **Cost**: tokens and money by model, keys and balances, background tasks, the size of the prompt, tools that fail
-- **Memory**: how full the notes are, what the memory did, the rules the agent is given
+- **Memory**: how full the notes are, what the memory did, the rules the agent is given, and, with the Holographic memory
+  plugin, a map of the facts themselves: what the agent remembers, who said it, what argues with what
 - **Automation**: every cron job, when it runs and what it costs
+- **Config**: what is set in `config.yaml`, by subject and with a search; keys, ids, people and texts are not shown
 - **Capability map**: connectors, plugins, channels, memory and skills: what works, what is on or off, what is missing or not installed
 
 ![The overview of a made-up agent inside Hermes](screenshots/overview.webp)
@@ -16,8 +18,10 @@ A number that cannot be read is shown as "—", never as zero, and an estimate i
 | Cost: what to change | Memory |
 |---|---|
 | [![Cost, dark theme](screenshots/cost.webp)](screenshots/cost.webp) | [![Memory](screenshots/memory.webp)](screenshots/memory.webp) |
-| **Automation: the day of every cron job** | **Capability map** |
-| [![Automation](screenshots/automation.webp)](screenshots/automation.webp) | [![Capability map, dark theme](screenshots/capability-map.webp)](screenshots/capability-map.webp) |
+| **Automation: the day of every cron job** | **Memory map: what is connected with what** |
+| [![Automation](screenshots/automation.webp)](screenshots/automation.webp) | [![Memory map: names and the facts between them](screenshots/memory-map.webp)](screenshots/memory-map.webp) |
+| **Config: what is set** | **Capability map** |
+| [![Config](screenshots/config.webp)](screenshots/config.webp) | [![Capability map, dark theme](screenshots/capability-map.webp)](screenshots/capability-map.webp) |
 
 All pictures show a made-up agent.
 
@@ -62,12 +66,26 @@ of the agent and above it (`.hermes.md`, `HERMES.md`, `AGENTS.md`, `CLAUDE.md`, 
 (load, memory, uptime). It never opens `.env` or `auth.json`.
 
 In `state.db` that includes the results of tools and the system prompt, to count failures and to see what the prompt is made
-of. No text of a message, a prompt or a fact is put on the page: only counts, sizes, times, and the names of chats, jobs,
+of. No text of a message or a prompt is put on the page: only counts, sizes, times, and the names of chats, jobs,
 models, tools and skills.
 
-**Runs**, in one build: a Python process with the engine of this plugin, `hermes auth list`, and `hermes usage --provider … --json`
-for the main model and each reserve. Those two commands use the sign-ins of Hermes inside Hermes; the plugin sees only what
-they print. Variables that look like keys, tokens or passwords are taken out of the environment of the build.
+Two sections show more than counts:
+
+- **The memory map holds the texts of the facts the agent keeps**, also about other people. It is there when the memory of the
+  agent is Holographic 0.61.0 or newer, in one store for the whole agent. The plugin
+  decides what may be shown: a forgotten fact is a number and a date, a text that looks like a key is left out. What
+  you make the agent forget leaves the page at the next build, not at once. At most 400 facts are drawn, fewer when they are long, and the page
+  says how many there are. To do without the map, put `{"views": {"memory_map": false}}` into `dashboard.json` (see Settings).
+- **Config shows a value only if it looks like a setting**: yes or no, a number, a model, a time, a language. Of everything
+  else it says that it is there: keys and passwords, addresses beyond the name of the host, ids, people, folders, prompts and other texts.
+  In the sections of plugins, messengers, MCP servers and secrets, and in sections it does not know, only the names of settings,
+  plugins and servers, sizes and a few common words such as `polling` or `oauth` are shown. Names decide a part of this: a password under a name that
+  does not sound like one, in a section of Hermes itself, can still be taken for an ordinary word.
+  `"config_map": false` in the same place switches it off.
+
+**Runs**, in one build: a Python process with the engine of this plugin, `hermes auth list`, `hermes usage --provider … --json`
+for the main model and each reserve, and `hermes holographic map --json` when the memory is Holographic. The first two use the
+sign-ins of Hermes inside Hermes; the plugin sees only what they print. It starts no file of another plugin itself. Variables that look like keys, tokens or passwords are taken out of the environment of the build.
 
 **Sends** nothing of its own, no telemetry. `hermes usage` asks the providers you are signed in to for your limits. The
 one exception is yours to make: if you save an `ANTHROPIC_ADMIN_KEY` in the settings of the plugin and the main model is
@@ -76,7 +94,7 @@ real bill.
 
 **Keeps**, all in `plugin-data/hermes-agent-dashboard/` in the home of the agent: the pages, the log of the last build
 (`build.log`), daily totals and quota readings (`cache/`), and the plan, limits and state of the keys as Hermes tells them, without
-the keys and their names. The pages hold names of chats and jobs, so on Linux and macOS the folder is closed to other users of the machine.
+the keys and their names. The pages hold names of chats and jobs and, with the map, facts from the memory, so on Linux and macOS the folder is closed to other users of the machine.
 
 **The page** is shown in the sandboxed frame of Hermes. Its policy lets it load nothing from the network, send no
 request, and run no script but its own.
@@ -88,8 +106,8 @@ the fields are described in the [documentation of the dashboard](https://github.
 
 ## What is not here
 
-The config map, the memory map, the settings page and the upload of a billing export belong to the
-[separate installation](https://github.com/itpartypattaya/hermes-agent-dashboard), which builds the pages by cron on your own server.
+The settings page, the upload of a billing export, and in **Config** the defaults of Hermes beside your values and the comparison with
+a git branch belong to the [separate installation](https://github.com/itpartypattaya/hermes-agent-dashboard), which builds the pages by cron on your own server.
 On macOS and Windows the tiles for load, memory and uptime show "—".
 
 MIT

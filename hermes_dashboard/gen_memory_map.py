@@ -1,17 +1,19 @@
 """Memory map view: what the agent remembers, for a person to read.
 
-The data is not read here. The holographic memory plugin ships an exporter
+The data is not read here. The holographic memory plugin has an exporter
 (`memory_map.py`, docs/memory-map.md in that repo) that turns ONE store into a
 JSON snapshot and applies every privacy rule on the way: a forgotten fact is
 its number and date, a corrected version has no text, a text the provider's
 safety screen keeps out of answers is not exported, other scopes are never
-opened. This module runs that exporter in a separate process, read-only, with a
-timeout, and draws what it printed — nothing is added from the store, so the
+opened. This module draws what it printed — nothing is added from the store, so the
 dashboard cannot disagree with the plugin about what may be shown.
 
-Off by default (`views.memory_map`). When it is on and the export fails for any
+A separate installation runs the exporter itself (memory_export.py) and has a tab for
+the map, off by default (`views.memory_map`). When it is on and the export fails for any
 reason the tab says so instead of showing numbers, and the build log gets a
 `[section] memory-map failed: …` line; the rest of the dashboard is unaffected.
+Inside Hermes the snapshot is the answer of the command `hermes holographic map`, and the map is
+the last part of the Memory tab, there only when there is something to show.
 
 Every string that comes from the snapshot is memory content written from chat
 messages, so it is escaped like any other untrusted text.
@@ -23,19 +25,17 @@ list by assets/memory-map.js, so without a script the list is still there.
 """
 from __future__ import annotations
 
-import builtins
 import json
-import os
 import re
-import signal
-import subprocess
 import sys
 from datetime import date, datetime
 from pathlib import Path
 
+from . import gen_memory, provider_status
 from .common import esc
-from .config import Config, child_environment
-from .i18n import _, pl
+from .config import Config
+from .i18n import _, lang, pl, set_lang
+from .render import read_style, script_tag
 
 ASSETS = Path(__file__).parent.parent / "assets"
 SUPPORTED_SCHEMAS = (1,)
@@ -47,6 +47,9 @@ ASKED_ON_OVERVIEW = 4   # questions quoted on the first page
 NAMES_ON_OVERVIEW = 24  # names before «all names»
 OPEN_FACTS = 80         # facts of the timeline before the older months fold
 FRESH_DAYS = 30         # a fact first heard within so many days of the snapshot is new
+# Inside Hermes: the frame opens an address of 2 MB at most (LONGEST in plugin/desktop/plugin.js), which is 1.5 MB of page before base64,
+# and the rest of the page needs its part
+MOST_INSIDE, BYTES_INSIDE = 400, 1_050_000
 GRAPH_NAMES, GRAPH_GROUPS, GRAPH_FACTS = 52, 8, 400   # more dots than this are a smudge, not a picture
 
 
@@ -60,106 +63,29 @@ class MapUnavailable(Exception):
 
 # ── collecting ────────────────────────────────────────────────────────
 
-def _python(cfg: Config) -> str:
-    """memory_map.python, else the agent's venv (the plugin's own deps), else ours."""
-    explicit = str(cfg.get("memory_map.python", "") or "")
-    if explicit:
-        return str(cfg.path_in_home(explicit))
-    venv = cfg.venv_python
-    if venv and Path(venv).is_file():
-        return venv
-    return sys.executable
-
-
 def _tz(cfg: Config) -> str:
     """The snapshot's zone as a fixed offset: an IANA name needs tzdata, an offset never does."""
-    off = cfg.number("timezone.offset_hours", 0, int)
-    return "%s%02d:00" % ("-" if off < 0 else "+", abs(off))
+    minutes = round(cfg.number("timezone.offset_hours", 0) * 60)
+    return "%s%02d:%02d" % ("-" if minutes < 0 else "+", *divmod(abs(minutes), 60))
 
 
-def command(cfg: Config) -> list[str]:
-    plugin = str(cfg.get("memory_map.plugin_dir", "") or "")
-    if not plugin:
-        raise MapUnavailable("not_configured")
-    script = cfg.path_in_home(plugin) / "memory_map.py"
-    if not script.is_file():
-        raise MapUnavailable("no_plugin", str(script))
-    store = cfg.path_in_home(str(cfg.get("memory_map.store", "memory_store.db") or "memory_store.db"))
-    if not store.is_file():
-        raise MapUnavailable("no_store", str(store))
-    cmd = [_python(cfg), str(script), "--store", str(store), "--json", "--tz", _tz(cfg)]
-    settings = Path(cfg.home) / "config.yaml"
-    if settings.is_file():  # the search settings that order a contradiction's two sides
-        cmd += ["--config", str(settings)]
-    if cfg.get("memory_map.dreaming", True):
-        cmd += ["--hermes-home", str(cfg.home)]
-    return cmd
+def _ask_hermes(cfg: Config, most: int) -> str:
+    """The snapshot from the plugin's own command, `hermes holographic map`: inside Hermes no file of another plugin is started."""
+    cli = provider_status.command(cfg)
+    if not cli:
+        raise MapUnavailable("not_run", "no hermes command")
+    code, out, _why = provider_status._ask(cfg, cli, "holographic", "map", "--json", f"--tz={_tz(cfg)}", "--max-facts", str(most))
+    if code:        # a plugin that has no such command yet ends here too; what it said may quote a fact
+        raise MapUnavailable("exit", f"rc={code}", code)
+    return out
 
 
-def _run(cmd: list[str], env: dict, timeout: float) -> tuple[int, bytes, bytes]:
-    """(returncode, stdout, stderr). On POSIX the exporter gets a process group of its own, so a timeout stops
-    what a wrapper in memory_map.python (uv run, a shell script) started too, not only the wrapper."""
-    posix = os.name == "posix"
-    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          start_new_session=posix) as p:
-        try:
-            out, err = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            if posix:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except OSError:
-                    p.kill()
-            else:
-                p.kill()
-            p.communicate()
-            raise
-    return p.returncode, out, err
-
-
-_ERROR_NAME = re.compile(r"^(?:sqlite3\.)?([A-Za-z]+)(?::|$)")
-
-
-def _known_error(name: str) -> bool:
-    """A Python built-in exception class or one of sqlite3's: a name the exporter cannot make up from stored text."""
-    cls = getattr(builtins, name, None)
-    if isinstance(cls, type) and issubclass(cls, BaseException):
-        return True
-    import sqlite3
-    cls = getattr(sqlite3, name, None)
-    return isinstance(cls, type) and issubclass(cls, BaseException)
-
-
-def _stderr_kind(err: bytes) -> str:
-    """What the build log may say about a failed export: the error's class, never its message. A message can
-    hold a stored text (a ValueError raised on a value read from the store), and the log is not behind the
-    password."""
-    lines = [ln.strip() for ln in err.decode("utf-8", "replace").splitlines() if ln.strip()]
-    m = _ERROR_NAME.match(lines[-1]) if lines else None
-    if m and _known_error(m.group(1)):
-        return m.group(1)
-    if lines and lines[-1].startswith("memory_map:"):
-        return "memory_map error"
-    return f"stderr {len(err)} bytes"
-
-
-def collect(cfg: Config) -> dict:
-    """Run the exporter and return its snapshot, or raise MapUnavailable."""
-    timeout = cfg.number("memory_map.timeout_s", 60, float)
-    cmd = command(cfg)
+def parse(text: str) -> dict:
+    """The snapshot, or MapUnavailable when it is not one this view can read."""
     try:
-        # The exporter is the plugin's code: it gets the agent home, not the dashboard's own credentials.
-        rc, out, err = _run(cmd, child_environment(cfg.home, credentials=False), timeout)
-    except subprocess.TimeoutExpired:
-        raise MapUnavailable("timeout", f"after {timeout:g} s", timeout) from None
-    except OSError as e:
-        raise MapUnavailable("not_run", type(e).__name__) from None
-    if rc != 0:
-        raise MapUnavailable("exit", f"rc={rc} {_stderr_kind(err)}", rc)
-    try:
-        data = json.loads(out.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        raise MapUnavailable("not_json", f"{len(out)} bytes") from None
+        data = json.loads(text)
+    except ValueError:
+        raise MapUnavailable("not_json", f"{len(text)} characters") from None
     if not isinstance(data, dict) or data.get("schema_version") not in SUPPORTED_SCHEMAS:
         got = data.get("schema_version") if isinstance(data, dict) else None
         # a number is shown, anything else only by its type: the value could be any text the exporter printed
@@ -171,6 +97,45 @@ def collect(cfg: Config) -> dict:
     return data
 
 
+def collect(cfg: Config) -> dict:
+    from . import memory_export
+    out = memory_export.run(cfg)
+    try:
+        text = out.decode("utf-8")
+    except UnicodeDecodeError:
+        raise MapUnavailable("not_json", f"{len(out)} bytes") from None
+    return parse(text)
+
+
+def inside(cfg: Config) -> dict | None:
+    """The snapshot for the Memory tab inside Hermes, None when there is nothing to show: then the tab says nothing of a map.
+    A page over the limit of the frame stays blank, so a memory too large for it is asked for again with fewer facts: the
+    command leaves out the oldest first and says how many there are."""
+    if gen_memory.provider() != "holographic" or gen_memory.holo_stores(cfg)[0] != "profile" or not gen_memory.holo_store(cfg).is_file():
+        return None
+    most, last, before = MOST_INSIDE, None, lang()
+    try:
+        while True:
+            data = parse(_ask_hermes(cfg, most))
+            if not data["FACTS"]:
+                return None
+            size = 0
+            for one in cfg.languages:
+                set_lang(one)
+                size = max(size, len(view(cfg, data).encode("utf-8")))
+            if size <= BYTES_INSIDE:
+                return data
+            fewer = int(min(most, len(data["FACTS"])) * BYTES_INSIDE / size * 0.9)
+            if fewer < 1 or (last and size > last * 0.9):       # it is not the facts that take the room, or the limit is not obeyed
+                raise MapUnavailable("too_large", f"{size} bytes")
+            most, last = fewer, size
+    except MapUnavailable as e:
+        print("[section] memory-map: not shown (%s)" % (e,), file=sys.stderr)
+        return None
+    finally:
+        set_lang(before)
+
+
 def load(cfg: Config) -> tuple[dict | None, MapUnavailable | None]:
     """(snapshot, None) or (None, why). The failure line has the shape build._safe prints."""
     try:
@@ -178,6 +143,12 @@ def load(cfg: Config) -> tuple[dict | None, MapUnavailable | None]:
     except MapUnavailable as e:
         print("[section] memory-map failed: %s" % (e,), file=sys.stderr)
         return None, e
+
+
+def no_room() -> str:
+    """In place of a map that would push the page over the limit of the frame."""
+    print("[section] memory-map: not shown, the rest of the page is too long", file=sys.stderr)
+    return f'<div class="sec" id="v-mmap"><div class="card"><p style="margin:0">{_("The memory map does not fit: the rest of this page is too long.")}</p></div></div>'
 
 
 # ── small formatting helpers ──────────────────────────────────────────
@@ -1079,7 +1050,7 @@ def panel_about(c: _Ctx, every: int) -> str:
     if dreaming.get("read"):
         night = _("read: questions and reports of the nightly review for this store")
     else:
-        night = {"not_requested": _("not read: turned off in the dashboard settings"),
+        night = {"not_requested": _("not read") if c.cfg.data else _("not read: turned off in the dashboard settings"),
                  "other_store": _("not read: the nightly review works on another store")}.get(
             dreaming.get("reason"), _("not read"))
     left_out = dreaming.get("invalid") if isinstance(dreaming.get("invalid"), list) else []
@@ -1098,9 +1069,12 @@ def panel_about(c: _Ctx, every: int) -> str:
           f'<dt>{_("Hidden by the safety screen")}</dt><dd>{pl(n("hidden"), _("{n} fact, number and date only|{n} facts, number and date only"))}</dd>'
           f'<dt>{_("Nightly review")}</dt><dd>{night}</dd>'
           f'<dt>{_("Usage journal")}</dt><dd>{_("not included in this version")}</dd></dl>')
-    freq = _("every {n} min").format(n=every) if every else _("on schedule")
+    freq = _("every {n} min").format(n=every) if every else _("when the page is opened") if c.cfg.data else _("on schedule")
+    where = ((_("Kept beside the agent."), _("The page is a file in the folder of this plugin on the machine of the agent. It holds the texts of the facts, and it makes no requests of its own."))
+             if c.cfg.data else
+             (_("Behind the dashboard’s password."), _("The tab is part of the dashboard page and makes no requests of its own.")))
     bounds = "".join(f'<p><b>{t}</b> {b}</p>' for t, b in [
-        (_("Behind the dashboard’s password."), _("The tab is part of the dashboard page and makes no requests of its own.")),
+        where,
         (_("Read-only."), _("There are no edit or delete buttons: every change to memory goes through the chat, so it has an author and a date.")),
         (_("A snapshot, rebuilt with the dashboard ({f}).").format(f=freq), _("What the agent learned or forgot after the moment above is not here yet; «forget» reaches this page on the next rebuild.")),
         (_("One store."), _("Stores of separate chats are not opened, not even counted. Note files (MEMORY.md, USER.md) and facts brought from other devices are not here either.")),
@@ -1166,6 +1140,11 @@ def view(cfg: Config, data: dict | None, err: MapUnavailable | None = None, ever
     body = "".join(f'<div class="mm-pg{" on" if key == "home" else ""}" data-pg="{key}">{html}</div>' for key, html in panels.items())
     body += "".join(f'<div class="mm-pg" data-pg="e{int(eid)}">{panel_entity(c, e)}</div>' for eid, e in sorted(c.ents.items()))
     body += "".join(f'<div class="mm-pg" data-pg="f{int(fid)}">{panel_fact(c, f)}</div>' for fid, f in sorted(c.facts.items()))
+    if cfg.data:
+        return (f'<div class="sec" id="v-mmap"><style>{read_style("memory-map.css")}</style>'
+                f'<div class="sec-h"><h2>{_("Memory map")} <span class="exp">{_("experimental")}</span></h2><span class="ln"></span>'
+                f'<span class="note">{_("what the agent remembers, fact by fact")}</span></div>'
+                f'<nav class="mm-nav">{nav}</nav>{body}</div>')
     return (f'<section class="view" id="v-mmap">{_style()}<div class="vh">{_title()}'
             f'<p class="mm-built">{_("Page built on {when}").format(when=f"<b>{c.built()}</b>")}</p></div>'
             f'<nav class="mm-nav">{nav}</nav>{body}'
@@ -1175,7 +1154,5 @@ def view(cfg: Config, data: dict | None, err: MapUnavailable | None = None, ever
 # Sub-pages inside the view: #mmap/<page>, and #mmap/graph/<id> for the graph with something chosen. The shared view
 # switcher only knows #<view>, so this script also turns the view on when such a hash is opened or followed.
 def script() -> str:
-    try:
-        return "<script>" + (ASSETS / "memory-map.js").read_text(encoding="utf-8") + "</script>"
-    except OSError:
-        return ""
+    code = read_style("memory-map.js")
+    return script_tag(code) if code else ""

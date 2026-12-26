@@ -28,13 +28,12 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from .common import esc, fmt_age, home, parse_ts, primary, read_text_safe, recorded_id, rows, recall, usage_from
 from .config import Config, current
 from .i18n import _, pl, set_lang
 from .read_yaml import read_yaml
-from . import gen_memory, gen_memory_work, gen_tool_failures, render, skill_files, sysinfo
+from . import gen_memory, gen_memory_work, gen_settings_file, gen_tool_failures, render, skill_files, sysinfo
 
 DAY = 86400
 STATES = ("ok", "on", "part", "off", "lack", "none", "unknown")
@@ -283,14 +282,6 @@ def _program(command: str) -> str:
     return name if re.fullmatch(r"[\w.+ -]{1,60}", name) else ""
 
 
-def _host(url: str) -> str:
-    """Which server it is, without what may be a login or a key."""
-    try:
-        return urlsplit(url).hostname or ""
-    except ValueError:
-        return ""
-
-
 def _calls_of(servers: list[str], tools: dict) -> dict:
     """{server: {tool of that server: when}}. The core names them mcp__<server>__<tool>, older ones mcp_<server>_<tool>; there `my` is
     also the beginning of `my_notes`, so the longest name wins."""
@@ -323,7 +314,8 @@ def build_connectors(cfg: Config, y: dict, lang: str) -> list[dict]:
         if name.replace("_", "-") == "google-workspace" or any("workspace-mcp" in a for a in [str(srv.get("command") or ""), *args]):
             cards += _google(cfg, name, args, state, calls[name], lang, note)
             continue
-        which = _program(str(srv["command"])) if srv.get("command") else _host(str(srv.get("url") or ""))
+        url = str(srv.get("url") or "")
+        which = _program(str(srv["command"])) if srv.get("command") else gen_settings_file.address(url) if "://" in url else ""
         cards.append(_card(SVC_TITLE.get(name.replace("google-", ""), name), "MCP", state,
                            _desc(cfg, name, lang, _("MCP server ({c}).").format(c=which[:60]) if which else _("MCP server.")) + note, max(calls[name].values(), default=0)))
     return cards
@@ -536,8 +528,14 @@ def build_channels(cfg: Config, y: dict, lang: str) -> list[dict]:
 
 # ── engine ────────────────────────────────────────────────────────────
 
+def _word(value) -> str:
+    """A setting that holds a name. Anything else, such as an address somebody pasted there, may have a key in it."""
+    value = str(value or "").strip()
+    return value if re.fullmatch(r"[\w.:+@ -]{0,60}", value) else "…"
+
+
 def _short_model(m) -> str:
-    return str(m or "").split("/")[-1]
+    return "…" if "://" in str(m) else _word(str(m or "").split("/")[-1])
 
 
 def _model_used(cfg: Config, provider: str, model: str) -> float:
@@ -581,20 +579,20 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
 
     m = y.get("model")
     m = _dict(m) or {"default": m if isinstance(m, str) else ""}
-    prov, mdl = str(m.get("provider") or ""), _short_model(m.get("default") or m.get("model") or m.get("name"))
+    prov, mdl = _word(m.get("provider")), _short_model(m.get("default") or m.get("model") or m.get("name"))
     add("primary", named(prov, mdl) if mdl else _("Main model"), f"{prov} · {_('primary')}" if prov else _("primary"),
         ON if mdl else ("lack", _("the name of the model")),
         _desc(cfg, "engine:primary", lang, _("The model for dialogue, analysis, memory and analytical cron.")), _model_used(cfg, prov, mdl) if mdl else 0)
     chain = [e for key in ("fallback_providers", "fallback_model") for e in
              (y.get(key) if isinstance(y.get(key), list) else [y.get(key)]) if isinstance(e, dict)]
     for i, fb in enumerate(chain, 1):
-        p, md = str(fb.get("provider") or ""), _short_model(fb.get("model") or fb.get("default"))
+        p, md = _word(fb.get("provider")), _short_model(fb.get("model") or fb.get("default"))
         add(f"reserve{i}", named(p, md) or _("reserve {n}").format(n=i), f"{p} · " + _("reserve {n}").format(n=i),
             ON if p and md else ("lack", _("a provider and a model")),
             _("Reserve #{i} in the switch-over chain when the previous model fails.").format(i=i), _model_used(cfg, p, md) if md else 0)
 
     v = _section(y, "auxiliary", "vision")
-    vp = str(v.get("provider") or "auto")
+    vp = _word(v.get("provider") or "auto")
     native = vp == prov
     held, note = _held(y, "vision", "vision_tools")
     add("vision", _("Vision / OCR") if vp == "auto" else named(vp, _short_model(v.get("model"))),
@@ -603,7 +601,7 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
         _desc(cfg, "engine:vision", lang, _("Recognition of photos, video and documents; the primary model analyses the result.")) + note, tools.get("vision_analyze", 0))
 
     stt = _section(y, "stt")
-    sp = str(stt.get("provider") or "")
+    sp = _word(stt.get("provider"))
     own = _section(stt, sp)
     add("stt", named(sp, _short_model(own.get("model") or own.get("model_id"))) if sp else _("Speech recognition"), "STT · " + (_("voice") if sp else "auto"),
         ON if _flag(stt.get("enabled"), True) else ("off", "stt.enabled"),
@@ -611,9 +609,9 @@ def build_engine(cfg: Config, y: dict, lang: str) -> list[dict]:
               + ("" if sp else " " + _("Nothing is chosen, so Hermes takes Nous when you are signed in there, else Whisper on this machine."))), key=STT_KEYS.get(sp, ""))
 
     tts = _section(y, "tts")
-    tp = str(tts.get("provider") or "edge")
+    tp = _word(tts.get("provider") or "edge")
     held, note = _held(y, "tts", "tts_tools")
-    add("tts", named(tp, str(_section(tts, tp).get("voice") or _section(tts, tp).get("voice_id") or "")), "TTS", ("off", held) if held else ON,
+    add("tts", named(tp, _word(_section(tts, tp).get("voice") or _section(tts, tp).get("voice_id"))), "TTS", ("off", held) if held else ON,
         _desc(cfg, "engine:tts", lang, _("Voice replies.")) + note, tools.get("text_to_speech", 0), key=TTS_KEYS.get(tp, ""))
 
     memory, ext = _section(y, "memory"), _memory_provider(y)
@@ -635,8 +633,8 @@ def build_web(cfg: Config, y: dict, lang: str) -> list[dict]:
     """Both are there by default (hermes_cli/config_defaults.py): the search goes to free services, the browser is local."""
     cards, tools = [], used(cfg)["tools"]
     web, browser = _section(y, "web"), _section(y, "browser")
-    shared = str(web.get("backend") or "")
-    search, pages = str(web.get("search_backend") or shared), str(web.get("extract_backend") or shared)
+    shared = web.get("backend")
+    search, pages = _word(web.get("search_backend") or shared), _word(web.get("extract_backend") or shared)
     free = _flag(web.get("keyless_fallback"), True)
     held, note = _held(y, "web", "web_tools", "search")
     state, key = ON, WEB_KEYS.get(search.replace("_", "-"), "" if free else FREE_WEB.get(search, ""))
@@ -651,7 +649,7 @@ def build_web(cfg: Config, y: dict, lang: str) -> list[dict]:
     held, note = _held(y, "browser")
     state = ("off", held) if held else ON
     last = _last(tools, lambda t: t.startswith("browser_"))
-    own, cloud = bool(browser.get("cdp_url")), str(browser.get("cloud_provider") or "").lower()
+    own, cloud = bool(browser.get("cdp_url")), _word(browser.get("cloud_provider")).lower()
     if own:                                     # Hermes goes there before any cloud
         cards.append(_card(_("Your own Chrome"), "browser.cdp_url", state,
                            _desc(cfg, "web:cdp", lang, _("The agent works in a browser you gave it: it opens pages, clicks, types and takes screenshots.")) + note, last))
@@ -661,7 +659,7 @@ def build_web(cfg: Config, y: dict, lang: str) -> list[dict]:
                            _("It is chosen in the settings, but the agent uses your own Chrome.") if own else
                            _desc(cfg, f"web:{cloud}", lang, _("Real Chromium in the cloud driven by the agent (navigate/click/type/screenshot → vision).")) + note, last, key))
     elif not own:
-        cards.append(_card(_("Browser"), str(browser.get("engine") or "auto"), state, _desc(cfg, "web:browser", lang, _("Browser tool of Hermes.")) + note, last))
+        cards.append(_card(_("Browser"), _word(browser.get("engine") or "auto"), state, _desc(cfg, "web:browser", lang, _("Browser tool of Hermes.")) + note, last))
     return cards
 
 

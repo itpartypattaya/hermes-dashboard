@@ -22,6 +22,7 @@ if not __package__:                             # started by file path: the engi
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from hermes_dashboard import provider_status
+from hermes_dashboard.common import fill_zone
 from hermes_dashboard.config import Config, load_config, set_current
 
 HOME = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
@@ -42,6 +43,7 @@ def _snapshot() -> dict | None:
         _say(str(e))
         cfg = Config({})
     set_current(cfg)
+    fill_zone(cfg)
     cli = provider_status.command(cfg)
     if not cli:
         _say("no hermes command found; name it in paths.hermes_cli")

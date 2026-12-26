@@ -670,6 +670,17 @@ def build_home(home: Path) -> None:
     demo_memory_work(home, now)
 
 
+def demo_hermes(home: Path) -> Path:
+    """A `hermes` for the pages inside Hermes (HERMES_DASHBOARD_HERMES_CLI): it knows `holographic map` and nothing else."""
+    script = home / "demo-memory-map" / "hermes.py"
+    script.write_text("import runpy, sys\nfrom pathlib import Path\nif sys.argv[1:3] != ['holographic', 'map']:\n    sys.exit(2)\n"
+                      "runpy.run_path(str(Path(__file__).with_name('memory_map.py')))\n", encoding="utf-8")
+    cli = script.with_suffix(".cmd" if os.name == "nt" else "")
+    cli.write_text(f'@"{sys.executable}" "{script}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+    cli.chmod(0o755)
+    return cli
+
+
 def main(argv=None) -> int:
     args = list(argv if argv is not None else sys.argv[1:])
     out = Path(args[0]).expanduser() if args else Path("./demo")

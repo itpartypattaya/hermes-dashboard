@@ -402,7 +402,8 @@ class HardeningTests(unittest.TestCase):
         h._send("ok")
         headers = dict((k, v) for k, v in sent if k not in ("status",))
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
-        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        # nothing about the page leaves the site, and its own forms still say where they come from (test_settings_page.ARealBrowser)
+        self.assertEqual(headers["Referrer-Policy"], "same-origin")
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
         self.assertIn("script-src 'self' 'unsafe-inline'", headers["Content-Security-Policy"])
 
@@ -1153,7 +1154,7 @@ class SettingsTests(unittest.TestCase):
             a = {k: html_lib.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', tag)}
             if "name" in a and " disabled" not in tag and (a.get("type") != "checkbox" or " checked" in tag):
                 sent[a["name"]] = a.get("value", "")
-        for name, body in re.findall(r'<select name="([^"]+)">(.*?)</select>', page, re.S):
+        for name, body in re.findall(r'<select[^>]* name="([^"]+)"[^>]*>(.*?)</select>', page, re.S):
             sent[name] = re.search(r'value="([^"]*)" selected', body).group(1)
         return sent
 
@@ -1175,17 +1176,17 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(saved["watchdogs"], [
             {"id": "b3", "label": {"en": "post watch", "zh": "mail 看门狗"}, "schedule": {"en": "hourly", "zh": "mail 每小时"}},
             {"id": "c4", "label": {"en": "new"}}])
-        # the same for the rows the engine ships: the file had none, the form wrote them down
-        self.assertEqual([c["legend"].get("zh") for c in saved["categories"]], ["记忆整理", "分析与报告"])
+        # the same for the rows the engine ships, which the file does not have
+        self.assertEqual([c["legend"].get("zh") for c in st.cfg.get("cron.categories")], ["记忆整理", "分析与报告"])
 
     def test_a_hint_shows_the_angle_brackets_it_names(self):
-        """"index.<lang>.html" stood on the page as "index..html": the browser took <lang> for a tag."""
+        """"skills/<name>/" stood on the page as "skills//": the browser took <name> for a tag."""
         self.addCleanup(i18n.set_lang, i18n.lang())
         i18n.set_lang("en")
         settings, st, _home, _cfgp = self._state()
         page = settings.build_page(st, "en", self.HOST)
-        hints = [html_lib.unescape(re.sub(r"<[^>]+>", "", h)) for h in re.findall(r'<div class="fhint">(.*?)</div>', page, re.S)]
-        for words in ("the others to index.<lang>.html.", "!/skills/<name>/", "Simple HTML like <b> is allowed."):
+        hints = [html_lib.unescape(re.sub(r"<[^>]+>", "", h)) for h in re.findall(r'<(?:div|span) class="fhint">(.*?)</(?:div|span)>', page, re.S)]
+        for words in ("!/skills/<name>/", "Simple HTML like <b> is allowed."):
             self.assertTrue(any(words in h for h in hints), words)
 
     def test_number_field_rejects_text(self):
@@ -1220,8 +1221,8 @@ class SettingsTests(unittest.TestCase):
         i18n.set_lang("en")
         host = {"dot": "var(--ok)", "gwt": "running", "sync": "-", "sha": "abc", "commit": "abc x"}
         page = settings.build_page(st, "en", host)
-        for marker in ('class="rail"', 'class="work"', 'class="kpis prime"', 'class="fset"',
-                       'name="_csrf"', 'class="segs"', "Save this section"):
+        for marker in ('class="rail"', 'class="work"', 'class="st-box"', 'class="fld"',
+                       'name="_csrf"', 'class="segs"', "Save and update the dashboard"):
             self.assertIn(marker, page, marker)
         self.assertEqual(page.count("<div"), page.count("</div>"), "div balance")
         self.assertIn("<style>", page, "the page must carry the dashboard stylesheet")
