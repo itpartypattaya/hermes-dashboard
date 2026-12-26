@@ -23,6 +23,9 @@ There are two ways to have it:
 * **[On your own web server](#on-your-own-web-server)**: cron builds the pages, any browser opens them, a phone too, and there is a
   settings page.
 
+It speaks nine languages: English, Russian, Simplified and Traditional Chinese, Japanese, German, French, Spanish and Arabic, from right to left.
+[How to choose them](#languages).
+
 `MIT` · `Python ≥ 3.9` · stdlib only · nothing to compile, no framework on the page · an open page requests nothing but its web fonts (`views.web_fonts: false` removes those too)
 
 ![Overview: what needs attention, then the state of the server and of the agent](docs/screenshots/overview.en.webp)
@@ -52,6 +55,14 @@ All pictures show the demo agent; the names, chats and sums are invented.
 | [![Cost view, dark theme](docs/screenshots/cost.en.webp)](docs/screenshots/cost.en.webp) | [![Memory map, connections](docs/screenshots/memory-map.en.webp)](docs/screenshots/memory-map.en.webp) |
 | **Automation: the day of every cron job** | **Capability map: what the agent can do** |
 | [![Automation view](docs/screenshots/automation.en.webp)](docs/screenshots/automation.en.webp) | [![Capability map, dark theme](docs/screenshots/capability-map.en.webp)](docs/screenshots/capability-map.en.webp) |
+
+**The same pages inside Hermes**, in its look:
+
+| Overview | Cost |
+|---|---|
+| [![Overview inside Hermes](plugin/screenshots/overview.webp)](plugin/screenshots/overview.webp) | [![Cost inside Hermes, dark theme](plugin/screenshots/cost.webp)](plugin/screenshots/cost.webp) |
+
+More of them, one for every tab: [plugin/README.md](plugin/README.md).
 
 <details>
 <summary>On a phone</summary>

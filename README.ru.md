@@ -23,6 +23,9 @@ Hermes или на твоём веб-сервере.
 * **[На свой веб-сервер](#на-свой-веб-сервер)**: страницы собирает cron, открыть их можно в любом браузере, и на телефоне тоже, и есть
   страница настроек.
 
+Страницы есть на девяти языках: английском, русском, китайском упрощённом и традиционном, японском, немецком, французском, испанском и
+арабском, который идёт справа налево. [Как выбрать язык](#языки).
+
 `MIT` · `Python ≥ 3.9` · только стандартная библиотека · нечего компилировать, на странице нет фреймворка · открытая страница запрашивает только веб-шрифты (`views.web_fonts: false` убирает и их)
 
 ![Обзор: сначала то, что требует внимания, потом состояние сервера и агента](docs/screenshots/overview.ru.webp)
@@ -52,6 +55,14 @@ xdg-open /tmp/demo/index.ru.html         # или: open /tmp/demo/index.ru.html
 | [![Вкладка «Расход», тёмная тема](docs/screenshots/cost.ru.webp)](docs/screenshots/cost.ru.webp) | [![Карта памяти, связи](docs/screenshots/memory-map.ru.webp)](docs/screenshots/memory-map.ru.webp) |
 | **Автоматика: сутки всех задач cron** | **Карта возможностей: что умеет агент** |
 | [![Вкладка «Автоматика»](docs/screenshots/automation.ru.webp)](docs/screenshots/automation.ru.webp) | [![Карта возможностей, тёмная тема](docs/screenshots/capability-map.ru.webp)](docs/screenshots/capability-map.ru.webp) |
+
+**Те же страницы внутри Hermes**, в его оформлении (интерфейс на картинках английский):
+
+| Обзор | Расход |
+|---|---|
+| [![Обзор внутри Hermes](plugin/screenshots/overview.webp)](plugin/screenshots/overview.webp) | [![Расход внутри Hermes, тёмная тема](plugin/screenshots/cost.webp)](plugin/screenshots/cost.webp) |
+
+Картинки всех вкладок: [plugin/README.md](plugin/README.md).
 
 <details>
 <summary>На телефоне</summary>

@@ -20,6 +20,8 @@
   和密码。
 * **[放在自己的 Web 服务器上](#在自己的-web-服务器上)**：由 cron 构建页面，任何浏览器（包括手机）都能打开，并带有设置页面。
 
+页面支持九种语言：英语、俄语、简体中文、繁体中文、日语、德语、法语、西班牙语和阿拉伯语（从右到左）。[如何选择语言](#语言)。
+
 `MIT` · `Python ≥ 3.9` · 仅用标准库 · 无需编译，页面不含框架 · 打开页面时只会请求网络字体（`views.web_fonts: false` 可将其一并去掉）
 
 ![总览：先是需要关注的事项，然后是服务器和智能体的状态](docs/screenshots/overview.zh.webp)
@@ -50,6 +52,14 @@ xdg-open /tmp/demo/index.zh.html         # 或者：open /tmp/demo/index.zh.html
 | [![Cost 视图，深色主题](docs/screenshots/cost.zh.webp)](docs/screenshots/cost.zh.webp) | [![记忆地图，关联图](docs/screenshots/memory-map.zh.webp)](docs/screenshots/memory-map.zh.webp) |
 | **Automation（自动化）：所有 cron 任务的一天** | **Capability map（能力地图）：智能体会做什么** |
 | [![Automation 视图](docs/screenshots/automation.zh.webp)](docs/screenshots/automation.zh.webp) | [![能力地图，深色主题](docs/screenshots/capability-map.zh.webp)](docs/screenshots/capability-map.zh.webp) |
+
+**同样的页面在 Hermes 内**，沿用 Hermes 的外观（图中为英文界面）：
+
+| Overview（总览） | Cost（成本） |
+|---|---|
+| [![Hermes 内的总览](plugin/screenshots/overview.webp)](plugin/screenshots/overview.webp) | [![Hermes 内的成本页，深色主题](plugin/screenshots/cost.webp)](plugin/screenshots/cost.webp) |
+
+每个标签页的截图：[plugin/README.md](plugin/README.md)。
 
 <details>
 <summary>手机上的样子</summary>

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.17.1 — 2026-12-27
+
+**Fixes after a review of the last three releases, and the translations read again.**
 
 - **What a former reserve cost stays in "Economics"** when the main model is not on a subscription and no reserve is left in the chain. The card
   said "≈$0.00" while the table of models had the money. "Who answered" shows its requests too.
@@ -17,6 +19,7 @@
 - The README says how to install the dashboard inside Hermes, and names the two ways to have it at the top. The installation on a web server
   starts from four settings instead of the file of an example, which named Codex the main provider for everybody; it says how to update, go back
   and remove. `examples/nginx.conf` names the folder of the pages.
+- The READMEs name the nine languages at the top and show the pages inside Hermes; their pictures are taken again.
 - The tests take their temporary folders away. A run used to leave about 270 of them.
 
 ## v0.17.0 — 2026-12-26
